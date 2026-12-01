@@ -1,15 +1,18 @@
 """Coordinator watchdog. launchd runs `watchdog.py run --workspace <ws>` every minute.
 
 It relaunches the coordinator Claude session when its Orca terminal is gone, and only
-writes a board notice when the terminal is alive but not working. A new notice replaces
-its open watchdog notices; an ok check clears them. It never types into any terminal.
+writes a board notice when the terminal is alive but not working. "Not working" includes
+Run mail left unread for more than 5 minutes: Orca wakes the coordinator with a notice
+typed into its terminal, so unread mail means that wake did not happen or did not run.
+A new notice replaces its open watchdog notices; an ok check clears them. It never types
+into any terminal.
 
 Usage:
   watchdog.py run --workspace <ws>
   watchdog.py resume
   watchdog.py plist --workspace <ws> [--python /usr/bin/python3]
 """
-import argparse, json, os, plistlib, subprocess, sys
+import argparse, datetime, json, os, plistlib, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -21,7 +24,7 @@ ORCA_BIN = "/Applications/Orca.app/Contents/Resources/bin"
 MIN = 60_000
 LOCK_MS = 10 * MIN
 FAIL_CHECK_MS = 5 * MIN
-STALE_MS = 20 * MIN
+UNREAD_STALE_MS = 5 * MIN
 PROMPTS = ("Do you want to proceed?", "Do you want to create")
 
 
@@ -41,10 +44,32 @@ def decide(obs: dict, now_ms: int) -> tuple:
         return "notice", "fenced"
     if any(p in (obs["screen"] or "") for p in PROMPTS):
         return "notice", "permission prompt"
-    hb = obs["heartbeat_ms"]
-    if hb is None or now_ms - hb > STALE_MS:
-        return "notice", "not waiting"
+    unread = obs.get("unread_ms")
+    if unread is not None and unread > UNREAD_STALE_MS:
+        return "notice", "mail unread"
     return "ok", ""
+
+
+def unread_age_ms(inbox, now_ms: int):
+    """Pure. Age in ms of the oldest row with read == 0 in an `orchestration inbox --json`
+    reply, or None (no unread row, or a reply or row that does not parse)."""
+    try:
+        rows = inbox["result"]["messages"]
+    except (TypeError, KeyError):
+        return None
+    oldest = None
+    for r in rows if isinstance(rows, list) else []:
+        if not isinstance(r, dict) or r.get("read") != 0 or not isinstance(r.get("created_at"), str):
+            continue
+        try:  # Orca writes 2026-12-01T04:24:03Z; python 3.9 fromisoformat does not take "Z"
+            at = datetime.datetime.fromisoformat(r["created_at"].replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if at.tzinfo is None:
+            continue
+        age = now_ms - int(at.timestamp() * 1000)
+        oldest = age if oldest is None else max(oldest, age)
+    return oldest
 
 
 def count_failures(wd: dict, heartbeat_ms, now_ms: int) -> None:
@@ -136,7 +161,7 @@ def gather(wd):
             live = None  # partial list: the saved terminal may be past the cut, so unknown
     except (TypeError, KeyError, AttributeError):
         live = None
-    bound, screen = None, ""
+    bound, screen, unread = None, "", None
     if live is not None and saved in live:
         rc = orca("orchestration", "run-current", "--from", saved, "--json")
         try:
@@ -148,9 +173,12 @@ def gather(wd):
             screen = "\n".join(rd["result"]["terminal"]["tail"])
         except (TypeError, KeyError):
             screen = ""
+        if shared:
+            ib = orca("orchestration", "inbox", "--terminal", f"run:{shared}", "--limit", "100", "--full", "--json")
+            unread = unread_age_ms(ib, state.epoch_ms())
     hb_ms = hb.get("at") if isinstance(hb, dict) and isinstance(hb.get("at"), int) else None
     return {"saved_terminal": saved, "live_handles": live, "bound_run": bound,
-            "shared_run": shared, "screen": screen, "heartbeat_ms": hb_ms,
+            "shared_run": shared, "screen": screen, "heartbeat_ms": hb_ms, "unread_ms": unread,
             "last_launch_ms": wd["last_launch_ms"], "failures": wd["failures"],
             "paused": wd["paused"]}, None
 

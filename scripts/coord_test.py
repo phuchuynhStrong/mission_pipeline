@@ -3,7 +3,7 @@
 Each test runs coord.py as a CLI with HOME pointed at a temp folder and a fake
 `orca` first on PATH. The fake prints a canned reply and logs its argv.
 """
-import json, os, stat, subprocess, sys, tempfile, unittest
+import json, os, stat, subprocess, sys, tempfile, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 COORD = os.path.join(HERE, "coord.py")
@@ -75,24 +75,22 @@ class ArgvTest(unittest.TestCase):
         self.assertEqual(coord.inbox_argv("R", 100),
                          ["orca", "orchestration", "inbox", "--terminal", "run:R", "--limit", "100", "--full", "--json"])
 
-    def test_wait_argv_has_no_ack(self):
-        a = coord.wait_argv("R")
-        for x in ("--full", "--wait", "--timeout-ms", "900000"):
-            self.assertIn(x, a)
-        self.assertNotIn("--ack", a)
-        self.assertEqual(a, ["orca", "orchestration", "check", "--run", "R", "--wait", "--types",
-                             "worker_done,escalation,question", "--timeout-ms", "900000", "--full", "--json"])
+    def test_take_argv_exact_no_wait(self):
+        a = coord.take_argv("R")
+        for x in ("--wait", "--timeout-ms", "--ack", "--types"):
+            self.assertNotIn(x, a)
+        self.assertEqual(a, ["orca", "orchestration", "check", "--run", "R", "--full", "--json"])
 
 
 class CliTest(CoordCase):
-    def test_wait_writes_out_and_heartbeat(self):
+    def test_take_writes_out_and_heartbeat(self):
         self.reply('{"ok":true,"result":{"messages":[]}}')
-        out = os.path.join(self.home, "wait.json")
-        r = self.coord("wait", "--run", "run_a", "--out", out)
+        out = os.path.join(self.home, "take.json")
+        r = self.coord("take", "--run", "run_a", "--out", out)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.read(out), '{"ok":true,"result":{"messages":[]}}')
         self.assertEqual(json.loads(self.read(os.path.join(self.root, "heartbeat")))["terminal"], "term_c")
-        self.assertEqual(self.calls(), [coord.wait_argv("run_a")[1:]])
+        self.assertEqual(self.calls(), [coord.take_argv("run_a")[1:]])
 
     def test_scan_prints_pending(self):
         self.state("scan", "seed", "--run", "run_a", stdin=inbox(row(10)))
@@ -102,30 +100,34 @@ class CliTest(CoordCase):
         self.assertEqual([x["sequence"] for x in json.loads(r.stdout)], [11, 12])
         self.assertEqual(self.calls(), [coord.inbox_argv("run_a", 100)[1:]])
 
-    def test_wait_creates_missing_out_folder(self):
+    def test_take_creates_missing_out_folder(self):
         self.reply('{"ok":true}')
-        out = os.path.join(self.home, "a", "b", "wait.json")
-        r = self.coord("wait", "--run", "run_a", "--out", out)
+        out = os.path.join(self.home, "a", "b", "take.json")
+        r = self.coord("take", "--run", "run_a", "--out", out)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.read(out), '{"ok":true}')
 
-    def test_wait_error_backoff_then_passthrough(self):
+    def test_take_error_passthrough_no_sleep_nothing_written(self):
         self.reply('{"ok":false,"error":{"code":"boom"}}')
-        out = os.path.join(self.home, "wait.json")
-        r = self.coord("wait", "--run", "run_a", "--out", out, "--error-backoff", "0", FAKE_ORCA_EXIT="2")
+        out = os.path.join(self.home, "take.json")
+        t0 = time.monotonic()
+        r = self.coord("take", "--run", "run_a", "--out", out, FAKE_ORCA_EXIT="2")
+        self.assertLess(time.monotonic() - t0, 5)  # no backoff sleep: nothing loops on take
         self.assertEqual(r.returncode, 2)
         self.assertIn("boom", r.stdout)
+        self.assertFalse(os.path.exists(out))
 
-    def test_wait_fenced_exits_without_backoff(self):
+    def test_take_fenced_passthrough(self):
         self.reply('{"ok":false,"error":{"code":"consumer_fenced"}}')
-        out = os.path.join(self.home, "wait.json")
-        r = subprocess.run([sys.executable, "-I", COORD, "wait", "--run", "run_a", "--out", out],
-                           env={**self.env, "FAKE_ORCA_EXIT": "1"}, capture_output=True, text=True, timeout=20)
+        out = os.path.join(self.home, "take.json")
+        r = self.coord("take", "--run", "run_a", "--out", out, FAKE_ORCA_EXIT="1")
         self.assertEqual(r.returncode, 1)
         self.assertIn("consumer_fenced", r.stdout)
 
-    def test_wait_error_backoff_default_60(self):
-        self.assertEqual(coord.parser().parse_args(["wait", "--run", "R", "--out", "x"]).error_backoff, 60)
+    def test_wait_subcommand_gone(self):
+        r = self.coord("wait", "--run", "run_a", "--out", os.path.join(self.home, "x.json"))
+        self.assertEqual(r.returncode, 2)  # argparse: invalid choice
+        self.assertFalse(os.path.exists(self.log))  # orca never called
 
     def test_scan_window_short_exit5_no_notice(self):
         self.state("scan", "seed", "--run", "run_a", stdin=inbox(row(10)))

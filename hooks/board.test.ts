@@ -477,15 +477,17 @@ test('noticesOf skips bad lines', () => {
   expect(noticesOf(text)).toEqual([{ id: 'n_1', at: '2026-11-02T10:00:00Z', kind: 'k', line: 'ok' }])
 })
 
-test('coordinatorLineOf missing/fresh/stale', () => {
+test('coordinatorLineOf missing/fresh/old', () => {
   const now = Date.parse('2026-11-02T10:00:00Z')
   const beat = (ago: number) => JSON.stringify({ at: now - ago * 60000, iso: '', terminal: 'term_1' })
   expect(coordinatorLineOf(undefined, now)).toEqual({ text: 'Coordinator · not started', tone: 'idle' })
   expect(coordinatorLineOf('not json', now)).toEqual({ text: 'Coordinator · not started', tone: 'idle' })
   expect(coordinatorLineOf('{"at":"x"}', now)).toEqual({ text: 'Coordinator · not started', tone: 'idle' })
   expect(coordinatorLineOf('{"at":1e20}', now)).toEqual({ text: 'Coordinator · not started', tone: 'idle' })
-  expect(coordinatorLineOf(beat(19), now)).toEqual({ text: 'Coordinator ✓ waiting · 19m', tone: 'ok' })
-  expect(coordinatorLineOf(beat(21), now)).toEqual({ text: 'Coordinator ✗ no wait for 21m', tone: 'err' })
+  expect(coordinatorLineOf(beat(19), now)).toEqual({ text: 'Coordinator ✓ last wake · 19m', tone: 'ok' })
+  // idle for hours is normal now: Orca wakes the coordinator, nothing polls
+  expect(coordinatorLineOf(beat(21), now)).toEqual({ text: 'Coordinator ✓ last wake · 21m', tone: 'ok' })
+  expect(coordinatorLineOf(beat(300), now).tone).toBe('ok')
 })
 
 test('the pane draws notices and the coordinator line', async ($, on) => {
@@ -503,7 +505,7 @@ test('the pane draws notices and the coordinator line', async ($, on) => {
   expect(await ui.find({ text: '! two' })).toBeDefined()
   expect(await ui.find({ text: '! one' })).toBeUndefined()
   expect(await ui.find({ text: '+1 more' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /^Coordinator ✓ waiting · \d+m$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Coordinator ✓ last wake · \d+m$/ })).toBeDefined()
 })
 
 test('notices and the coordinator line show with no open mission too', async ($, on) => {

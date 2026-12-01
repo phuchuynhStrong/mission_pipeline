@@ -16,7 +16,7 @@ NOW = 100 * MIN
 
 def obs(**kw):
     base = {"saved_terminal": "term_a", "live_handles": {"term_a"}, "bound_run": "run_1",
-            "shared_run": "run_1", "screen": "", "heartbeat_ms": NOW - MIN,
+            "shared_run": "run_1", "screen": "", "heartbeat_ms": NOW - MIN, "unread_ms": None,
             "last_launch_ms": None, "failures": 0, "paused": False}
     base.update(kw)
     return base
@@ -45,12 +45,46 @@ class DecideTest(unittest.TestCase):
         for s in ("x\nDo you want to proceed?\n", "Do you want to create foo.py?"):
             self.assertEqual(watchdog.decide(obs(screen=s), NOW), ("notice", "permission prompt"))
 
-    def test_decide_not_waiting(self):
-        self.assertEqual(watchdog.decide(obs(heartbeat_ms=None), NOW), ("notice", "not waiting"))
-        self.assertEqual(watchdog.decide(obs(heartbeat_ms=NOW - 21 * MIN), NOW), ("notice", "not waiting"))
+    def test_decide_mail_unread(self):
+        self.assertEqual(watchdog.decide(obs(unread_ms=5 * MIN + 1), NOW), ("notice", "mail unread"))
+        self.assertEqual(watchdog.decide(obs(unread_ms=4 * MIN), NOW)[0], "ok")
+        self.assertEqual(watchdog.decide(obs(unread_ms=None), NOW)[0], "ok")
+
+    def test_decide_idle_heartbeat_is_ok(self):
+        # no polling any more: an idle coordinator writes no heartbeat for hours
+        self.assertEqual(watchdog.decide(obs(heartbeat_ms=None), NOW)[0], "ok")
+        self.assertEqual(watchdog.decide(obs(heartbeat_ms=NOW - 300 * MIN), NOW)[0], "ok")
+
+    def test_decide_prompt_beats_unread(self):
+        s = "Do you want to proceed?"
+        self.assertEqual(watchdog.decide(obs(screen=s, unread_ms=9 * MIN), NOW), ("notice", "permission prompt"))
 
     def test_decide_ok(self):
         self.assertEqual(watchdog.decide(obs(), NOW)[0], "ok")
+
+
+class UnreadTest(unittest.TestCase):
+    T = 1764563043000  # 2025-12-01T04:24:03Z in ms
+
+    def reply(self, *rows):
+        return {"ok": True, "result": {"messages": list(rows)}}
+
+    def test_oldest_unread_age(self):
+        r = self.reply({"read": 0, "created_at": "2025-12-01T04:20:03Z"},
+                       {"read": 0, "created_at": "2025-12-01T04:14:03Z"},
+                       {"read": 1, "created_at": "2025-12-01T03:00:00Z"})
+        self.assertEqual(watchdog.unread_age_ms(r, self.T), 10 * MIN)
+
+    def test_no_unread_is_none(self):
+        self.assertIsNone(watchdog.unread_age_ms(self.reply({"read": 1, "created_at": "2025-12-01T04:00:00Z"}), self.T))
+        self.assertIsNone(watchdog.unread_age_ms(self.reply(), self.T))
+
+    def test_bad_input_is_none_never_raises(self):
+        for bad in (None, {}, {"result": {}}, {"result": {"messages": "x"}}, "x"):
+            self.assertIsNone(watchdog.unread_age_ms(bad, self.T))
+        r = self.reply({"read": 0, "created_at": "not a date"}, {"read": 0}, "row",
+                       {"read": 0, "created_at": "2025-12-01T04:20:03"})  # no zone: skipped
+        self.assertIsNone(watchdog.unread_age_ms(r, self.T))
 
 
 class FailuresTest(unittest.TestCase):
@@ -100,7 +134,8 @@ canned = {"open": {"ok": True},
                                        "truncated": os.path.exists(os.path.join(d, "truncated"))}},
           "orchestration run-current": {"ok": True, "result": {"runId": "run_1"}},
           "terminal read": {"result": {"terminal": {"tail": ["idle"]}}},
-          "agent launch": {"ok": True, "result": {"terminal": {"handle": "term_new"}}}}
+          "agent launch": {"ok": True, "result": {"terminal": {"handle": "term_new"}}},
+          "orchestration inbox": {"ok": True, "result": {"messages": json.load(open(os.path.join(d, "inbox"))) if os.path.exists(os.path.join(d, "inbox")) else []}}}
 print(json.dumps(canned.get(" ".join(a[:2]), {})))
 '''
 
@@ -172,8 +207,14 @@ class RunCase(unittest.TestCase):
                        "--worktree", "path:/ws", "--prompt", "/pipeline", "--json"], self.argv())
         self.assertIsNotNone(self.rjson("watchdog.json")["last_launch_ms"])
 
+    def unread_row(self, minutes_ago):
+        import datetime, time
+        at = datetime.datetime.fromtimestamp(time.time() - minutes_ago * 60, datetime.timezone.utc)
+        self.set("inbox", json.dumps([{"read": 0, "created_at": at.strftime("%Y-%m-%dT%H:%M:%SZ")}]))
+
     def test_notice_not_repeated(self):
-        # terminal alive, no heartbeat -> "not waiting" notice, once
+        # terminal alive, Run mail unread for 10 min -> "mail unread" notice, once
+        self.unread_row(10)
         for _ in range(3):
             r = self.wd("run", "--workspace", "/ws")
             self.assertEqual(r.returncode, 0, r.stderr)
@@ -207,9 +248,21 @@ class RunCase(unittest.TestCase):
     def test_new_reason_replaces_old_watchdog_notice(self):
         self.set("truncated", "1")  # partial terminal list -> orca not answering
         self.assertEqual(self.wd("run", "--workspace", "/ws").returncode, 0)
-        os.remove(os.path.join(self.home, "truncated"))  # terminal alive, no heartbeat
+        os.remove(os.path.join(self.home, "truncated"))  # terminal alive, mail unread
+        self.unread_row(10)
         self.assertEqual(self.wd("run", "--workspace", "/ws").returncode, 0)
-        self.assertEqual([n["line"] for n in self.open_notices()], ["coordinator: not waiting"])
+        self.assertEqual([n["line"] for n in self.open_notices()], ["coordinator: mail unread"])
+
+    def test_idle_without_heartbeat_is_ok(self):
+        r = self.wd("run", "--workspace", "/ws")
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "ok"), r.stderr)
+        self.assertEqual(self.notices(), [])
+        self.assertIn(["orchestration", "inbox", "--terminal", "run:run_1", "--limit", "100", "--full", "--json"], self.argv())
+
+    def test_fresh_unread_is_ok(self):
+        self.unread_row(2)
+        r = self.wd("run", "--workspace", "/ws")
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "ok"), r.stderr)
 
     def test_run_current_failure_is_not_fenced(self):
         import time

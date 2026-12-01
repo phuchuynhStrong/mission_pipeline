@@ -215,8 +215,6 @@ export function healthLineOf(h: LspHealth | undefined, problem: string, now: num
   }
 }
 
-/** Coordinator heartbeat older than this reads as stopped. */
-const COORDINATOR_STALE_MS = 20 * 60 * 1000
 const NOTICES_SHOWN = 3
 
 /** Pure: the open notices in `notices.jsonl`; a clear line removes its id, bad lines are skipped; newest first. */
@@ -243,7 +241,8 @@ export function noticesOf(text: string): Notice[] {
   return [...open.values()].reverse().sort((a, b) => b.at.localeCompare(a.at))
 }
 
-/** Pure: the coordinator health line from its `heartbeat` file; stale after 20 min. */
+/** Pure: the coordinator health line from its `heartbeat` file (its last wake). An idle
+ *  coordinator has no turns, so any age is fine; a stall shows as the watchdog's notice. */
 export function coordinatorLineOf(heartbeat: string | undefined, now: number): HealthLine {
   let at: unknown
   try {
@@ -256,9 +255,7 @@ export function coordinatorLineOf(heartbeat: string | undefined, now: number): H
     return { text: 'Coordinator · not started', tone: 'idle' }
   }
   const age = ageOf(new Date(at).toISOString(), now)
-  return now - at < COORDINATOR_STALE_MS
-    ? { text: `Coordinator ✓ waiting · ${age}`, tone: 'ok' }
-    : { text: `Coordinator ✗ no wait for ${age}`, tone: 'err' }
+  return { text: `Coordinator ✓ last wake · ${age}`, tone: 'ok' }
 }
 
 /** Pure: the cached health when the cache file is younger than `maxAgeMs`, else undefined. */

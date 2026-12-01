@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """The persistent coordinator's Orca calls, so its allowlist needs one rule and no redirects.
 
-  coord.py wait --run R --out PATH [--error-backoff 60]
-                                          # heartbeat, then the blocking check; stdout -> PATH
-                                          # Orca error (not consumer_fenced): sleep, then exit non-zero
+  coord.py take --run R --out PATH        # heartbeat (last wake), then one consuming check, no wait;
+                                          # stdout -> PATH. Run it on every Orca notice; Orca error:
+                                          # output passes through, nothing written, no sleep
   coord.py scan --run R [--limit 100]     # inbox -> pending rows as JSON; window short: exit 5
   coord.py advance --run R [--limit 100]  # inbox -> state.py scan advance
   coord.py seed --run R [--limit 100]     # inbox -> state.py scan seed
@@ -11,7 +11,7 @@
 A non-zero Orca exit passes through with Orca's output. state.py exit codes pass
 through too: 3 bad/missing file or refused, 5 scan window too short.
 """
-import argparse, os, subprocess, sys, time
+import argparse, os, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)  # python3 -I drops the script folder
@@ -24,9 +24,11 @@ def inbox_argv(run: str, limit: int) -> list:
     return ["orca", "orchestration", "inbox", "--terminal", f"run:{run}", "--limit", str(limit), "--full", "--json"]
 
 
-def wait_argv(run: str) -> list:
-    return ["orca", "orchestration", "check", "--run", run, "--wait", "--types",
-            "worker_done,escalation,question", "--timeout-ms", "900000", "--full", "--json"]
+def take_argv(run: str) -> list:
+    # No --wait: Orca types a notice into the idle terminal when mail lands, so the coordinator
+    # never blocks. No --types: without --wait Orca returned a status message anyway (live test
+    # N4, 2026-12-01), and Routing already turns any non-question, non-Dispatch message into a notice.
+    return ["orca", "orchestration", "check", "--run", run, "--full", "--json"]
 
 
 def orca(argv):
@@ -49,16 +51,13 @@ def state_scan(action, run, stdin, limit=None):
     return r.returncode
 
 
-def cmd_wait(a):
+def cmd_take(a):
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     state.write_heartbeat(os.environ.get("ORCA_TERMINAL_HANDLE", ""))
-    r = subprocess.run(wait_argv(a.run), capture_output=True, text=True)
+    r = subprocess.run(take_argv(a.run), capture_output=True, text=True)
     if r.returncode != 0:
         sys.stdout.write(r.stdout)
         sys.stderr.write(r.stderr)
-        if "consumer_fenced" not in r.stdout + r.stderr:
-            sys.stdout.flush(); sys.stderr.flush()
-            time.sleep(a.error_backoff)  # no hot loop when Orca is down
         sys.exit(r.returncode)
     with open(a.out, "w") as f:
         f.write(r.stdout)
@@ -80,9 +79,8 @@ def cmd_seed(a):
 def parser():
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="cmd", required=True)
-    w = sub.add_parser("wait"); w.add_argument("--run", required=True); w.add_argument("--out", required=True)
-    w.add_argument("--error-backoff", type=float, default=60)
-    w.set_defaults(fn=cmd_wait)
+    t = sub.add_parser("take"); t.add_argument("--run", required=True); t.add_argument("--out", required=True)
+    t.set_defaults(fn=cmd_take)
     for name, fn in (("scan", cmd_scan), ("advance", cmd_advance), ("seed", cmd_seed)):
         s = sub.add_parser(name); s.add_argument("--run", required=True)
         s.add_argument("--limit", type=int, default=100); s.set_defaults(fn=fn)

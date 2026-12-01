@@ -39,7 +39,7 @@ released after its last task. `events+="released <role> <handle>"` each time.
 **Every Dispatch is recorded on its mission.** Every `worker-start` carries `--run <shared>`
 (Waiting); in the `state.py set` that records the receipt, add `dispatches+=<dispatchId>`
 (also for a reused terminal: it is a new Dispatch). In the `set` that accepts a
-`worker_done`, add `settled+=<dispatchId>`. This is how one wait serves every mission.
+`worker_done`, add `settled+=<dispatchId>`. This is how one Run's mail serves every mission.
 
 ## Places
 
@@ -54,14 +54,14 @@ released after its last task. `events+="released <role> <handle>"` each time.
 | review reports | `<files>/review.md`, `<files>/review-2.md`, ... (one per round) |
 | PR body, Greptile report | `<files>/pr-body.md` (written by the reviewer), its split `<files>/pr-title.txt` + `<files>/pr-body-rest.md` (`mission_ops.py pr-split`), `<files>/greptile-review.md` |
 | fixes pages | `<files>/review-fixes.html`, `<files>/review-N-fixes.html`, `<files>/greptile-review-fixes.html`: written and opened by the reviewer or greptile reviewer on `NEEDS_USER` (skill illustrating-fix-proposals); you pass the path on, you do not read it |
-| inbox | `<scratchpad>/pipeline/inbox.json`: one per session, shared by every mission, written by `coord.py wait --out` |
+| inbox | `<scratchpad>/pipeline/inbox.json`: one per session, shared by every mission, written by `coord.py take --out` on every wake |
 | watcher outputs | `<files>/pr.json`, `<files>/pr-final.json` |
 | saved Run | `~/.claude/pipeline/coordinator.json`, one per machine, read and written only with `state.py run` (`--set <run_id>`, `--terminal <handle>`) |
 | handled log | `~/.claude/pipeline/handled.jsonl`: one `started` and one `answered` line per message, written only with `state.py handled start|answer` |
 | scan floor | `~/.claude/pipeline/scan.json`, moved only by `coord.py seed|advance` |
 | notices | `~/.claude/pipeline/notices.jsonl`, written with `state.py notice add`, read with `notice list`, cleared with `notice clear` |
 | notes | `~/.claude/pipeline/coordinator-notes.md`, `state.py note add '<line>'` / `note show`; a `SessionStart` compact hook prints them after `/compact` |
-| heartbeat | `~/.claude/pipeline/heartbeat`, written by `coord.py wait` each time the wait is armed; the watchdog reads it |
+| heartbeat | `~/.claude/pipeline/heartbeat`: the last wake, written by `coord.py take` and at the end of Binding; the board shows its age, the watchdog uses it only to tell that a launch worked |
 | spec | `<repo>/docs/superpowers/specs/YYYY-MM-DD-<id>-<slug>-design.md`; from step 5 on, the same relative path in the worktree |
 | plan | `<repo>/docs/superpowers/plans/YYYY-MM-DD-<id>-<slug>.md`; from step 5 on, the same relative path in the worktree |
 | preparation (plan mode) | `<repo>/<prep_dir>/`: `spec.md` + `plan.html`, committed on the current branch; replaces the spec and plan rows above. `prep_dir` per Plan mode, Folder |
@@ -72,8 +72,8 @@ released after its last task. `events+="released <role> <handle>"` each time.
 ## Loop
 
 1. **Intake.** `/pipeline` with no arguments starts no mission: run Binding (below), which
-   also re-arms watchers and recovers open asks, then `coord.py scan` (Waiting), arm the wait
-   and print status in the terminal (the Outside asks status contents; there is no message to
+   also re-arms watchers, recovers open asks and takes waiting mail (Waiting), then print status
+   in the terminal (the Outside asks status contents; there is no message to
    reply to). With a mission: the mission's repo is required (a path or an Orca repo selector,
    in the arguments or the ask); it must be in `orca repo list --json`, which gives its
    absolute path `<repo>` (and a selector for `orca worktree create`). No repo, or one not in
@@ -94,7 +94,7 @@ released after its last task. `events+="released <role> <handle>"` each time.
    **Another coordinator?** Before Binding, read the `terminal` field of
    `~/.claude/pipeline/coordinator.json` (Read tool, read only). It is set, it is not
    `$ORCA_TERMINAL_HANDLE`, and `orca terminal list --limit 1000 --json` lists it → another
-   coordinator is live: do not bind and do not arm a wait. Answer status read only from the
+   coordinator is live: do not bind and take no mail. Answer status read only from the
    state files (`state.py list`, `state.py show`, `state.py notice list`), and send every
    request to that coordinator with `orca orchestration send --to run:<shared> --type question
    --subject '<title>' --body '<request>' --json` (`<shared>` from `state.py run`). The list
@@ -104,7 +104,7 @@ released after its last task. `events+="released <role> <handle>"` each time.
    **Binding** (on every session start, live worker or not; again only on the user's word):
    1. `state.py run --terminal $ORCA_TERMINAL_HANDLE`, first thing (the watchdog may already
       have saved it from the launch receipt; this overwrites it). Then `state.py run` → saved
-      id. Non-zero exit: tell the user the path and stop; no wait is possible without a Run.
+      id. Non-zero exit: tell the user the path and stop; no mail can be read without a Run.
    2. Saved id and `run-current` already shows it → bound.
    3. Saved id → `run-show --id <id>`. Found → `run-use --id <id>`; any `run-use` error: tell
       the user the code and stop. `error.code` `run_not_found` → step 4. Any other `run-show`
@@ -122,17 +122,20 @@ released after its last task. `events+="released <role> <handle>"` each time.
       --repo <owner_repo> --json number,url,state,createdAt`; older than 5 min: start the greptile
       reviewer now; else arm `mission_ops.py greptile-delay` with `--seconds` = the time left.
       Stage `pr` or `ready` → arm `mission_ops.py merge-watch`.
+   8. `state.py heartbeat --terminal $ORCA_TERMINAL_HANDLE`, then one wake (Waiting, steps 1 to
+      3): mail that came while no coordinator ran is taken now, because no Orca notice comes
+      for it.
    Every "stop" and every "tell the user" in Binding is also a `state.py notice add`.
 2. **Read.** Pick 1 to 4 reader angles from the mission text (UI, data, patterns, tests). Start
-   all readers in one wave, `--worktree path:<repo>`, arm the wait if none is running (Waiting) and end the turn. On
+   all readers in one wave, `--worktree path:<repo>`, and end the turn (Waiting). On
    each `worker_done` record the path and release that reader. Continue when every reader is
    released.
 3. **Spec.** Start the senior with mission + readings paths and the spec destination (`mode=plan`:
    `<repo>/<prep_dir>/spec.md`). Rename its
-   terminal `senior <id>`. Set `stages.spec.status=waiting_user`, `note="brainstorm with senior"`, `attention.terminal=<h>`, `attention.reason="brainstorm with senior"`, and tell the user `orca terminal switch --terminal <h>`, arm the wait if none is running and end the turn. On `worker_done` record the spec path, set `attention=null`, and close the senior's terminal (release, then `terminal close` on `retained`). `mode=plan` and the
+   terminal `senior <id>`. Set `stages.spec.status=waiting_user`, `note="brainstorm with senior"`, `attention.terminal=<h>`, `attention.reason="brainstorm with senior"`, and tell the user `orca terminal switch --terminal <h>`, and end the turn. On `worker_done` record the spec path, set `attention=null`, and close the senior's terminal (release, then `terminal close` on `retained`). `mode=plan` and the
    spec is outside `<prep_dir>` → Plan mode, Switch.
 4. **Plan.** Start the planner with the spec path and plan destination (`mode=plan`: roles.md
-   "planner (plan only)", destination `<repo>/<prep_dir>/plan.html`, and `stages.plan.plan_only_ran=true` in the `set` that records the receipt), arm the wait if none is running. On `worker_done` parse
+   "planner (plan only)", destination `<repo>/<prep_dir>/plan.html`, and `stages.plan.plan_only_ran=true` in the `set` that records the receipt), and end the turn. On `worker_done` parse
    the body line into `stages.plan.tasks`, `stages.plan.parallel`; if `spec-is-plan: yes`, the plan
    path is the spec path. Release the planner. Then `state.py show` the mission: `mode=plan` →
    **Plan mode**: spec and plan both inside `<prep_dir>` → Cleanup (Plan mode, Switch), then P1;
@@ -156,17 +159,17 @@ released after its last task. `events+="released <role> <handle>"` each time.
    Other missions' workers on the shared Run are never touched.
 6. **Build.** `parallel: no` → one implementer, task 1; on `succeeded` reuse its terminal
    (`--terminal <handle>`) for task 2, and so on. `parallel: yes` → one implementer per task in one
-   wave, all `--worktree name:<id>`. Arm the wait after every start if none is running. Update `stages.build.done` after each. Release an
+   wave, all `--worktree name:<id>`. End the turn after the starts. Update `stages.build.done` after each. Release an
    implementer when its last task `succeeded` (parallel: each on its own `worker_done`; serial:
    after task N). A `failed` outcome stops the build and keeps that terminal open: set `note`
    and `attention.terminal=<handle>`, tell the user the handle, wait for their word.
 7. **Review.** When `done == tasks`, start the reviewer in the worktree (round 1; report
-   `review.md`), `stages.review.rounds=1`, arm the wait if none is running. Act on the first word of its body:
+   `review.md`), `stages.review.rounds=1`, end the turn. Act on the first word of its body:
    - `APPROVED` → release the reviewer, `stages.review.status=done`, go to step 8. The reviewer
      has written `pr-body.md`; you pass its path on, you do not read it.
    - `FIX:` → release the reviewer; start a fresh fix-round implementer (roles.md "implementer (fix
      round)", `--worktree name:<id> --agent claude --model opus --effort low`; the build
-     implementer's terminal is already released), arm the wait if none is running. On
+     implementer's terminal is already released), end the turn. On
      `succeeded` release it and start the reviewer again (round N+1, report `review-N+1.md`,
      previous reports listed). At most **2 fix rounds**: a third `FIX:` is handled as
      `NEEDS_USER` with `note="review: 2 fix rounds did not converge"`.
@@ -189,10 +192,10 @@ released after its last task. `events+="released <role> <handle>"` each time.
    retry blind. Record `stages.pr.number`, `stages.pr.url`,
    `note="PR #<n> open; Greptile check in 5 min"`. Then, in one response, arm two background
    commands: the Greptile delay (`mission_ops.py greptile-delay`) and the merge watcher
-   (`mission_ops.py merge-watch`; orca-commands.md Watchers). This mission needs no Orca wait until the greptile reviewer starts. The pipeline opens the PR itself: the user's request to run
+   (`mission_ops.py merge-watch`; orca-commands.md Watchers). The pipeline opens the PR itself: the user's request to run
    the mission is the authorisation to push this branch and open this one PR; nothing else is
    ever pushed.
-   - When the delay wakes you: start the greptile reviewer (roles.md), arm the wait if none is running.
+   - When the delay wakes you: start the greptile reviewer (roles.md), end the turn.
      `GREPTILE_OK` → release it, `stages.pr.greptile=<score>`, `stage=ready
      stages.pr.status=done note="ready: PR #<n> open, Greptile <score>; closes on merge"`.
      `NEEDS_USER:` → `stages.pr.status=waiting_user attention.terminal=<handle>
@@ -319,21 +322,25 @@ commit.
 
 ## Waiting
 
-Never block the turn on a worker. Every mission and every outside ask shares one Run
-(`<shared>`, from Binding) and one wait. The wait is one **background** Bash call
-(`run_in_background: true`) that writes the heartbeat, then exits when a batch lands or the
-timeout ends; the harness wakes you when it exits:
+Never block the turn on a worker, and never wait for mail. Every mission and every outside ask
+shares one Run (`<shared>`, from Binding). When mail lands for that Run, Orca types a notice
+into this idle terminal ("You have N orchestration message(s). Run `orca orchestration check
+--run <shared> --terminal <handle>`"), which starts a turn; a notice that lands mid-turn is
+shown inside the turn. That notice is the wake. Do not run the `check` it names: run the wake
+below, whose step 1 is the same consuming check plus the heartbeat.
 
-```text
-python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/coord.py wait --run <shared> --out <scratchpad>/pipeline/inbox.json
-```
+**Wake**, on every Orca notice and once at the end of Binding:
 
-Then end the turn. On the wake:
+1. Take the mail:
 
-1. Background task exit 0 → read `inbox.json` and route every message in the batch, oldest
-   first (Routing). Non-zero exit → nothing was written to `inbox.json`: read that background
-   task's output, `state.py notice add --kind wait --line "<code and one line>"`, and follow
-   the `consumer_fenced` rule below when the code says so (never rebind on your own).
+   ```text
+   python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/coord.py take --run <shared> --out <scratchpad>/pipeline/inbox.json
+   ```
+
+   Exit 0 → read `inbox.json` and route every message in the batch, oldest first (Routing).
+   An empty batch is normal (a second notice for mail already taken). Non-zero exit → nothing
+   was written: `state.py notice add --kind wait --line "<code and one line>"`, and follow the
+   `consumer_fenced` rule below when the code says so (never rebind on your own).
 2. `coord.py scan --run <shared>` → JSON list of inbox rows above the floor with no `answered`
    line, oldest first. Route each (Routing). Exit 5: the window was too short; run it once
    more with `--limit 500`, and only when that also exits 5, `state.py notice add --kind scan
@@ -343,14 +350,14 @@ Then end the turn. On the wake:
    Exit 5 (window too short, floor kept): the same rule as scan, run it once more with
    `--limit 500`, and only when that also exits 5, `state.py notice add --kind scan --line
    'advance window short: floor kept'`. Exit 3: as above.
-4. Arm the wait again. Always, also after a timeout or an empty batch.
+4. End the turn. Nothing to arm.
 
 **Routing**, for each message, in this order. The message record (from the `check --full`
 batch or a `scan` row) carries `id`, `sequence`, `type`, `from_handle` and `payload`:
 
 1. `state.py handled get <id> --seq <sequence>` prints `answered` → skip it: no action, no
    notice (answered is sticky, and a `sequence` at or below the scan floor counts as
-   answered, so a message the scan already handled is not run again when the wait delivers it).
+   answered, so a message the scan already handled is not run again when a take delivers it).
 2. Prints `started` → **Recovery** (below).
 3. Otherwise `state.py handled start <id> --seq <sequence> --type <type> --from <from_handle>
    --kind outside|mission --summary '<one line>'` **before any action** (`--seq` is the
@@ -380,34 +387,31 @@ restart; check <what>". Then `handled answer`. A crash between `reply` and `answ
 
 Rules:
 
-- **Never two waits.** One open `coord.py wait` at a time; a second consumer races on the
-  same FIFO. Every "arm the wait" in the Loop means "if none is running". Check first:
-  `pgrep -f "coord.py wait --run <shared>"`, exit 0 = one is running. Any read you need
-  between wakes is `--peek`. Inside a wake the old wait has exited: arm it once, at step 4.
-- **The wait is always armed.** Before any turn ends, a wait is running, whether or not any
-  mission is open or has a live worker. The exceptions are a Binding failure (no Run),
+- **Never wait for mail.** No `check --wait`, no background wait, no loop: a waiting `check`
+  takes the mail, so Orca has nothing to type a notice for and the wake never comes. Any read
+  you need between wakes is `--peek`.
+- **No mail without a Run.** The exceptions where you take no mail: a Binding failure (no Run),
   `consumer_fenced` (another terminal holds the Run), and another live coordinator (Intake,
-  Another coordinator?): no wait, and a notice.
+  Another coordinator?); each also gets a notice.
 - **Live worker** = a Dispatch id in an open mission's `dispatches` that is not in its
   `settled` (`state.py show` on each open mission from `state.py list`).
 - **A stop is per mission.** "Stop", "wait for their word" and "end the turn" in the Loop
   (implementer `failed`, `NEEDS_USER`, escalation, senior brainstorm, PR closed unmerged) hold
   that mission only.
-- **`consumer_fenced`** on `check`, `coord.py wait` or `worker-start`: another terminal took
+- **`consumer_fenced`** on `check`, `coord.py take` or `worker-start`: another terminal took
   the Run. Tell the user (and a notice); never rebind on your own (two sessions would fence
   each other over and over). Rebind with Binding only on the user's word.
-- A wake with an empty result or a timeout is a checkpoint, not a failure: re-arm. Three empty
-  wakes in a row, and at least one mission open: `worker-list --run <shared> --include-remote
-  --json`, following `page.nextCursor` while `page.hasMore`; map each row with `state.py owner
-  <row.dispatchId>` and follow `projection.nextAction` only on `live` rows. No open mission:
-  skip it.
-- A wake is not the user's reply. It can land while they type in a worker's terminal; their
+- A worker that stops without `worker_done` arrives as an `escalation` with `stopReason`
+  (orchestration skill, "When Orca wakes you"); route it like any escalation. There is no
+  timeout to count empty wakes on.
+- A notice is not the user's reply. It can land while they type in a worker's terminal; their
   word still arrives as a user message, a `status` message the worker relays, or an outside ask.
-- Watchers (Greptile delay, merge watcher) are background Bash too and run beside the wait;
-  they do not touch the Orca FIFO. No `timeout` binary exists on this Mac: a `timeout gh ...`
-  fails silently and the watcher never fires.
-- A foreground wait is wrong twice: the harness kills a foreground command at 10 min (the wait
-  asks for 15), and you cannot answer the user or update the board while it runs.
+- If no notice comes (a permission prompt was open, or the session was busy and the notice was
+  lost), the mail stays unread; the watchdog writes "coordinator: mail unread" after 5 min and
+  the next wake or Binding takes it.
+- Watchers (Greptile delay, merge watcher) are background Bash; the harness wakes you when one
+  exits. They do not touch the Orca mailbox. No `timeout` binary exists on this Mac: a
+  `timeout gh ...` fails silently and the watcher never fires.
 
 ## Outside asks
 
@@ -452,7 +456,8 @@ the paths.
 - "Greptile flagged a real bug, I'll fix and push." → Notify; the user decides.
 - "Agent tool is quicker for the readers." → No terminal for the user; Orca only.
 - "Worktree first, it saves a step." → After the plan, never before.
-- "I'll run `check --wait` in the foreground so I don't miss it." → Background only (Waiting).
+- "I'll run a `check --wait` (background or foreground) so I don't miss mail." → Never wait: it hides the mail from Orca's notice. End the turn; Orca wakes you (Waiting).
+- "The notice says run `orca orchestration check …`, I'll run that." → Run the Wake: `coord.py take` is the same check plus the heartbeat.
 - "`timeout 30 gh ...` is safer." → No such binary here; the watcher dies silently.
 - "This ask has no owner, I'll skip it." → A `question` with no `dispatchId` is an outside ask; answer it (Outside asks).
 - "I'll write mission.md with the Write tool." → `state.py file write`; the Write tool prompts under `~/.claude/pipeline` and stalls the session.

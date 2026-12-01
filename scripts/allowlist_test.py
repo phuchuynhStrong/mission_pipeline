@@ -13,7 +13,7 @@ import coordinator_setup  # noqa: E402
 ROOT = "/abs/plugin"
 DOCS = [os.path.join(REPO, "skills", "pipeline", "SKILL.md"),
         os.path.join(REPO, "skills", "pipeline", "references", "orca-commands.md")]
-CHECKED = ("orca ", "gh ", "python3 ", "pgrep ")
+CHECKED = ("orca ", "gh ", "python3 ")
 RAW = ("git ", "rm ", "mv ", "cp ", "sed ")
 
 
@@ -73,10 +73,11 @@ class AllowlistTest(unittest.TestCase):
                          "command": f"python3 -I {ROOT}/scripts/state.py note show"}])
         allow = s["permissions"]["allow"]
         for p in ("orca repo list", "orca orchestration inbox", "gh pr create", "gh pr list",
-                  "gh pr view", "pgrep -f", f"python3 -I {ROOT}/scripts/state.py",
+                  "gh pr view", f"python3 -I {ROOT}/scripts/state.py",
                   f"python3 -I {ROOT}/scripts/coord.py", f"python3 -I {ROOT}/scripts/mission_ops.py"):
             self.assertIn(f"Bash({p}:*)", allow)
         self.assertFalse(any(r in allow for r in ("Bash(orca:*)", "Bash(gh:*)", "Bash(git:*)")))
+        self.assertFalse(any("pgrep" in r for r in allow))  # no wait loop to guard any more
 
     def test_allowed_matching(self):
         s = coordinator_setup.settings(ROOT)

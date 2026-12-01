@@ -38,7 +38,7 @@ def settings(plugin_root):
     return {
         "permissions": {
             "defaultMode": "acceptEdits",
-            "allow": [rule(p) for p in ORCA + GH + py + ["pgrep -f"]],
+            "allow": [rule(p) for p in ORCA + GH + py],
             "deny": [rule(p) for p in DENY],
         },
         "hooks": {

@@ -28,7 +28,10 @@ Orca workers: read > spec > plan > tree > build > review.
 ## Persistent coordinator
 
 One long-lived coordinator session runs every mission on this Mac, in its own Orca terminal
-and workspace, apart from your daily repo. Other tools and Claude sessions talk to it with
+and workspace, apart from your daily repo. It never polls: when Run mail lands, Orca types a
+notice ("You have N orchestration messages…") into its idle terminal, and that starts its
+turn (0.6.0). An idle coordinator takes no turns. Do not type into its terminal while it
+works; a notice and your text can land together. Other tools and Claude sessions talk to it with
 `orca orchestration send --to run:<shared> --type question`. `<root>` below is the installed
 plugin folder; `<shared>` comes from `python3 -I <root>/scripts/state.py run`.
 
@@ -66,8 +69,9 @@ plugin folder; `<shared>` comes from `python3 -I <root>/scripts/state.py run`.
    launchctl load ~/Library/LaunchAgents/com.mission-pipeline.coordinator-watchdog.plist
    ```
 
-5. When the coordinator is live but not waiting (fenced, a permission prompt, Binding
-   failed), the watchdog writes a notice to the board and does not launch. A new watchdog
+5. When the coordinator is live but not working (fenced, a permission prompt, Run mail
+   unread for more than 5 minutes), the watchdog writes a notice to the board and does not
+   launch. A new watchdog
    notice replaces the older open ones, and the next ok check clears them. After two failed
    launches in a row it pauses. Fix the cause, then:
 
@@ -76,7 +80,8 @@ plugin folder; `<shared>` comes from `python3 -I <root>/scripts/state.py run`.
    ```
 
 6. After every plugin update, run step 2 (settings) and step 4 (plist, then `launchctl
-   unload` and `load` it again) once more: both files hold `<root>`, and `<root>` holds the
+   unload` and `load` it again) once more, and restart the coordinator only when no open
+   mission has a live worker (0.6.0 drops `coord.py wait`; an old session still runs it): both files hold `<root>`, and `<root>` holds the
    plugin version, so the old paths point at a folder that is gone.
 
 ## For tool authors

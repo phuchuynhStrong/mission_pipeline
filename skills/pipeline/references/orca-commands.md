@@ -19,6 +19,7 @@ python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py run --set <run_id> --terminal 
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/coord.py seed --run <shared>       # every Binding; exit 3 "already seeded" = normal; other failure: notice
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py note show                 # pending decisions, recent answers
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py handled open              # started, not answered -> Recovery
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py heartbeat --terminal $ORCA_TERMINAL_HANDLE   # Binding step 8, then one wake (below)
 # every worker-start below also carries --run <shared>; record result.dispatchId with dispatches+=
 
 # intake: the mission's repo must be registered; owner/repo from its origin
@@ -64,10 +65,9 @@ orca orchestration worker-start --spec "..." --task-title "review <id> r<n>" \
 orca orchestration worker-start --spec "..." --task-title "greptile <id> PR <n>" \
   --worktree name:<id> --agent claude --model opus --effort high --run <shared> --json
 
-# wait (ALWAYS background Bash, see SKILL.md Waiting), answer, settle
-pgrep -f "coord.py wait --run <shared>"                                    # exit 0 = a wait is running: do not arm another
-python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/coord.py wait --run <shared> --out <scratchpad>/pipeline/inbox.json   # heartbeat, then check --wait ... --full --json; non-zero: nothing written
-python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/coord.py scan --run <shared>      # after every wake: inbox --limit 100 --full --json -> unanswered rows above the floor; exit 5 = window short
+# wake (on every Orca notice and at the end of Binding; never a waiting check, see SKILL.md Waiting), answer, settle
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/coord.py take --run <shared> --out <scratchpad>/pipeline/inbox.json   # heartbeat, then check --run --full --json (no --wait); non-zero: nothing written
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/coord.py scan --run <shared>      # after every take: inbox --limit 100 --full --json -> unanswered rows above the floor; exit 5 = window short
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/coord.py advance --run <shared>   # after routing them: move the floor up; exit 5 = window short, floor kept
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/coord.py scan --run <shared> --limit 500      # scan or advance exit 5: once more; exit 5 again -> notice add --kind scan
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py handled get <message_id> --seq <sequence>   # answered (also at/below the floor) -> skip | started -> Recovery | none
@@ -83,7 +83,7 @@ orca orchestration reply --id <message_id> --body '<answer>' --json
 orca orchestration worker-show --dispatch <dispatch_id> --json             # -> terminal handle; per-Dispatch cleanup over the mission's dispatches
 orca orchestration worker-release --dispatch <dispatch_id> --json        # right after its worker_done
 orca terminal close --terminal <handle> --json                            # when release says `retained` (user typed there)
-orca orchestration worker-list --run <shared> --include-remote --json     # three empty waits, and Recovery before re-doing a worker-start; rows carry dispatchId; page with --cursor
+orca orchestration worker-list --run <shared> --include-remote --json     # Recovery before re-doing a worker-start; rows carry dispatchId; page with --cursor
 
 # PR (stage `pr`); <base> is the mission's base_branch, <owner_repo> from the state file; cwd never matters
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py push <slug> <id>                     # git push -u origin <branch>, mission branch only
@@ -127,9 +127,6 @@ python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py merge-watch <slug> <id>
   <payload.dispatchId>` `live` → act on that mission; `settled` (a re-sent done from an
   already settled dispatch) → ignore it; exit 3, 4 or other → notice. Never drop a message as
   "not yours" because it belongs to another mission.
-- A `consumer_fenced` error on `check` or `worker-start`: another terminal took the shared Run
+- A `consumer_fenced` error on `check`, `coord.py take` or `worker-start`: another terminal took the shared Run
   (it fences even `--peek`). Tell the user; do not rebind on your own. Rebind with Binding only
   on the user's word.
-- Three empty waits in a row: `worker-list --run <shared> --include-remote --json`, follow
-  `page.nextCursor` while `page.hasMore`, map each row with `state.py owner <row.dispatchId>`
-  and follow `projection.nextAction` only on `live` rows.
