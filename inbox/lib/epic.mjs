@@ -69,6 +69,7 @@ export function epicView(e, missionViews) {
     waits: children.filter((c) => c.stage === 'queue' && c.waits_for.length > 0).length,
     updated: e.updated || null,
     terminal: CLOSED.includes(e.status),
+    autopilot: e.autopilot === true,
   };
 }
 

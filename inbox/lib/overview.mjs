@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 const TERMINAL = ['done', 'aborted']; // scripts/state.py TERMINAL
-const NOT_MISSION_DIRS = new Set(['files', 'escalations', 'proposals', 'epics']); // state.py NOT_SLUGS
+const NOT_MISSION_DIRS = new Set(['files', 'escalations', 'proposals', 'epics', 'schedules']); // state.py NOT_SLUGS
 const CACHE_MS = 5000;
 export const RECENT_MS = 14 * 24 * 60 * 60 * 1000; // done/aborted missions stay listed this long after their last update
 
@@ -104,6 +104,7 @@ export function missionView(m) {
     epic: typeof m.epic === 'string' && m.epic ? m.epic : null,
     waits_for: Array.isArray(m.waits_for) ? m.waits_for.filter((x) => typeof x === 'string') : [],
     merged: m.merged === true,
+    autopilot: m.autopilot === true,
   };
 }
 
@@ -196,6 +197,8 @@ export async function overview({ workerList = defaultWorkerList, listItems, home
     }
   }
   const epics = rawEpics.map((e) => epicView(e, [...missions, ...extra]));
+  const { listSchedules } = await import('./schedules.mjs');
+  const schedules = await listSchedules({ home, now });
 
-  return { generated: new Date(now()).toISOString(), missions, workers, workers_error, notices, items, epics };
+  return { generated: new Date(now()).toISOString(), missions, workers, workers_error, notices, items, epics, schedules };
 }

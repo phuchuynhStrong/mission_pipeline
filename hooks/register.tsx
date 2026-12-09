@@ -433,6 +433,7 @@ async function load($: EngineInterface, option: string) {
   const foundEpics: Epic[] = []
   for (const repo of await $.fs.list(root)) {
     if (repo.kind !== 'dir') continue
+    if (repo.name === 'files' || repo.name === 'escalations' || repo.name === 'proposals' || repo.name === 'schedules') continue
     if (repo.name === 'epics') {
       // epics/<repo>/<id>.json: epic records, not a repo of missions
       for (const slug of await $.fs.list(`${root}/epics`)) {

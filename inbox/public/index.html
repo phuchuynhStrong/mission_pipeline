@@ -200,6 +200,31 @@ svg.dag .ah { fill: var(--text-dim); }
 .prop .why { color: var(--text-dim); font-style: italic; margin: 0 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .prop .meta { font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
 .prop .meta a { margin-right: 8px; }
+.modal-bg { position: fixed; inset: 0; background: rgba(0, 0, 0, .55); display: grid; place-items: center; z-index: 50; padding: 16px; }
+.modal-bg[hidden] { display: none; }
+.modal { width: 100%; max-width: 500px; background: var(--surface); border: 1px solid var(--border-bright); border-radius: var(--r2); padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.modal h2 { margin: 0; font-size: 16px; }
+.field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.field label { color: var(--text-dim); font-size: 12px; }
+.field input[type="text"], .field input[type="datetime-local"], .field select, .field textarea {
+  font: inherit; background: var(--bg); color: var(--text); border: 1px solid var(--border-bright);
+  border-radius: var(--r1); padding: 6px 8px;
+}
+.field textarea { min-height: 64px; resize: vertical; }
+.row2 { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.row2 > .field { flex: 1; min-width: 160px; }
+.chk { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; cursor: pointer; }
+.mfoot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.sched-box { margin: 0 16px 12px; border: 1px solid var(--border); border-radius: var(--r2); background: var(--surface); overflow: hidden; }
+.sched-box[hidden] { display: none; }
+.sched-head { padding: 8px 12px; border-bottom: 1px solid var(--border); font: 600 11px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--text-dim); }
+.srow { display: flex; gap: 8px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 13px; flex-wrap: wrap; }
+.srow:last-child { border-bottom: 0; }
+.srow .stt { flex: 1; min-width: 180px; }
+.srow .stt b { margin-right: 6px; }
+.srow .sacts { display: flex; gap: 6px; align-items: center; }
+.btn.sm { padding: 2px 8px; font-size: 12px; }
+.btn.pri { background: var(--accent); color: #0b0e14; border-color: var(--accent); font-weight: 600; }
 @media (max-width: 860px) {
   .shell { grid-template-columns: minmax(0, 1fr); align-content: start; }
   .side { position: static; height: auto; overflow-x: auto; min-width: 0; flex-direction: row; flex-wrap: nowrap; align-items: center; border-right: 0; border-bottom: 1px solid var(--border); }
@@ -221,6 +246,7 @@ svg.dag .ah { fill: var(--text-dim); }
   <a class="nav" id="n-missions" href="#/missions">Missions <span class="n" id="n-missions-c"></span></a>
   <a class="nav" id="n-health" href="#/health">Health <span class="n" id="n-health-c"></span></a>
   <a class="nav" id="n-improve" href="#/improve">Improve <span class="n" id="n-improve-c"></span></a>
+  <button class="btn pri" id="new-btn" type="button" style="margin:8px 0 0">+ New</button>
   <div class="foot"><span class="conn" id="conn">connecting…</span><button class="btn" id="refresh" type="button">Refresh</button></div>
 </nav>
 <div class="content">
@@ -252,7 +278,8 @@ svg.dag .ah { fill: var(--text-dim); }
 </section>
 
 <section class="view" id="v-missions" aria-labelledby="h-missions" hidden>
-  <header class="vhead"><h1 id="h-missions">Missions</h1><span class="pill dim">open, plus done and aborted of the last 14 days</span></header>
+  <header class="vhead"><h1 id="h-missions">Missions</h1><span class="pill dim">open, plus done and aborted of the last 14 days</span><button class="btn pri sm" id="new-btn-2" type="button" style="margin-left:auto">+ New mission / epic</button></header>
+  <div class="sched-box" id="sched-box" hidden><div class="sched-head">Scheduled</div><div id="sched-list"></div></div>
   <div class="filters" id="filters" role="tablist"></div>
   <div class="mlist" id="mlist"></div>
 </section>
@@ -300,6 +327,43 @@ svg.dag .ah { fill: var(--text-dim); }
   <div id="props"></div>
 </section>
 </div>
+</div>
+<div class="modal-bg" id="launch-modal" hidden role="dialog" aria-modal="true" aria-labelledby="lm-title">
+  <form class="modal" id="launch-form">
+    <h2 id="lm-title">Send to pipeline</h2>
+    <div class="field">
+      <label for="lm-ticket">Linear ticket or epic ID (optional if prompt given)</label>
+      <input id="lm-ticket" type="text" placeholder="WBS-15461">
+    </div>
+    <div class="field">
+      <label for="lm-prompt">Or describe the feature / bug</label>
+      <textarea id="lm-prompt" placeholder="Optional mission text when not using a ticket"></textarea>
+    </div>
+    <div class="row2">
+      <div class="field">
+        <label for="lm-repo">Repository</label>
+        <select id="lm-repo" required></select>
+      </div>
+      <div class="field">
+        <label for="lm-base">Base branch (optional)</label>
+        <input id="lm-base" type="text" placeholder="repo default">
+      </div>
+    </div>
+    <div class="row2">
+      <label class="chk"><input type="radio" name="lm-when" value="now" checked> Start now</label>
+      <label class="chk"><input type="radio" name="lm-when" value="later"> Schedule</label>
+      <div class="field" id="lm-at-wrap" hidden>
+        <label for="lm-at">Start at (local time)</label>
+        <input id="lm-at" type="datetime-local">
+      </div>
+    </div>
+    <label class="chk"><input id="lm-auto" type="checkbox"> Auto-pilot (Advisor · Claude Fable 5.2 medium)</label>
+    <p class="msg err" id="lm-err" hidden></p>
+    <div class="mfoot">
+      <button class="btn" id="lm-cancel" type="button">Cancel</button>
+      <button class="btn pri" id="lm-submit" type="submit">Send</button>
+    </div>
+  </form>
 </div>
 <script>
 "use strict";
@@ -440,6 +504,7 @@ svg.dag .ah { fill: var(--text-dim); }
       we.textContent = state.workers_error ? "Worker list failed: " + state.workers_error : "";
       we.hidden = !state.workers_error;
     } else if (r.view === "missions") {
+      renderSchedules(Array.isArray(state.schedules) ? state.schedules : []);
       renderMissions(missions, workers, Array.isArray(state.epics) ? state.epics : []);
     } else if (r.view === "mission") {
       renderMission(r, workers);
@@ -476,6 +541,7 @@ svg.dag .ah { fill: var(--text-dim); }
       statusIcon(m),
       h("span", { class: "tt" }, h("b", {}, str(m.ticket || m.id)), str(m.title)),
       h("span", { class: "chips" },
+        m.autopilot ? h("span", { class: "c2 acc" }, "autopilot") : null,
         !m.terminal ? h("span", { class: "c2" + (m.waiting ? " acc" : "") }, str(m.stage)) : null,
         waits ? h("span", { class: "c2 acc" }, waits) : null,
         nLive ? h("span", { class: "c2 acc" }, nLive + (nLive === 1 ? " agent" : " agents")) : null,
@@ -494,6 +560,7 @@ svg.dag .ah { fill: var(--text-dim); }
       h("span", { class: "tt" }, h("b", {}, str(e.ticket || e.id)), str(e.title)),
       h("span", { class: "chips" },
         h("span", { class: "c2" }, "epic"),
+        e.autopilot ? h("span", { class: "c2 acc" }, "autopilot") : null,
         h("span", { class: "c2" }, e.merged + "/" + (e.children || []).length + " merged"),
         e.waits ? h("span", { class: "c2 acc" }, e.waits + " waits") : null),
       h("span", { class: "when", title: str(e.updated) }, age(e.updated)));
@@ -604,6 +671,7 @@ svg.dag .ah { fill: var(--text-dim); }
       h("span", { class: "t2" }, str(e.title)), h("span", { class: "c2" }, "epic"),
       h("span", { class: "c2" }, str(e.merged) + "/" + (e.children || []).length + " merged"),
       e.waits ? h("span", { class: "c2 acc" }, e.waits + " waits") : null,
+      !e.terminal ? autopilotBtn("epics", e.repo_slug, e.id, Boolean(e.autopilot)) : null,
       page ? h("span", { class: "c2", title: str(page.value) }, "order.html") : null].filter(Boolean));
     if (!d) {
       $("efeed").replaceChildren(h("p", { class: edetail.error ? "msg err" : "empty" }, edetail.error || "Loading…"));
@@ -682,6 +750,7 @@ svg.dag .ah { fill: var(--text-dim); }
       m.epic ? h("a", { class: "c2", href: ehref(m.repo_slug, m.epic) }, "epic " + str(((state && state.epics) || []).find((x) => x.repo_slug === m.repo_slug && x.id === m.epic)?.ticket || m.epic)) : null,
       pr ? h("a", { class: "c2", href: pr, target: "_blank", rel: "noopener noreferrer" }, "PR #" + str(m.pr.number) + " ↗") : null,
       m.greptile ? h("span", { class: "c2" }, "Greptile " + str(m.greptile)) : null,
+      !m.terminal ? autopilotBtn("missions", m.repo_slug, m.id, Boolean(m.autopilot)) : null,
       !m.terminal && m.stage ? h("span", { class: "c2" + (m.waiting ? " acc" : "") }, str(m.stage)) : null].filter(Boolean));
     if (!d) {
       $("feed").replaceChildren(h("p", { class: detail.error ? "msg err" : "empty" }, detail.error || "Loading…"));
@@ -1021,8 +1090,10 @@ svg.dag .ah { fill: var(--text-dim); }
       chip = "Sending";
       line = "“" + str(it.answer && it.answer.text) + "” · sending…";
     } else if (it.status === "closed") {
-      chip = "Closed";
-      line = it.closed_reason ? str(it.closed_reason) : "closed";
+      chip = it.resolved_by === "advisor" ? "Advisor" : "Closed";
+      line = it.resolved_by === "advisor" && it.answer && it.answer.text
+        ? "“" + str(it.answer.text) + "” · resolved by advisor"
+        : (it.closed_reason ? str(it.closed_reason) : "closed");
     }
     const when = it.status === "answered" && it.delivery ? "sent " + age(it.delivery.at) + " ago" : age(it.updated);
     return h("article", { class: "card done" },
@@ -1071,6 +1142,134 @@ svg.dag .ah { fill: var(--text-dim); }
       n.mission ? h("span", { class: "w" }, "· " + str(n.mission)) : null,
       n.at ? h("span", { class: "w" }, "· " + age(n.at)) : null);
   }
+
+  // ---------- schedules, launch modal, autopilot toggle ----------
+  function autopilotBtn(kind, slug, id, on) {
+    const b = h("button", { type: "button", class: "btn sm" + (on ? " pri" : "") }, on ? "Autopilot: ON" : "Autopilot: OFF");
+    b.addEventListener("click", async () => {
+      b.disabled = true;
+      try {
+        const r = await api("/api/" + kind + "/" + encodeURIComponent(slug) + "/" + encodeURIComponent(id) + "/autopilot",
+          { method: "POST", body: JSON.stringify({ autopilot: !on }) });
+        if (!r.ok) showErr("Autopilot toggle failed: " + str(r.body && r.body.error || ("HTTP " + r.status)));
+        else { showErr(""); load(); loadDetail(true); loadEpic(true); }
+      } finally {
+        b.disabled = false;
+      }
+    });
+    return b;
+  }
+
+  function fmtLocal(iso) {
+    const t = Date.parse(iso);
+    if (!Number.isFinite(t)) return str(iso);
+    return new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  }
+
+  function renderSchedules(schedules) {
+    const active = schedules.filter((s) => s.status !== "sent" && s.status !== "canceled");
+    const box = $("sched-box");
+    box.hidden = active.length === 0;
+    if (!active.length) return;
+    $("sched-list").replaceChildren(...active.map((sc) => {
+      const label = sc.ticket || sc.prompt || sc.id;
+      const startBtn = h("button", { type: "button", class: "btn sm pri" }, "Start now");
+      startBtn.addEventListener("click", async () => {
+        startBtn.disabled = true;
+        const r = await api("/api/schedules/" + encodeURIComponent(sc.id) + "/start-now", { method: "POST", body: "{}" });
+        if (!r.ok) showErr("Start now failed: " + str(r.body && r.body.error || ("HTTP " + r.status)));
+        else { showErr(""); load(); }
+      });
+      const apBtn = h("button", { type: "button", class: "btn sm" }, sc.autopilot ? "Autopilot: ON" : "Autopilot: OFF");
+      apBtn.addEventListener("click", async () => {
+        apBtn.disabled = true;
+        await api("/api/schedules/" + encodeURIComponent(sc.id) + "/update", { method: "POST", body: JSON.stringify({ autopilot: !sc.autopilot }) });
+        load();
+      });
+      const cancelBtn = h("button", { type: "button", class: "btn sm" }, "Cancel");
+      cancelBtn.addEventListener("click", async () => {
+        cancelBtn.disabled = true;
+        await api("/api/schedules/" + encodeURIComponent(sc.id) + "/cancel", { method: "POST", body: "{}" });
+        load();
+      });
+      return h("div", { class: "srow" },
+        h("span", { class: "stt" },
+          h("b", {}, str(label)),
+          h("span", { class: "c2" }, str(sc.repo_slug)),
+          h("span", { class: "c2" + (sc.status === "missed" || sc.status === "failed" ? " acc" : "") }, str(sc.status) + " · " + fmtLocal(sc.start_at)),
+          sc.autopilot ? h("span", { class: "c2 acc" }, "autopilot") : null,
+          sc.error ? h("span", { class: "c2" }, "err: " + str(sc.error).slice(0, 60)) : null),
+        h("span", { class: "sacts" }, startBtn, apBtn, cancelBtn));
+    }));
+  }
+
+  let reposLoaded = false;
+  async function openLaunchModal() {
+    $("lm-err").hidden = true;
+    $("lm-err").textContent = "";
+    $("launch-modal").hidden = false;
+    if (!reposLoaded) {
+      const sel = $("lm-repo");
+      sel.replaceChildren(h("option", { value: "" }, "Loading repos…"));
+      const r = await api("/api/repos");
+      if (r.ok && Array.isArray(r.body && r.body.repos) && r.body.repos.length) {
+        reposLoaded = true;
+        sel.replaceChildren(...r.body.repos.map((rp) => h("option", { value: rp.path }, rp.name + " (" + rp.path + ")")));
+      } else {
+        sel.replaceChildren(h("option", { value: "" }, "Could not load repos"));
+      }
+    }
+  }
+  $("new-btn").addEventListener("click", openLaunchModal);
+  $("new-btn-2").addEventListener("click", openLaunchModal);
+  $("lm-cancel").addEventListener("click", () => { $("launch-modal").hidden = true; });
+  $("launch-modal").addEventListener("click", (e) => { if (e.target === $("launch-modal")) $("launch-modal").hidden = true; });
+  for (const rad of document.querySelectorAll('input[name="lm-when"]')) {
+    rad.addEventListener("change", () => {
+      const later = document.querySelector('input[name="lm-when"]:checked').value === "later";
+      $("lm-at-wrap").hidden = !later;
+      if (later && !$("lm-at").value) {
+        const d = new Date(Date.now() + 60 * 60 * 1000);
+        const p = (n) => String(n).padStart(2, "0");
+        $("lm-at").value = d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + "T" + p(d.getHours()) + ":" + p(d.getMinutes());
+      }
+    });
+  }
+  $("launch-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errEl = $("lm-err");
+    errEl.hidden = true;
+    const ticket = $("lm-ticket").value.trim();
+    const prompt = $("lm-prompt").value.trim();
+    const repo = $("lm-repo").value.trim();
+    const base_branch = $("lm-base").value.trim();
+    const autopilot = $("lm-auto").checked;
+    const later = document.querySelector('input[name="lm-when"]:checked').value === "later";
+    let start_at = null;
+    if (later) {
+      const raw = $("lm-at").value;
+      if (!raw) { errEl.textContent = "Pick a start time."; errEl.hidden = false; return; }
+      const d = new Date(raw);
+      if (Number.isNaN(d.getTime())) { errEl.textContent = "Invalid start time."; errEl.hidden = false; return; }
+      start_at = d.toISOString();
+    }
+    $("lm-submit").disabled = true;
+    try {
+      const r = await api("/api/launch", { method: "POST", body: JSON.stringify({ ticket, prompt, repo, base_branch, start_at, autopilot }) });
+      if (!r.ok) {
+        errEl.textContent = str(r.body && r.body.error || ("HTTP " + r.status));
+        errEl.hidden = false;
+      } else {
+        $("launch-modal").hidden = true;
+        $("lm-ticket").value = "";
+        $("lm-prompt").value = "";
+        $("lm-base").value = "";
+        load();
+      }
+    } finally {
+      $("lm-submit").disabled = false;
+    }
+  });
 
   // ---------- live updates ----------
   $("refresh").addEventListener("click", () => { load(); loadDetail(true); loadEpic(true); loadPhase2(); });

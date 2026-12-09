@@ -33,6 +33,7 @@ must be able to type into a brainstorm senior's terminal, and only Orca workers 
 | orderer (epic) | claude | opus | medium | `path:<repo>` | epic.md + relations.json + each child's plan | `--report-path` order.json (writes order.html), body `ORDER: <n> waits` |
 | plan re-check (epic) | claude | opus | medium | mission worktree | spec + plan + the merges it waited for | body `PLAN_OK`, `PLAN_UPDATED` + `tasks:` line, `SPEC_STALE: <line>` or `FAILED: <line>` |
 | qa draft | claude | opus | medium | mission worktree | ticket, PR, diff | body `PUBLISHED: <url>` (page published, ticket comment posted) or `CONFIRM: <n>` (not published); `--report-path` the page |
+| advisor (autopilot) | claude | claude-fable-5-2 | medium | `path:<repo>` (`--keep-open`, reused via `--terminal`) | mission/epic, spec, plan, detail page, `advisor-log.md` | body `DECISION: <option or answer>` or `ESCALATE_HUMAN: <reason>`; `--report-path` decision note |
 
 Task-spec templates: `references/roles.md`. Fill every `{placeholder}`; a worker sees only
 its spec.
@@ -148,7 +149,10 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
       reviewer now; else arm `mission_ops.py greptile-delay` with `--seconds` = the time left.
       Stage `pr` or `ready` → arm `mission_ops.py merge-watch`. Every epic `state.py epic list` shows as
       `building` → Epics E4; as `planning` → E2's `epic status` check; as `ordering` → `worker-show --dispatch <last order.dispatches id>`:
-      still running → wait; ended with no `order.settled` entry → E3's failure rule. Stage `merged` → no watcher: a qa draft,
+      still running → wait; ended with no `order.settled` entry → E3's failure rule. For every open
+      mission or epic with an unsettled `advisor.dispatches` entry → `worker-show`: still running →
+      wait; ended with no `worker_done` → fall back to human `state.py escalate`. For any epic with
+      no live advisor and non-empty `advisor.queue` → pop and dispatch the next queued stop. Stage `merged` → no watcher: a qa draft,
       precheck or owner page worker still active → wait for it (Waiting); none active → run Finish.
    8. `state.py heartbeat --terminal $ORCA_TERMINAL_HANDLE`, then one wake (Waiting, steps 1 to
       3): mail that came while no coordinator ran is taken now, because no Orca notice comes
@@ -599,10 +603,49 @@ re-check" (roles.md, `--worktree name:<id>`; `{merged}` one line per awaited mis
 **E6. End.** After E4 in Finish or Abort of a child of an epic that is not `aborted`: `state.py epic
 status` prints `all-closed merged=<n>`: `n` ≥ 1 → `epic set ... status=done events+="all children
 closed"`, epic ticket by Finish step 2's rule (In Progress → Dev Complete), a notice; `n` = 0 →
-`epic set ... status=aborted`, the ticket stays, a notice. "Stop <epic>" from the user →
-`epic set ... status=aborted` FIRST, then Abort (step 10) every open child and stop the orderer if
-it runs; the ticket stays. Aborting one child of a `planning` epic → E2's `epic status` check
+`epic set ... status=aborted`, the ticket stays, a notice. Close `epic.advisor.terminal` if set. "Stop <epic>" from the user →
+`epic set ... status=aborted` FIRST, then Abort (step 10) every open child, stop the orderer if
+it runs, and close `epic.advisor.terminal` if set; the ticket stays. Aborting one child of a `planning` epic → E2's `epic status` check
 (the order may now run).
+
+## Auto-pilot (Advisor)
+
+Design: `docs/superpowers/specs/2026-12-10-scheduled-start-and-autopilot-advisor-design.md`. Opt-in
+per mission or epic from the Factory Inbox (`autopilot: true` in the launch or schedule ask; pass
+`--autopilot` to `state.py new` or `state.py epic new`; epic children inherit the epic's flag).
+Mid-flight toggle ask (`Set autopilot on|off for mission|epic <slug>/<id>`): update `autopilot`
+with `state.py set` (for an epic, also update all its open children) and reply.
+
+- **Interception (all stations):** Whenever a mission with `autopilot=true` reaches any stop that
+  would call `state.py escalate` (`validate`, `implementer_failed`, `review`, `greptile`,
+  `precheck`, `ui_review`, `risk_gate`, `recheck`, `epic_wait`, `qa_confirm`, `escalation`,
+  `question`):
+  1. Check loop caps: `state.py count <slug> <id> advisor_station:<station>` (limit 2) and
+     `state.py count <slug> <id> advisor_total` (limit 8). Either exits 5 → fall back to normal
+     human `state.py escalate` + notice `"autopilot loop cap reached at <station>"`.
+  2. Resolve the Advisor owner: the epic (if `m.epic` is set) or the mission (if standalone).
+     If the epic's Advisor already has an unsettled dispatch in `advisor.dispatches`, append the
+     stop `{slug, id, station, question, options, detail_path}` to `epic.advisor.queue` and wait.
+  3. **Lazy spawn / reuse:** If `advisor.terminal` is empty, start `roles.md` "advisor" with
+     `--worktree path:<repo> --agent claude --model claude-fable-5-2 --effort medium --keep-open
+     --run <shared>`, rename it `advisor <id-or-eid>`, and record `advisor.terminal=<handle>`.
+     Otherwise reuse it with `--terminal <advisor.terminal> --run <shared>` (omit `--agent`,
+     `--model`, `--effort`, `--worktree`); if the terminal is gone, clear `advisor.terminal` and
+     spawn a fresh one. Record `advisor.dispatches+=<dispatchId>` and a lane `advisor <station>`.
+- **Verdict (`worker_done`):** Settle `advisor.settled+=<dispatchId>`. Do **not** close the
+  Advisor terminal (keep it open for reuse until Finish/Abort or Epic E6). Act on the first word:
+  - `DECISION: <text>` → append one summary line to `advisor-log.md` (`state.py file append`),
+    write a closed audit item (`state.py escalate <slug> <id> --station <station> --question ...
+    --detail <decision_path> --resolved-by advisor --decision '<text>'`), log
+    `events+="advisor (<station>): <text>"`, and execute the exact branch as if Phuc answered
+    `<text>`. (At `risk_gate`, `I will merge` clears the stop into Phuc's merge queue; you never merge.)
+  - `ESCALATE_HUMAN: <reason>` → fall back to normal human `state.py escalate`, prefixing the
+    question with `[Advisor escalated: <reason>]` and noting the decision file in `events+=`.
+  - `failed` or missing verdict word → mark lane failed, post a notice, fall back to human `state.py escalate`.
+  - If epic and `epic.advisor.queue` is non-empty, pop and dispatch the next queued stop.
+- **Teardown:** On standalone mission Finish (step 9) or Abort (step 10), if `advisor.terminal` is
+  set, release any live advisor dispatch and run `orca terminal close --terminal <handle> --json`.
+  For an epic, teardown happens at E6 End / Stop epic.
 
 ## Waiting
 
@@ -652,7 +695,8 @@ batch or a `scan` row) carries `id`, `sequence`, `type`, `from_handle` and `payl
      (Outside asks); any other type → notice, no action.
    - `dispatchId` → `state.py owner <dispatchId>`: exit 0 `… live` → act on that mission as
      the Loop says; exit 0 `… settled` → a re-sent message, no action; `… epic-live` → the
-     epic's orderer (Epics E3); `… epic-settled` → no action; exit 3 (no owner), 4
+     epic's orderer (Epics E3); `… epic-settled` → no action; `… advisor-live` / `… epic-advisor-live` →
+     Auto-pilot (Advisor); `… advisor-settled` / `… epic-advisor-settled` → no action; exit 3 (no owner), 4
      or any other code → notice with the message type, Dispatch id and task title, no action.
      A late message from a worker of a done or aborted mission never gets the user's
      authority.

@@ -14,6 +14,10 @@ import { overview, defaultWorkerList } from './lib/overview.mjs';
 import { missionDetail } from './lib/mission.mjs';
 import { epicDetail } from './lib/epic.mjs';
 import { health, setMetric, listProposals, decideProposal, evalsDir } from './lib/health.mjs';
+import {
+  createSchedule, claimStartNow, recordScheduleDelivery, cancelSchedule, updateSchedule,
+  launchBody, sendOutsideAsk, defaultRepoList,
+} from './lib/schedules.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const INDEX_HTML = path.join(HERE, 'public', 'index.html');
@@ -171,12 +175,20 @@ export async function recoverStuck({ now = Date.now() } = {}) {
 
 // senderHandle: the Orca terminal outside_ask sends go out from; empty means those sends fail at once.
 export async function createServer({ home = defaultHome(), deliverRun, workerList = defaultWorkerList,
-  senderHandle = process.env.ORCA_TERMINAL_HANDLE, evals = evalsDir() } = {}) {
+  repoList = defaultRepoList, senderHandle = process.env.ORCA_TERMINAL_HANDLE, evals = evalsDir() } = {}) {
   const hasSender = typeof senderHandle === 'string' && senderHandle.trim() !== '';
   home = path.resolve(home);
   // lib/items.mjs reads PIPELINE_HOME from the environment on every call.
   process.env.PIPELINE_HOME = home;
   await fsp.mkdir(home, { recursive: true });
+  if (hasSender) {
+    try {
+      await fsp.writeFile(path.join(home, 'inbox-terminal.json'),
+        JSON.stringify({ terminal: senderHandle.trim(), updated: new Date().toISOString() }, null, 2) + '\n', 'utf8');
+    } catch {
+      // non-fatal
+    }
+  }
   const token = await ensureToken(home);
   const recovered = await recoverStuck();
 
@@ -306,6 +318,107 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
 
     if (method === 'GET' && p === '/api/state') {
       return sendJson(res, 200, await overview({ workerList, listItems, home }));
+    }
+    if (method === 'GET' && p === '/api/repos') {
+      try {
+        return sendJson(res, 200, { repos: await repoList() });
+      } catch (err) {
+        return sendJson(res, 502, { error: String(err?.message || err) });
+      }
+    }
+    if (method === 'POST' && p === '/api/launch') {
+      const body = await readBody(req);
+      const ticket = typeof body.ticket === 'string' ? body.ticket.trim() : '';
+      const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+      const repo = typeof body.repo === 'string' ? body.repo.trim() : '';
+      const base_branch = typeof body.base_branch === 'string' ? body.base_branch.trim() : '';
+      const autopilot = body.autopilot === true;
+      const start_at = typeof body.start_at === 'string' && body.start_at.trim() ? body.start_at.trim() : null;
+      if (!ticket && !prompt) return sendJson(res, 400, { error: 'ticket_or_prompt_required' });
+      if (!repo) return sendJson(res, 400, { error: 'repo_required' });
+      if (start_at) {
+        const ms = Date.parse(start_at);
+        if (Number.isNaN(ms)) return sendJson(res, 400, { error: 'bad_start_at' });
+        const schedule = await createSchedule({ home, ticket, prompt, repo, base_branch, start_at, autopilot });
+        return sendJson(res, 200, { ok: true, mode: 'scheduled', schedule });
+      }
+      if (!hasSender) return sendJson(res, 409, { error: NO_SENDER_ERROR });
+      const label = ticket || prompt.slice(0, 40);
+      const result = await sendOutsideAsk({
+        home,
+        subject: 'Launch ' + label,
+        body: launchBody({ ticket, prompt, repo, base_branch, autopilot }),
+        ...deliverOpts,
+      });
+      if (!result.ok) return sendJson(res, 502, { ok: false, error: result.error });
+      return sendJson(res, 200, { ok: true, mode: 'now', message_id: result.message_id });
+    }
+    const sc = /^\/api\/schedules\/([^/]+)\/(start-now|cancel|update)$/.exec(p);
+    if (sc) {
+      if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+      let sid;
+      try {
+        sid = decodeURIComponent(sc[1]);
+      } catch {
+        return sendJson(res, 404, { error: 'not_found' });
+      }
+      try {
+        if (sc[2] === 'start-now') {
+          if (!hasSender) return sendJson(res, 409, { error: NO_SENDER_ERROR });
+          const claim = await claimStartNow(sid, { home });
+          if (!claim.ok) {
+            if (claim.reason === 'not_found') return sendJson(res, 404, { error: 'not_found' });
+            return sendJson(res, 409, { reason: claim.reason, schedule: claim.schedule });
+          }
+          const s = claim.schedule;
+          const label = s.ticket || s.prompt.slice(0, 40) || s.id;
+          const result = await sendOutsideAsk({
+            home,
+            subject: 'Scheduled start ' + label,
+            body: launchBody(s),
+            ...deliverOpts,
+          });
+          const schedule = await recordScheduleDelivery(sid, result, { home });
+          return sendJson(res, result.ok ? 200 : 502, { ok: result.ok, schedule, error: result.error });
+        }
+        if (sc[2] === 'cancel') {
+          return sendJson(res, 200, { schedule: await cancelSchedule(sid, { home }) });
+        }
+        if (sc[2] === 'update') {
+          const body = await readBody(req);
+          return sendJson(res, 200, { schedule: await updateSchedule(sid, body, { home }) });
+        }
+      } catch (err) {
+        if (err?.code === 'NOT_FOUND') return sendJson(res, 404, { error: 'not_found' });
+        if (err?.code === 'BAD_VALUE') return sendJson(res, 400, { error: String(err.message) });
+        if (err?.code === 'CONFLICT') return sendJson(res, 409, { reason: 'conflict', schedule: err.schedule });
+        if (err?.code === 'LOCKED') return sendJson(res, 409, { reason: 'locked' });
+        throw err;
+      }
+    }
+    const ap = /^\/api\/(missions|epics)\/([^/]+)\/([^/]+)\/autopilot$/.exec(p);
+    if (ap) {
+      if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+      const body = await readBody(req);
+      if (typeof body.autopilot !== 'boolean') return sendJson(res, 400, { error: 'autopilot_boolean_required' });
+      if (!hasSender) return sendJson(res, 409, { error: NO_SENDER_ERROR });
+      let slug, tid;
+      try {
+        slug = decodeURIComponent(ap[2]);
+        tid = decodeURIComponent(ap[3]);
+      } catch {
+        return sendJson(res, 404, { error: 'not_found' });
+      }
+      const kind = ap[1] === 'epics' ? 'epic' : 'mission';
+      const flag = body.autopilot ? 'on' : 'off';
+      const result = await sendOutsideAsk({
+        home,
+        subject: `Autopilot ${flag} ${kind} ${tid}`,
+        body: `Set autopilot ${flag} for ${kind} ${slug}/${tid}`,
+        ...deliverOpts,
+      });
+      if (!result.ok) return sendJson(res, 502, { ok: false, error: result.error });
+      return sendJson(res, 200, { ok: true, message_id: result.message_id, autopilot: body.autopilot });
     }
     if (method === 'GET' && p === '/api/events') return handleEvents(req, res);
 

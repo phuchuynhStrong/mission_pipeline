@@ -12,7 +12,7 @@ Usage:
   watchdog.py resume
   watchdog.py plist --workspace <ws> [--python /usr/bin/python3]
 """
-import argparse, datetime, json, os, plistlib, subprocess, sys
+import argparse, datetime, json, os, plistlib, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -25,6 +25,8 @@ MIN = 60_000
 LOCK_MS = 10 * MIN
 FAIL_CHECK_MS = 5 * MIN
 UNREAD_STALE_MS = 5 * MIN
+SCHEDULE_GRACE_MS = 5 * 60 * MIN  # 5h Mac-sleep grace window (design 5.1)
+INBOX_TERM = os.path.join(state.ROOT, "inbox-terminal.json")
 PROMPTS = ("Do you want to proceed?", "Do you want to create")
 
 
@@ -195,6 +197,134 @@ def find_terminal(data):
     return None
 
 
+def parse_iso_ms(s):
+    """Parse an ISO 8601 timestamp with offset or Z into epoch ms, or None."""
+    if not isinstance(s, str) or not s.strip():
+        return None
+    try:
+        at = datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if at.tzinfo is None:
+        at = at.astimezone()
+    return int(at.timestamp() * 1000)
+
+
+def pick_sender(obs):
+    """Pick a live Orca terminal handle for --from: Inbox terminal, else any non-coordinator live terminal, else saved."""
+    live = obs.get("live_handles") or set()
+    data, ok = read_file_json(os.path.join(state.ROOT, "inbox-terminal.json"))
+    if ok and isinstance(data, dict):
+        t = data.get("terminal")
+        if isinstance(t, str) and t and t in live:
+            return t
+    saved = obs.get("saved_terminal")
+    for h in sorted(live):
+        if h != saved:
+            return h
+    return saved if saved in live else None
+
+
+def schedule_body(sched):
+    lines = [f"Start pipeline from schedule {sched.get('id', '')}:"]
+    if sched.get("ticket"):
+        lines.append(f"ticket: {sched['ticket']}")
+    if sched.get("prompt"):
+        lines.append(f"prompt: {sched['prompt']}")
+    if sched.get("repo"):
+        lines.append(f"repo: {sched['repo']}")
+    if sched.get("base_branch"):
+        lines.append(f"base_branch: {sched['base_branch']}")
+    lines.append(f"autopilot: {'true' if sched.get('autopilot') else 'false'}")
+    return "\n".join(lines)
+
+
+def default_send_schedule(shared_run, subject, body, sender):
+    fd, tmp = tempfile.mkstemp(prefix="sched-body-", suffix=".txt")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(body)
+        argv = ["orchestration", "send", "--to", f"run:{shared_run}", "--type", "question",
+                "--subject", subject, "--body-file", tmp, "--json"]
+        if sender:
+            argv += ["--from", sender]
+        r = orca(*argv)
+        if not isinstance(r, dict) or r.get("ok") is False or r.get("error"):
+            err = r.get("error") if isinstance(r, dict) else "orca send failed"
+            return False, None, str(err)
+        mid = (r.get("result") or {}).get("messageId")
+        return True, mid, None
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
+def run_schedules(obs, now_ms: int, send_fn=None, grace_ms: int = SCHEDULE_GRACE_MS) -> list:
+    """Trigger due schedules under ROOT/schedules. Returns list of (id, new_status)."""
+    shared = obs.get("shared_run") or ""
+    if not shared:
+        return []
+    d = os.path.join(state.ROOT, state.SCHEDULES)
+    if not os.path.isdir(d):
+        return []
+    send_fn = send_fn or default_send_schedule
+    sender = pick_sender(obs)
+    results = []
+    for name in sorted(os.listdir(d)):
+        if not name.endswith(".json"):
+            continue
+        p = os.path.join(d, name)
+        sched, ok = read_file_json(p)
+        if not ok or not isinstance(sched, dict) or sched.get("status") != "scheduled":
+            continue
+        start_ms = parse_iso_ms(sched.get("start_at"))
+        if start_ms is None or start_ms > now_ms:
+            continue
+        lock = state.lock_item(p)
+        if lock is None:
+            continue
+        try:
+            sched, ok = read_file_json(p)
+            if not ok or not isinstance(sched, dict) or sched.get("status") != "scheduled":
+                continue
+            sid = sched.get("id") or name[:-len(".json")]
+            label = sched.get("ticket") or (sched.get("prompt") or sid)[:40]
+            if now_ms - start_ms > grace_ms:
+                sched["status"] = "missed"
+                sched["updated"] = state.now()
+                state.write_item(p, sched)
+                state.notice_add("schedule", f"schedule {sid} ({label}) missed start_at {sched.get('start_at')}; click Start now in Inbox")
+                results.append((sid, "missed"))
+                continue
+            sched["status"] = "sending"
+            sched["updated"] = state.now()
+            state.write_item(p, sched)
+            ok_send, mid, err_msg = send_fn(shared, f"Scheduled start {label}", schedule_body(sched), sender)
+            if ok_send:
+                sched["status"] = "sent"
+                sched["sent_at"] = state.now()
+                sched["message_id"] = mid
+                sched["error"] = None
+                sched["updated"] = state.now()
+                state.write_item(p, sched)
+                results.append((sid, "sent"))
+            else:
+                sched["status"] = "failed"
+                sched["error"] = err_msg or "send failed"
+                sched["updated"] = state.now()
+                state.write_item(p, sched)
+                state.notice_add("schedule", f"schedule {sid} ({label}) failed to send: {sched['error']}")
+                results.append((sid, "failed"))
+        finally:
+            try:
+                os.remove(lock)
+            except OSError:
+                pass
+    return results
+
+
 def cmd_run(a):
     wd = load_wd()
     try:
@@ -230,6 +360,7 @@ def cmd_run(a):
     elif action == "ok":
         clear_own_notices()
         wd["last_notice"] = ""
+        run_schedules(obs, now_ms)
     state.write_json(WATCHDOG, wd)
     print(f"{action} {reason}".strip())
     return 0

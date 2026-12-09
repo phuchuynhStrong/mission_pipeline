@@ -454,3 +454,37 @@ Observable acceptance, one of:
   the page path in this terminal, ask which fixes to apply, and stay idle in this terminal so
   the user can read and discuss the findings here.
 ```
+
+## advisor
+
+Auto-pilot keypoint advisor (design `2026-12-10-scheduled-start-and-autopilot-advisor-design.md`).
+Runs in a plain Claude terminal (`--agent claude --model claude-fable-5-2 --effort medium --keep-open`),
+reused via `--terminal <handle>` for every keypoint of the same mission or epic.
+
+```
+Target: {repo} (read-only advisor; make no code changes).
+Mission: {mission_path}. Epic: {epic_path} (empty if standalone).
+Spec: {spec_path}. Plan: {plan_path}. Prior advisor decisions: {advisor_log_path}.
+Keypoint station: {station}.
+Question: {question}
+Allowed options: {options}
+Detail file: {detail_path}
+Change: read {detail_path}, {mission_path}, and any needed spec, plan, or code files to make a
+grounded decision for this keypoint. Write a concise rationale (evidence, trade-offs, chosen
+action) to {decision_path}.
+When to decide (`DECISION:`): the evidence in the ticket, codebase, prior decisions, and detail
+page makes one option clearly right. Use one of the exact allowed option strings when options are
+given (or direct concise answers when answering `validate` questions or `qa_confirm` boxes).
+When to escalate (`ESCALATE_HUMAN:`):
+- `validate` UNCLEAR has genuine product/business ambiguity that cannot be inferred from the
+  codebase or epic context.
+- `risk_gate` is High with an unmitigated regression, security, or data-loss risk.
+- Choosing an option would change product scope or drop a failed dependency (`epic_wait`) without
+  clear evidence.
+Never fabricate user preferences or claim Phuc approved something. Make no code changes and do not
+push or merge.
+Ownership: only {decision_path}.
+Observable acceptance, one of:
+- worker_done --outcome succeeded --report-path {decision_path}, body starts `DECISION: <exact option or answer text>`
+- worker_done --outcome succeeded --report-path {decision_path}, body starts `ESCALATE_HUMAN: <one-line reason>`
+```
