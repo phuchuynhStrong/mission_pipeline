@@ -12,6 +12,7 @@ import { getItem, listItems, claimAnswer, recordDelivery, closeItem } from './li
 import { deliver } from './lib/deliver.mjs';
 import { overview, defaultWorkerList } from './lib/overview.mjs';
 import { missionDetail } from './lib/mission.mjs';
+import { epicDetail } from './lib/epic.mjs';
 import { health, setMetric, listProposals, decideProposal, evalsDir } from './lib/health.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -349,6 +350,20 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
         return sendJson(res, 404, { error: 'not_found' });
       }
       const d = await missionDetail(slug, mid, { home, listItems });
+      return d ? sendJson(res, 200, d) : sendJson(res, 404, { error: 'not_found' });
+    }
+
+    const em = /^\/api\/epics\/([^/]+)\/([^/]+)$/.exec(p);
+    if (em) {
+      if (method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' });
+      let slug, eid;
+      try {
+        slug = decodeURIComponent(em[1]);
+        eid = decodeURIComponent(em[2]);
+      } catch {
+        return sendJson(res, 404, { error: 'not_found' });
+      }
+      const d = await epicDetail(slug, eid, { home });
       return d ? sendJson(res, 200, d) : sendJson(res, 404, { error: 'not_found' });
     }
 
