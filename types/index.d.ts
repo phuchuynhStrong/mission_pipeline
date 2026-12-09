@@ -2,7 +2,7 @@
 export type StageStatus = 'pending' | 'active' | 'waiting_user' | 'done' | 'failed' | 'skipped'
 
 /** `pr` = PR open, Greptile check running or waiting on the user. `ready` = Greptile done, PR not yet merged. `aborted` and `done` are terminal: the board hides them and never auto-opens for them. */
-export type MissionStageName = 'read' | 'validate' | 'scope' | 'spec' | 'plan' | 'preflight' | 'worktree' | 'build' | 'review' | 'verify' | 'pr' | 'precheck' | 'ui_review' | 'handoff' | 'qa' | 'ready' | 'merged' | 'done' | 'aborted'
+export type MissionStageName = 'read' | 'validate' | 'scope' | 'spec' | 'plan' | 'queue' | 'preflight' | 'worktree' | 'recheck' | 'build' | 'review' | 'verify' | 'pr' | 'precheck' | 'ui_review' | 'handoff' | 'qa' | 'ready' | 'merged' | 'done' | 'aborted'
 
 /** `number` and `url` are on the `pr` stage only; `number` is 0 and `url` empty until the PR exists. */
 export type MissionStage = { status: StageStatus; number?: number; url?: string }
@@ -20,6 +20,21 @@ export type Mission = {
   updated: string
   stages: Record<string, MissionStage>
   attention?: MissionAttention | null
+  /** Epic children only (design 2026-12-10): the epic id, the missions this one waits for, and true once its PR merged. */
+  epic?: string
+  waits_for?: string[]
+  merged?: boolean
+}
+
+/** One epic record from `epics/<repo>/<id>.json`. `status`: planning | ordering | building | done | aborted. */
+export type Epic = {
+  id: string
+  ticket: string
+  title: string
+  repo_slug: string
+  status: string
+  children: string[]
+  updated?: string
 }
 
 /** One coordinator notice from `notices.jsonl`, after clears are folded in. */
