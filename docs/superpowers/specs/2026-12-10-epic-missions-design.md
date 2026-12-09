@@ -27,7 +27,6 @@ Non-goals (v1)
 - Stacked branches. A child never starts from another child's branch.
 - Plan mode (`--plan-only`, `/pipeplan`) for an epic. It is refused with a notice.
 - A cap on how many children run at the same time.
-- An epic row or epic page in the board or the factory inbox. Child rows carry the epic.
 - Epics across more than one repo. One epic = one repo, one base branch.
 
 Anti-goals (a failure even if it works)
@@ -58,6 +57,8 @@ Within B, "wait" means: start after the earlier mission is **merged** into the b
 
 - D1. Option B.
 - D2. The order does not stop for Phuc's yes. It goes on, with a notice and a page.
+- D3. Dashboards: option B — children grouped under an epic row in the board and the inbox, plus
+  an epic page in the inbox with the build order diagram (6.8).
 
 ## 6. Design
 
@@ -189,6 +190,49 @@ Body first word:
 Status lists each building epic: id, children with stage, waits not met. Predefined actions gain
 "start an epic" (same as Intake) and "stop an epic".
 
+### 6.8 Dashboards (Phuc chose option B, 2026-12-10)
+
+Loaders. `epics` joins the skip list everywhere a folder under `~/.claude/pipeline` is read as a
+repo: `state.py` `NOT_SLUGS`, `inbox/lib/overview.mjs` `NOT_MISSION_DIRS`, `inbox/lib/mission.mjs`
+(line 182 list), and the board loader in `hooks/register.tsx` `load()` (today it reads every dir).
+Both screens also read `epics/<repo>/*.json`.
+
+Board (`/pboard`, `hooks/register.tsx`):
+- An epic with an open child gets one header line: `▸ <TICKET> epic  <m>/<n> merged · <k> waits · <status>`.
+  Its children follow, indented two spaces, with today's row lanes (glyph, ticket, stage word, note,
+  age or switch button).
+- Sort: groups and single missions sort together by today's rule (`toneOf`, then age); a group
+  takes the most urgent tone and the newest `updated` of its children. Children sort inside the
+  group by the same rule.
+- Hotkeys 1–9 count switch rows only, as today; the header line has no button.
+- New stage words: `queue`, `chk` (recheck). A waiting child's note is `waits <TICKET>, ...`.
+- An epic with no open child shows no header line (done epics are hidden, as done missions are).
+
+Factory inbox (`inbox/`):
+- `GET /api/overview` gains `epics`: `[{id, ticket, title, repo_slug, status, children: [mission
+  keys], merged, waits, updated}]`, open epics plus done/aborted ones of the last 14 days (same rule
+  as missions).
+- Missions screen: a new filter "Epics" (epic rows only). In "All", an epic row shows with its
+  children indented under it (class `mrow ind`); a child shows once, under its epic. Epic row: icon
+  ▾, ticket + title, chips `epic`, `<m>/<n> merged`, `<k> waits` (accent when > 0), age. Child
+  rows keep today's chips plus `waits <TICKET>` (accent) at stage `queue`. Other filters
+  (Moving, Waiting for you, ...) stay flat lists of missions, as today.
+- Epic page `#/epics/<repo>/<id>`, from `GET /api/epics/<repo>/<id>`: crumb (Missions ›, icon,
+  ticket, title, chips `epic`, `<m>/<n> merged`, link `order.html ↗` when it exists); left: the
+  epic's events feed (same `.ev` rows); right: tabs **Order**, **Missions**, **Metadata**.
+  - Order: an SVG like the Timeline tab. One column per wave (wave = 1 + the longest chain of
+    `waits_for` before the child). One box per child: ticket, stage word, one small line (PR number,
+    "no shared files", or "waited for <TICKET>"). One arrow per wait, labelled with the `why` from
+    `order.json`. Box style by state: merged, moving, waiting (dashed). Before the order exists:
+    one column, all boxes, text "order not ready".
+  - Missions: today's `mrow` list of its children; a row opens the mission page.
+  - Metadata: the epic record fields.
+- The mission page of a child gets one chip in its crumb: `epic <TICKET>`, a link to the epic page.
+- The inbox server reads `order.json` itself (it is not the coordinator, so the "coordinator never
+  reads" rule does not apply). Update `inbox/CONTRACT.md` for both endpoints.
+
+Wireframes: projects/software-factory/epic-dashboard-options.html (option B).
+
 ## 7. Flow
 
 ```
@@ -206,7 +250,12 @@ Status lists each building epic: id, children with stage, waits not met. Predefi
 - state_test.py: `epic new`; `apply-order` rejects unknown id, self wait, loop, missing child;
   `epic ready` with met, unmet, and aborted waits; `epic status` all-planned with an aborted child;
   `list` skips `epics`; a mission with no `epic` keeps today's fields.
-- board.test.ts: stage words `queue` and `chk`; a waiting row shows its note.
+- board.test.ts: stage words `queue` and `chk`; a waiting row shows its note; grouping (an epic
+  header, children under it, group sort by the most urgent child, hotkeys skip the header, no
+  header when no child is open); the loader skips `epics`.
+- inbox tests: overview.test.mjs (`epics` list, 14-day rule, `epics` dir not read as a repo);
+  a new epic test for the API body and the wave numbers (no waits, a chain, a fork, a missing
+  `order.json`); server.test.mjs for the new route and a 404.
 
 ## 9. Left to the builder
 
