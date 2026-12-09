@@ -480,7 +480,8 @@ class VerificationLoopTest(StateCase):
         self.assertEqual(self.new().returncode, 0)
         m = self.load()
         self.assertEqual([k for k in m["stages"]],
-                         ["read", "scope", "spec", "plan", "preflight", "worktree", "build", "review", "verify", "pr"])
+                         ["read", "validate", "scope", "spec", "plan", "preflight", "worktree", "build", "review", "verify", "pr"])
+        self.assertEqual(m["stages"]["validate"]["status"], "pending")
         for name in ("scope", "preflight", "verify"):
             self.assertEqual(m["stages"][name]["status"], "skipped")
         self.assertEqual((m["kind"], m["tier"], m["cases_hash"], m["counters"]), ("feature", "none", "", {}))
@@ -914,6 +915,15 @@ class MetricsTest(StateCase):
         r = self.state("metrics", "add", "repo", "m1", "--merged-at", "2026-12-08T14:00:00+07:00", "--merge-sha", "s")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIsNone(self.lines()[0]["pr_open_to_merge_min"])
+
+    def test_validate_verdict_becomes_result(self):
+        p = os.path.join(self.root, "repo", "m1.json")
+        m = json.loads(self.read(p))
+        self.assertEqual(m["stages"]["validate"], {"status": "pending", "worker": "", "path": "", "verdict": ""})
+        m["stages"]["validate"]["verdict"] = "unclear"
+        self.write(p, json.dumps(m))
+        self.add()
+        self.assertEqual(self.lines()[0]["validate"], {"result": "paused", "phuc_verdict": None})
 
     def test_add_unknown_mission_exit3(self):
         r = self.state("metrics", "add", "repo", "nope", "--merged-at", "x", "--merge-sha", "s")

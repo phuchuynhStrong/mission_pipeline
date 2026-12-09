@@ -6,7 +6,7 @@ import { pipelineHome, missionView } from './overview.mjs';
 
 export const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 // The page shows these roles first, in this order; other roles follow in order of first start.
-export const ROLE_ORDER = ['reader', 'senior', 'planner', 'build', 'review', 'verify', 'greptile', 'autogate'];
+export const ROLE_ORDER = ['reader', 'validator', 'senior', 'planner', 'build', 'review', 'verify', 'greptile', 'autogate'];
 const QUIET_MIN = 20; // a quiet stretch longer than this (minutes) becomes a fixed band
 const LONG_MIN = 60; // an active stretch longer than this (minutes) is drawn shortened, as a "skip" band
 const SKIP_PX = 48;
