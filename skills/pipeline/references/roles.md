@@ -267,6 +267,40 @@ Observable acceptance, one of:
   --report-path <the report.html the skill wrote>.
 ```
 
+## ticket post
+
+Posts the dev precheck results to the ticket as one new comment, with no stop (Phuc, 2026-12-09: a new
+comment needs no yes; edit and delete still do). Readers: testers and the product owner.
+
+```
+Target: ticket {TICKET}. Precheck report: {report_path}; its folder holds autogate.json and shots/marked/.
+Comment file: {comment_path}. Post record: {post_path}.
+Change: if {post_path} exists, do nothing and finish with its url (one post per precheck run). Else read
+autogate.json (cases, unit, walks, notVerified, gate) and write {comment_path} in tester words:
+- "## Dev check results", then one plain line for the gate: all checks passed / some checks failed /
+  some checks could not run.
+- A table Check | Result: one row per walked case (its Expected in the app's words; Passed, Failed or
+  Not run), and one row "Unit tests: <n> of <m> pass; each failed before the change".
+- Per walked case: a "### <the Expected>" heading, then each step in order as a numbered line: what was
+  done, what the app showed (from `observed`), and the step's marked image (`marked`).
+- "Not checked:" with the notVerified items in plain words.
+No file paths, no code names, no test names, no case ids, no run ids. Use the words the app shows.
+Run `python3 -I {plugin_root}/scripts/mission_ops.py comment-check {slug} {id}`; on a `banned` line,
+rewrite that line and run it again until it prints `pass`.
+Images: for each marked image, one at a time (a signed upload URL lasts 60 seconds): call the Linear
+MCP tool prepare_file_upload (filename, contentType image/png, exact size in bytes), PUT the file with
+curl --data-binary and every header from uploadRequest.headers as given, then replace the image path in
+{comment_path} with the markdown it returns. An image that fails twice: leave the line "(screenshot could
+not be uploaded)".
+Post: `orca linear comment add {TICKET} --body-file {comment_path} --json`. Write {post_path} as
+{"commentId", "url", "images": <uploaded count>, "failedImages": <count>}.
+Never edit or delete a comment, never change any other ticket field.
+Ownership: {comment_path}, {post_path}; nothing else. No code changes, no commit.
+Observable acceptance: {post_path} exists; worker_done --outcome succeeded, body starts
+`POSTED: <url>`, --report-path {post_path}. On a post that fails: worker_done --outcome failed with the
+error line.
+```
+
 ## owner page
 
 The agent-work-handoff page for Phuc. Its risk level is the risk gate.
