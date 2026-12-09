@@ -110,6 +110,8 @@ td { overflow-wrap: anywhere; }
 .mlist { margin: 0 16px 24px; border: 1px solid var(--border); border-radius: var(--r2); background: var(--surface); overflow: hidden; }
 .mrow { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto 84px; gap: 10px; align-items: center; padding: 9px 12px; border-bottom: 1px solid var(--border); color: var(--text); text-decoration: none; }
 .mrow:last-child { border-bottom: 0; }
+.mrow.ind { padding-left: 34px; }
+.mrow.epic .tt b { color: var(--accent); }
 .mrow:hover { background: var(--accent-dim); }
 .mrow .tt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mrow .tt b { margin-right: 6px; }
@@ -151,6 +153,16 @@ svg.tl .band.idle { fill: var(--border); opacity: .55; }
 svg.tl .band.skip { fill: none; stroke: var(--border-bright); stroke-dasharray: 1 4; }
 svg.tl .bl { text-anchor: middle; fill: var(--text); }
 svg.tl .bn { font-size: 10px; fill: var(--text); }
+svg.dag { display: block; }
+svg.dag text { font: 11px var(--font); fill: var(--text); }
+svg.dag .sm { font-size: 10px; fill: var(--text-dim); }
+svg.dag .wv { font: 600 11px var(--mono); fill: var(--text-dim); }
+svg.dag .box { fill: var(--accent-dim); stroke: var(--accent); }
+svg.dag .box.ok { fill: rgba(45,122,74,.12); stroke: #2d7a4a; }
+svg.dag .box.q { fill: none; stroke: var(--accent); stroke-dasharray: 4 3; }
+svg.dag .box.x { fill: none; stroke: var(--err); }
+svg.dag .ar { stroke: var(--text-dim); stroke-width: 1.3; fill: none; }
+svg.dag .ah { fill: var(--text-dim); }
 .kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; font-size: 13px; margin: 0; }
 .kv dt { color: var(--text-dim); }
 .kv dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -256,6 +268,17 @@ svg.tl .bn { font-size: 10px; fill: var(--text); }
   </div>
 </section>
 
+<section class="view" id="v-epic" hidden>
+  <div class="crumb" id="ecrumb"></div>
+  <div class="split">
+    <div class="feed"><div id="efeed"></div></div>
+    <div class="pane">
+      <div class="tabs" id="etabs" role="tablist"></div>
+      <div id="etabbody"></div>
+    </div>
+  </div>
+</section>
+
 <section class="view" id="v-health" aria-labelledby="h-health" hidden>
   <header class="vhead"><h1 id="h-health">Factory health</h1><span class="pill dim" id="hwin"></span><span class="pill" id="henough" hidden></span></header>
   <p class="banner" id="herr" hidden></p>
@@ -282,8 +305,8 @@ svg.tl .bn { font-size: 10px; fill: var(--text); }
 "use strict";
 (() => {
   // scripts/state.py STAGES, then "ready" (PR open, waiting for merge).
-  const STAGES = ["read", "validate", "scope", "spec", "plan", "preflight", "worktree", "build", "review", "verify", "pr", "ready", "merged"];
-  const STATION = { review: "Review", greptile: "Greptile", implementer_failed: "Implementer failed", escalation: "Escalation", validate: "Validate", risk_gate: "Risk gate", question: "Question", precheck: "Dev precheck", ui_review: "UI/UX review", qa_confirm: "QA handoff CONFIRM" };
+  const STAGES = ["read", "validate", "scope", "spec", "plan", "queue", "preflight", "worktree", "recheck", "build", "review", "verify", "pr", "ready", "merged"];
+  const STATION = { review: "Review", greptile: "Greptile", implementer_failed: "Implementer failed", escalation: "Escalation", validate: "Validate", risk_gate: "Risk gate", question: "Question", precheck: "Dev precheck", ui_review: "UI/UX review", qa_confirm: "QA handoff CONFIRM", recheck: "Plan re-check", epic_wait: "Epic wait" };
   const DONE_LIMIT = 10;
   // server.mjs RECOVERED_ERROR: the server stopped mid-send, so Orca may have delivered the answer.
   const MAYBE_DELIVERED = "server stopped during send; it may have been delivered";
@@ -354,10 +377,11 @@ svg.tl .bn { font-size: 10px; fill: var(--text); }
   function showErr(text) { const b = $("err"); b.textContent = text; b.hidden = !text; }
 
   // ---------- routes ----------
-  // #/inbox · #/missions · #/m/<slug>/<id> · #/health · #/improve
+  // #/inbox · #/missions · #/m/<slug>/<id> · #/e/<slug>/<id> · #/health · #/improve
   function route() {
     const parts = location.hash.replace(/^#\/?/, "").split("/").map((p) => { try { return decodeURIComponent(p); } catch { return ""; } });
     if (parts[0] === "m" && parts[1] && parts[2]) return { view: "mission", slug: parts[1], id: parts[2] };
+    if (parts[0] === "e" && parts[1] && parts[2]) return { view: "epic", slug: parts[1], id: parts[2] };
     if (parts[0] === "missions") return { view: "missions" };
     if (parts[0] === "health") return { view: "health" };
     if (parts[0] === "improve") return { view: "improve" };
@@ -367,12 +391,13 @@ svg.tl .bn { font-size: 10px; fill: var(--text); }
   let tab = "timeline";
   let detail = null;         // {key, data|null, error}
   const mhref = (m) => "#/m/" + encodeURIComponent(str(m.repo_slug)) + "/" + encodeURIComponent(str(m.id));
+  const ehref = (slug, id) => "#/e/" + encodeURIComponent(str(slug)) + "/" + encodeURIComponent(str(id));
   const mkey = (slug, id) => str(slug) + "/" + str(id);
 
   function show(view) {
-    for (const v of ["inbox", "missions", "mission", "health", "improve"]) $("v-" + v).hidden = v !== view;
+    for (const v of ["inbox", "missions", "mission", "epic", "health", "improve"]) $("v-" + v).hidden = v !== view;
     $("n-inbox").classList.toggle("on", view === "inbox");
-    $("n-missions").classList.toggle("on", view === "missions" || view === "mission");
+    $("n-missions").classList.toggle("on", view === "missions" || view === "mission" || view === "epic");
     $("n-health").classList.toggle("on", view === "health");
     $("n-improve").classList.toggle("on", view === "improve");
   }
@@ -415,9 +440,11 @@ svg.tl .bn { font-size: 10px; fill: var(--text); }
       we.textContent = state.workers_error ? "Worker list failed: " + state.workers_error : "";
       we.hidden = !state.workers_error;
     } else if (r.view === "missions") {
-      renderMissions(missions, workers);
+      renderMissions(missions, workers, Array.isArray(state.epics) ? state.epics : []);
     } else if (r.view === "mission") {
       renderMission(r, workers);
+    } else if (r.view === "epic") {
+      renderEpic(r);
     }
   }
 
@@ -438,31 +465,181 @@ svg.tl .bn { font-size: 10px; fill: var(--text); }
     return h("span", { class: "si run", title: "moving" }, "◔");
   }
   const tsort = (m) => { const t = Date.parse(m.updated); return Number.isFinite(t) ? t : 0; };
-  function renderMissions(missions, workers) {
-    $("filters").replaceChildren(...FILTERS.map(([k, label, fn]) => {
-      const n = missions.filter(fn).length;
+  const ekey = (e) => str(e.repo_slug) + "/" + str(e.id);
+  // Chips of one child mission row: today's chips plus "waits <TICKET>" while it waits at queue.
+  function missionRow(m, liveBy, byId, indent) {
+    const pr = m.pr && safeUrl(m.pr.url);
+    const nLive = liveBy.get(m.id) || 0;
+    const waits = m.stage === "queue" && Array.isArray(m.waits_for) && m.waits_for.length
+      ? "waits " + m.waits_for.map((w) => str((byId.get(str(m.repo_slug) + "/" + w) || {}).ticket || w)).join(", ") : "";
+    return h("a", { class: "mrow" + (indent ? " ind" : ""), href: mhref(m), title: str(m.title) },
+      statusIcon(m),
+      h("span", { class: "tt" }, h("b", {}, str(m.ticket || m.id)), str(m.title)),
+      h("span", { class: "chips" },
+        !m.terminal ? h("span", { class: "c2" + (m.waiting ? " acc" : "") }, str(m.stage)) : null,
+        waits ? h("span", { class: "c2 acc" }, waits) : null,
+        nLive ? h("span", { class: "c2 acc" }, nLive + (nLive === 1 ? " agent" : " agents")) : null,
+        pr ? h("span", { class: "c2" }, "PR #" + str(m.pr.number)) : null,
+        m.greptile ? h("span", { class: "c2" }, "Greptile " + str(m.greptile)) : null),
+      h("span", { class: "when", title: str(m.updated) }, age(m.updated)));
+  }
+  function epicIcon(e) {
+    if (e.status === "done") return h("span", { class: "si ok", title: "done" }, "✓");
+    if (e.status === "aborted") return h("span", { class: "si fail", title: "aborted" }, "■");
+    return h("span", { class: "si run", title: "epic" }, "▾");
+  }
+  function epicRow(e) {
+    return h("a", { class: "mrow epic", href: ehref(e.repo_slug, e.id), title: str(e.title) },
+      epicIcon(e),
+      h("span", { class: "tt" }, h("b", {}, str(e.ticket || e.id)), str(e.title)),
+      h("span", { class: "chips" },
+        h("span", { class: "c2" }, "epic"),
+        h("span", { class: "c2" }, e.merged + "/" + (e.children || []).length + " merged"),
+        e.waits ? h("span", { class: "c2 acc" }, e.waits + " waits") : null),
+      h("span", { class: "when", title: str(e.updated) }, age(e.updated)));
+  }
+  function renderMissions(missions, workers, epics) {
+    const counts = (k, fn) => (k === "epics" ? epics.length : missions.filter(fn).length);
+    $("filters").replaceChildren(...[...FILTERS.slice(0, 4), ["epics", "Epics", null], ...FILTERS.slice(4)].map(([k, label, fn]) => {
+      const n = counts(k, fn);
       const b = h("button", { type: "button", role: "tab", "aria-selected": String(filter === k), "aria-label": label + ", " + n, class: filter === k ? "on" : "" }, label, h("span", { class: "c" }, String(n)));
       b.addEventListener("click", () => { filter = k; render(); });
       return b;
     }));
-    const fn = (FILTERS.find((f) => f[0] === filter) || FILTERS[0])[2];
-    const list = missions.filter(fn).sort((a, b) => (a.terminal - b.terminal) || (tsort(b) - tsort(a)));
     const liveBy = new Map();
     for (const w of workers) if (isLive(w) && w.mission_id) liveBy.set(w.mission_id, (liveBy.get(w.mission_id) || 0) + 1);
-    const rows = list.map((m) => {
-      const pr = m.pr && safeUrl(m.pr.url);
-      const nLive = liveBy.get(m.id) || 0;
-      return h("a", { class: "mrow", href: mhref(m), title: str(m.title) },
-        statusIcon(m),
-        h("span", { class: "tt" }, h("b", {}, str(m.ticket || m.id)), str(m.title)),
-        h("span", { class: "chips" },
-          !m.terminal ? h("span", { class: "c2" + (m.waiting ? " acc" : "") }, str(m.stage)) : null,
-          nLive ? h("span", { class: "c2 acc" }, nLive + (nLive === 1 ? " agent" : " agents")) : null,
-          pr ? h("span", { class: "c2" }, "PR #" + str(m.pr.number)) : null,
-          m.greptile ? h("span", { class: "c2" }, "Greptile " + str(m.greptile)) : null),
-        h("span", { class: "when", title: str(m.updated) }, age(m.updated)));
-    });
+    const byId = new Map(missions.map((m) => [str(m.repo_slug) + "/" + str(m.id), m]));
+    const epicBy = new Map(epics.map((e) => [ekey(e), e]));
+    const sorted = (list) => list.sort((a, b) => (a.terminal - b.terminal) || (tsort(b) - tsort(a)));
+    let rows;
+    if (filter === "epics") {
+      rows = sorted([...epics]).map(epicRow);
+    } else if (filter === "all") {
+      // An epic row stands where its newest child would; its children follow it, indented, once.
+      rows = [];
+      const shown = new Set();
+      for (const m of sorted([...missions])) {
+        const k = m.epic ? str(m.repo_slug) + "/" + str(m.epic) : "";
+        const e = k ? epicBy.get(k) : null;
+        if (!e) { rows.push(missionRow(m, liveBy, byId, false)); continue; }
+        if (shown.has(k)) continue;
+        shown.add(k);
+        rows.push(epicRow(e));
+        for (const kid of sorted(missions.filter((x) => x.epic && str(x.repo_slug) + "/" + str(x.epic) === k))) rows.push(missionRow(kid, liveBy, byId, true));
+      }
+      for (const e of epics) if (!shown.has(ekey(e))) rows.push(epicRow(e));
+    } else {
+      const fn = (FILTERS.find((f) => f[0] === filter) || FILTERS[0])[2];
+      rows = sorted(missions.filter(fn)).map((m) => missionRow(m, liveBy, byId, false));
+    }
     $("mlist").replaceChildren(...(rows.length ? rows : [h("p", { class: "empty", style: "padding:12px" }, "No missions here.")]));
+  }
+
+  // ---------- one epic ----------
+  let edetail = null;  // {key, data|null, error, loading}
+  let eseq = 0;
+  let etab = "order";
+  async function loadEpic(force) {
+    const r = route();
+    if (r.view !== "epic") return;
+    const key = mkey(r.slug, r.id);
+    if (!force && edetail && edetail.key === key && (edetail.data || edetail.loading)) return;
+    const seq = ++eseq;
+    if (edetail && edetail.key === key) edetail.loading = true;
+    try {
+      const res = await api("/api/epics/" + encodeURIComponent(r.slug) + "/" + encodeURIComponent(r.id));
+      if (seq !== eseq || mkey(route().slug, route().id) !== key) return;
+      edetail = { key, data: res.ok ? res.body : null, error: res.ok ? null : res.status === 404 ? "No such epic." : "GET epic failed: HTTP " + res.status };
+    } catch (e) {
+      if (seq !== eseq) return;
+      edetail = { key, data: null, error: "GET epic failed: " + str(e && e.message || e) };
+    }
+    render();
+  }
+  const STAGE_SHORT = { worktree: "tree", recheck: "chk", ready: "pr" };
+  // The build order: one column per wave, one box per child, one arrow per wait (labelled with the order worker's reason).
+  function orderGraph(d) {
+    const kids = d.epic.children || [];
+    if (!kids.length) return h("p", { class: "empty" }, "This epic has no children.");
+    const BW = 196, BH = 42, CG = 96, RG = 14, TOP = 26, LEFT = 8;
+    const cols = new Map();
+    for (const c of kids) { const w = (d.waves && d.waves[c.id]) || 1; if (!cols.has(w)) cols.set(w, []); cols.get(w).push(c); }
+    const waves = [...cols.keys()].sort((a, b) => a - b);
+    const pos = new Map();
+    waves.forEach((w, i) => cols.get(w).forEach((c, j) => pos.set(c.id, { x: LEFT + i * (BW + CG), y: TOP + j * (BH + RG) })));
+    const W = LEFT + waves.length * (BW + CG) - CG + 10;
+    const H = TOP + Math.max(...waves.map((w) => cols.get(w).length)) * (BH + RG) + 4;
+    const svg = s("svg", { class: "dag", width: W, height: H, viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": "Build order" });
+    svg.append(s("defs", {}, s("marker", { id: "ah", viewBox: "0 0 8 8", refX: 7, refY: 4, markerWidth: 7, markerHeight: 7, orient: "auto" }, s("path", { class: "ah", d: "M0,0 L8,4 L0,8 z" }))));
+    waves.forEach((w, i) => svg.append(s("text", { class: "wv", x: LEFT + i * (BW + CG), y: 14 }, "wave " + w)));
+    const tick = new Map(kids.map((c) => [c.id, c.ticket || c.id]));
+    for (const wt of d.order.waits) {
+      const a = pos.get(wt.to), b = pos.get(wt.from);
+      if (!a || !b) continue;
+      const x1 = a.x + BW, y1 = a.y + BH / 2, x2 = b.x - 2, y2 = b.y + BH / 2;
+      const why = str(wt.why);
+      svg.append(s("g", {}, s("title", {}, str(tick.get(wt.from)) + " waits for " + str(tick.get(wt.to)) + (why ? ": " + why : "")),
+        s("path", { class: "ar", d: "M" + x1 + "," + y1 + " C" + (x1 + 40) + "," + y1 + " " + (x2 - 40) + "," + y2 + " " + x2 + "," + y2, "marker-end": "url(#ah)" }),
+        why ? s("text", { class: "sm", x: (x1 + x2) / 2 - 40, y: (y1 + y2) / 2 - 5 }, why.length > 18 ? why.slice(0, 17) + "…" : why) : null));
+    }
+    for (const c of kids) {
+      const p = pos.get(c.id);
+      const cls = "box" + (c.merged ? " ok" : c.stage === "aborted" ? " x" : c.stage === "queue" || !c.stage ? " q" : "");
+      const word = c.merged ? "merged" : c.stage ? (STAGE_SHORT[c.stage] || c.stage) : "no mission";
+      const line2 = c.merged ? "PR merged" : c.waits_for.length ? "waits for " + c.waits_for.map((w) => str(tick.get(w) || w)).join(", ") : "no waits";
+      svg.append(s("g", {}, s("title", {}, str(c.ticket || c.id) + " " + str(c.title)),
+        s("rect", { class: cls, x: p.x, y: p.y, width: BW, height: BH, rx: 6 }),
+        s("text", { x: p.x + 10, y: p.y + 17 }, str(c.ticket || c.id) + " · " + word),
+        s("text", { class: "sm", x: p.x + 10, y: p.y + 32 }, line2.length > 32 ? line2.slice(0, 31) + "…" : line2)));
+    }
+    return h("div", {}, d.order.ready ? null : h("p", { class: "empty" }, "Order not ready: the children are still planning."), h("div", { class: "tlwrap" }, svg));
+  }
+  function renderEpic(r) {
+    const key = mkey(r.slug, r.id);
+    if (!edetail || edetail.key !== key) { edetail = { key, data: null, error: null, loading: false }; loadEpic(false); }
+    const d = edetail.data;
+    const e = d ? d.epic : ((state && state.epics) || []).find((x) => ekey(x) === key) || { id: r.id, repo_slug: r.slug, children: [], merged: 0 };
+    const page = d && (d.artifacts || []).find((a) => a.label === "order page");
+    $("ecrumb").replaceChildren(...[h("a", { href: "#/missions" }, "Missions ›"), epicIcon(e), h("b", {}, str(e.ticket || e.id)),
+      h("span", { class: "t2" }, str(e.title)), h("span", { class: "c2" }, "epic"),
+      h("span", { class: "c2" }, str(e.merged) + "/" + (e.children || []).length + " merged"),
+      e.waits ? h("span", { class: "c2 acc" }, e.waits + " waits") : null,
+      page ? h("span", { class: "c2", title: str(page.value) }, "order.html") : null].filter(Boolean));
+    if (!d) {
+      $("efeed").replaceChildren(h("p", { class: edetail.error ? "msg err" : "empty" }, edetail.error || "Loading…"));
+      $("etabs").replaceChildren();
+      $("etabbody").replaceChildren();
+      return;
+    }
+    const rows = [];
+    let day = "";
+    for (const ev of d.events) {
+      const dd = dayOf(ev.at);
+      if (dd && dd !== day) { rows.push(h("p", { class: "day" }, dd)); day = dd; }
+      rows.push(h("p", { class: "ev" }, h("span", { class: "at", title: str(ev.at) }, clock(ev.at)), str(ev.text)));
+    }
+    $("efeed").replaceChildren(...rows);
+    const TABS = [["order", "Order"], ["missions", "Missions"], ["files", "Files"], ["metadata", "Metadata"]];
+    $("etabs").replaceChildren(...TABS.map(([k, label]) => {
+      const b = h("button", { type: "button", role: "tab", "aria-selected": String(etab === k), class: etab === k ? "on" : "" }, label);
+      b.addEventListener("click", () => { etab = k; render(); });
+      return b;
+    }));
+    const body = $("etabbody");
+    if (etab === "order") body.replaceChildren(orderGraph(d));
+    else if (etab === "missions") {
+      const all = (state && state.missions) || [];
+      const byId = new Map(all.map((m) => [str(m.repo_slug) + "/" + str(m.id), m]));
+      const liveBy = new Map();
+      for (const w of (state && state.workers) || []) if (isLive(w) && w.mission_id) liveBy.set(w.mission_id, (liveBy.get(w.mission_id) || 0) + 1);
+      const kids = e.children.map((c) => byId.get(str(e.repo_slug) + "/" + c.id)).filter(Boolean);
+      body.replaceChildren(h("div", { class: "mlist", style: "margin:0" }, kids.length ? kids.map((m) => missionRow(m, liveBy, byId, false)) : [h("p", { class: "empty", style: "padding:12px" }, "No child mission listed.")]));
+    } else if (etab === "files") body.replaceChildren(artifacts(d.artifacts));
+    else {
+      const kv = [["Epic", str(e.id)], ["Ticket", str(e.ticket) || "—"], ["Repo", str(e.repo_slug)], ["Status", str(e.status) || "—"],
+        ["Children", (e.children || []).map((c) => str(c.ticket || c.id)).join(", ") || "—"], ["Updated", e.updated ? str(e.updated) + " (" + age(e.updated) + ")" : "—"]];
+      body.replaceChildren(h("dl", { class: "kv" }, kv.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])));
+    }
   }
 
   // ---------- one mission ----------
@@ -502,6 +679,7 @@ svg.tl .bn { font-size: 10px; fill: var(--text); }
     const pr = d && m.pr && safeUrl(m.pr.url);
     $("crumb").replaceChildren(...[h("a", { href: "#/missions" }, "Missions ›"), statusIcon(m), h("b", {}, str(m.ticket || m.id)),
       h("span", { class: "t2" }, str(m.title)),
+      m.epic ? h("a", { class: "c2", href: ehref(m.repo_slug, m.epic) }, "epic " + str(((state && state.epics) || []).find((x) => x.repo_slug === m.repo_slug && x.id === m.epic)?.ticket || m.epic)) : null,
       pr ? h("a", { class: "c2", href: pr, target: "_blank", rel: "noopener noreferrer" }, "PR #" + str(m.pr.number) + " ↗") : null,
       m.greptile ? h("span", { class: "c2" }, "Greptile " + str(m.greptile)) : null,
       !m.terminal && m.stage ? h("span", { class: "c2" + (m.waiting ? " acc" : "") }, str(m.stage)) : null].filter(Boolean));
@@ -895,17 +1073,18 @@ svg.tl .bn { font-size: 10px; fill: var(--text); }
   }
 
   // ---------- live updates ----------
-  $("refresh").addEventListener("click", () => { load(); loadDetail(true); loadPhase2(); });
-  window.addEventListener("hashchange", () => { render(); loadDetail(false); loadPhase2(); });
+  $("refresh").addEventListener("click", () => { load(); loadDetail(true); loadEpic(true); loadPhase2(); });
+  window.addEventListener("hashchange", () => { render(); loadDetail(false); loadEpic(false); loadPhase2(); });
   function connect() {
     const es = new EventSource("/api/events?t=" + encodeURIComponent(token));
     es.addEventListener("open", () => { $("conn").textContent = "live"; });
-    es.addEventListener("change", () => { load(); loadDetail(true); loadPhase2(); });
+    es.addEventListener("change", () => { load(); loadDetail(true); loadEpic(true); loadPhase2(); });
     es.addEventListener("error", () => { $("conn").textContent = es.readyState === EventSource.CLOSED ? "not live · use Refresh" : "reconnecting…"; });
   }
   if (!token) showErr("No token in the URL. Open the link that /inbox printed (it ends with ?t=…).");
   render();
   load();
+  loadEpic(false);
   loadPhase2();
   connect();
 })();

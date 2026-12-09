@@ -179,7 +179,7 @@ function artifactsOf(m, filesDir) {
 /** missionDetail(slug, id, {home, listItems, now}) -> detail | null (bad name, no file, bad JSON). */
 export async function missionDetail(slug, id, { home = pipelineHome(), listItems, now = Date.now } = {}) {
   if (!SAFE_NAME.test(String(slug)) || !SAFE_NAME.test(String(id)) || String(slug).includes('..') || String(id).includes('..')) return null;
-  if (slug === 'files' || slug === 'escalations' || slug === 'proposals') return null;
+  if (slug === 'files' || slug === 'escalations' || slug === 'proposals' || slug === 'epics') return null;
   let m;
   try {
     m = JSON.parse(await readFile(join(home, slug, id + '.json'), 'utf8'));

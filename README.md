@@ -146,7 +146,7 @@ commands/inbox.md              /inbox: start the factory inbox page
 commands/factory-weekly.md     /factory-weekly: weekly summary by hand, writes proposals for Improve
 inbox/                         factory inbox server, page and tests
 hooks/                         /pboard pane (register.tsx, hooks.json, test)
-scripts/state.py               mission state: new / set / done / abort / show / list
+scripts/state.py               mission state: new / set / done / abort / show / list / epic
 types/index.d.ts               Mission state types shared by the hook and the test
 ```
 

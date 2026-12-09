@@ -1,11 +1,12 @@
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Mission, Notice, StageStatus } from '../types'
+import type { Epic, Mission, Notice, StageStatus } from '../types'
 
 export const PANE = 'pipeline-board'
 let cache: Mission[] = []
+let epicCache: Epic[] = []
 
-const STAGES = ['read', 'validate', 'scope', 'spec', 'plan', 'preflight', 'worktree', 'build', 'review', 'verify', 'pr', 'precheck', 'ui_review', 'handoff', 'qa'] as const
+const STAGES = ['read', 'validate', 'scope', 'spec', 'plan', 'queue', 'preflight', 'worktree', 'recheck', 'build', 'review', 'verify', 'pr', 'precheck', 'ui_review', 'handoff', 'qa'] as const
 
 /** How a mission reads as a whole: blocked (red) > asking (yellow) > running (green). */
 export type MissionTone = 'running' | 'asking' | 'blocked'
@@ -33,6 +34,8 @@ export type Row = {
   hotkey?: string
   /** Time since the last update; the board shows it on running rows. */
   age: string
+  /** `<repo_slug>/<epic id>` for an epic child, else undefined. */
+  epicKey?: string
 }
 
 /** One status per STAGES item, in order. */
@@ -58,9 +61,9 @@ export function badgeOf(m: Mission): Badge | undefined {
 }
 
 const STAGE_WIDTH = 8
-const STAGE_WORD: Record<string, string> = { ready: 'pr', worktree: 'tree', preflight: 'pre' }
+const STAGE_WORD: Record<string, string> = { ready: 'pr', worktree: 'tree', preflight: 'pre', recheck: 'chk' }
 
-/** Pure: the stage lane word, at most STAGE_WIDTH chars. `ready` reads `pr`, `worktree` reads `tree`, `preflight` reads `pre`. */
+/** Pure: the stage lane word, at most STAGE_WIDTH chars. `ready` reads `pr`, `worktree` reads `tree`, `preflight` reads `pre`, `recheck` reads `chk`. */
 export function stageWordOf(m: Mission): string {
   const word = STAGE_WORD[m.stage] ?? m.stage ?? ''
   return word.slice(0, STAGE_WIDTH)
@@ -125,6 +128,7 @@ export function rowsOf(list: Mission[], now: number): Row[] {
         note: (m.attention?.reason || m.note || m.title || '').replace(/\s*\n\s*/g, ' '),
         terminal: m.attention?.terminal || undefined,
         age: ageOf(m.updated ?? '', now),
+        epicKey: m.epic ? `${m.repo_slug}/${m.epic}` : undefined,
       }
     })
     .sort((a, b) => TONE_RANK[a.tone] - TONE_RANK[b.tone])
@@ -133,6 +137,49 @@ export function rowsOf(list: Mission[], now: number): Row[] {
     if (row.terminal && key < 9) row.hotkey = String(++key)
   }
   return rows
+}
+
+export type BoardLine = { kind: 'epic'; id: string; text: string } | { kind: 'row'; row: Row; indent: boolean }
+
+const EPIC_WORD: Record<string, string> = { planning: 'planning', ordering: 'ordering', building: 'order ready' }
+
+/** Pure: an epic's header line: ticket, merged children of all, children that wait, and the order state. */
+export function epicHeaderOf(e: Epic, kids: Mission[]): string {
+  const merged = kids.filter(m => m.merged === true).length
+  const waits = kids.filter(m => m.stage === 'queue' && (m.waits_for?.length ?? 0) > 0).length
+  const word = EPIC_WORD[e.status] ?? e.status ?? ''
+  return `▸ ${e.ticket || e.id} epic  ${merged}/${e.children?.length ?? 0} merged · ${waits} waits · ${word}`
+}
+
+/**
+ * Pure: board lines. Rows sort as in rowsOf; the children of a known epic are pulled together
+ * at the place of the group's first (most urgent) row, under one header line, indented. An
+ * epic with no open child gets no header. Hotkeys 1..9 are given again in display order.
+ */
+export function boardLinesOf(list: Mission[], epics: Epic[], now: number): BoardLine[] {
+  const rows = rowsOf(list, now)
+  const byKey = new Map(epics.map(e => [`${e.repo_slug}/${e.id}`, e] as const))
+  const lines: BoardLine[] = []
+  const done = new Set<string>()
+  for (const row of rows) {
+    const epic = row.epicKey ? byKey.get(row.epicKey) : undefined
+    if (!epic || !row.epicKey) {
+      lines.push({ kind: 'row', row, indent: false })
+      continue
+    }
+    if (done.has(row.epicKey)) continue
+    done.add(row.epicKey)
+    const key = row.epicKey
+    const kids = list.filter(m => m.epic && `${m.repo_slug}/${m.epic}` === key)
+    lines.push({ kind: 'epic', id: key, text: epicHeaderOf(epic, kids) })
+    for (const kid of rows.filter(r => r.epicKey === key)) lines.push({ kind: 'row', row: kid, indent: true })
+  }
+  let hot = 0
+  for (const line of lines) {
+    if (line.kind !== 'row') continue
+    line.row.hotkey = line.row.terminal && hot < 9 ? String(++hot) : undefined
+  }
+  return lines
 }
 
 /** Pure: the argv that brings the user to a worker's terminal. */
@@ -383,8 +430,25 @@ async function load($: EngineInterface, option: string) {
   if (!root) return
   if (!(await $.fs.exists(root))) return
   const found: Mission[] = []
+  const foundEpics: Epic[] = []
   for (const repo of await $.fs.list(root)) {
     if (repo.kind !== 'dir') continue
+    if (repo.name === 'epics') {
+      // epics/<repo>/<id>.json: epic records, not a repo of missions
+      for (const slug of await $.fs.list(`${root}/epics`)) {
+        if (slug.kind !== 'dir') continue
+        for (const file of await $.fs.list(`${root}/epics/${slug.name}`)) {
+          if (file.kind !== 'file' || !file.name.endsWith('.json')) continue
+          try {
+            const e = JSON.parse(await $.fs.read(`${root}/epics/${slug.name}/${file.name}`)) as Epic | null
+            if (e && typeof e === 'object' && Array.isArray(e.children)) foundEpics.push(e)
+          } catch {
+            // a half-written file; the next poll reads it whole
+          }
+        }
+      }
+      continue
+    }
     for (const file of await $.fs.list(`${root}/${repo.name}`)) {
       if (file.kind !== 'file' || !file.name.endsWith('.json')) continue
       try {
@@ -397,10 +461,11 @@ async function load($: EngineInterface, option: string) {
   found.sort((a, b) => (b.updated ?? '').localeCompare(a.updated ?? ''))
   const foundNotices = noticesOf((await readRootFile($, `${root}/notices.jsonl`)) ?? '')
   const foundBeat = await readRootFile($, `${root}/heartbeat`)
-  const key = JSON.stringify([found, foundNotices, foundBeat ?? null])
+  const key = JSON.stringify([found, foundEpics, foundNotices, foundBeat ?? null])
   if (key === lastSeen) return
   lastSeen = key
   cache = found
+  epicCache = foundEpics
   notices = foundNotices
   heartbeat = foundBeat
   $.ui.invalidate('ui.render')
@@ -437,7 +502,8 @@ export const register: Register = (on, options) => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button } = $.ui.resolve(e)
-    const rows = rowsOf(cache, Date.now())
+    const lines = boardLinesOf(cache, epicCache, Date.now())
+    const rows = lines.flatMap(l => (l.kind === 'row' ? [l.row] : []))
     const line = healthLineOf(health, healthProblem, Date.now())
     const healthText = line ? (
       <Text key="lsp-health" color={HEALTH_COLOR[line.tone]} dimColor={line.tone === 'idle'} wrap="truncate-end">
@@ -479,13 +545,23 @@ export const register: Register = (on, options) => {
     return (
       <Box flexDirection="column">
         {noticeText}
-        {rows.map((row, i) => {
+        {lines.map(line => {
+          if (line.kind === 'epic') {
+            return (
+              <Text key={`epic:${line.id}`} color="magenta" wrap="truncate-end">
+                {line.text}
+              </Text>
+            )
+          }
+          const row = line.row
+          const i = rows.indexOf(row)
           const running = row.tone === 'running'
           const tone = row.marker.tone
           return (
             <Box flexDirection="row" key={row.id}>
               {/* Fixed lanes never shrink; only the note gives way to the width. */}
               <Box flexShrink={0}>
+                {line.indent && <Text>{'  '}</Text>}
                 <Text bold color={tone ? MARKER_COLOR[tone] : undefined} dimColor={!tone}>
                   {`${row.marker.glyph} `}
                 </Text>

@@ -412,6 +412,22 @@ test('GET /api/missions/<slug>/<id>: 200 with detail, 404 when missing or bad, 4
   assert.equal((await request('POST', '/api/missions/APP/m1', { body: {} })).status, 405);
 });
 
+test('GET /api/epics/<slug>/<id>: 200 with detail, 404 when missing or bad, 403 without token, 405 on POST', async () => {
+  await start();
+  mkdirSync(join(home, 'epics', 'APP'), { recursive: true });
+  writeFileSync(join(home, 'epics', 'APP', 'e1.json'), JSON.stringify({ id: 'e1', repo_slug: 'APP', status: 'planning', children: ['k1'], events: [] }));
+  const ok = await request('GET', '/api/epics/APP/e1');
+  assert.equal(ok.status, 200);
+  assert.equal(ok.json.epic.id, 'e1');
+  assert.deepEqual(ok.json.waves, { k1: 1 });
+  assert.equal((await request('GET', '/api/epics/APP/nope')).status, 404);
+  assert.equal((await request('GET', '/api/epics/..%2F..%2Fetc/passwd')).status, 404);
+  assert.equal((await request('GET', '/api/epics/APP/e1', { withToken: false })).status, 403);
+  assert.equal((await request('POST', '/api/epics/APP/e1', { body: {} })).status, 405);
+  // the epics folder is never a mission repo
+  assert.equal((await request('GET', '/api/missions/epics/APP')).status, 404);
+});
+
 test('health, metric set and proposal decide routes', async () => {
   await start({ evals: join(home, 'no-evals') });
   writeFileSync(join(home, 'metrics.jsonl'), JSON.stringify({ kind: 'line', id: 'L1', at: new Date().toISOString(), mission: { repo_slug: 'APP', id: 'm1' }, risk: { agent: null, phuc: null } }) + '\n');

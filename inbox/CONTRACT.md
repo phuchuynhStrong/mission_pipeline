@@ -41,8 +41,9 @@ Writes are atomic: write `<file>.tmp-<pid>-<rand>` in the same folder, then rena
 - `deliver(item, {run = execFile wrapper}) → {ok, message_id, error}`: writes the body to a temp file, runs the command (timeout 30 s), parses JSON `result.messageId`, deletes the temp file. Never retries. The ORCA executable is env `ORCA_CLI_COMMAND` or "orca".
 
 ## inbox/lib/overview.mjs
-- `overview({workerList = default}) → { generated, missions:[...], workers:[...], workers_error, notices:[...], items:[...] }`
-  - missions: every mission file whose stage is not "done"/"aborted", plus done/aborted ones whose `updated` is at most 14 days old (RECENT_MS): `{repo_slug,id,ticket,title,stage,status:stages[stage].status,waiting:Boolean(attention)||status==="waiting_user", attention, note, updated, pr:{number,url}|null, run_id, stages_order:[keys of stages in file order], terminal, created, greptile:string|null}`
+- `overview({workerList = default}) → { generated, missions:[...], workers:[...], workers_error, notices:[...], items:[...], epics:[...] }`
+  - missions: every mission file whose stage is not "done"/"aborted", plus done/aborted ones whose `updated` is at most 14 days old (RECENT_MS): `{repo_slug,id,ticket,title,stage,status:stages[stage].status,waiting:Boolean(attention)||status==="waiting_user", attention, note, updated, pr:{number,url}|null, run_id, stages_order:[keys of stages in file order], terminal, created, greptile:string|null, epic:string|null, waits_for:[ids], merged:boolean}`
+  - epics: `inbox/lib/epic.mjs` epicView of each `epics/<slug>/<id>.json` (open, plus done/aborted ones updated within RECENT_MS); the `epics` folder is never a mission repo.
   - workers: from `orca orchestration worker-list --environment local --run <run> --json` for each distinct run_id of open (not terminal) missions; each `{run_id, dispatch_id, state, liveness, agent, terminal, mission_id (match dispatch_id against mission.dispatches), role:null}`; cache 5 s; on failure workers [] and workers_error set.
   - notices: open notices from notices.jsonl (look at state.py cmd_notice for the format; do not guess).
   - items: listItems().
@@ -62,7 +63,14 @@ A lane event is a mission event with a `lane` key:
 - `missionDetail(slug, id, {home, listItems, now}) → null | { mission (overview mission view), events:[{at,text,lane?:true}], lanes:[{role,name,dispatch,start,end|null,outcome}], waits:[{item_id,station,start,end|null}], items:[items of this mission], artifacts:[{label, kind:"url"|"path", value}], timeline }`. null for a slug/id outside `^[A-Za-z0-9][A-Za-z0-9_.-]*$`, the `files`/`escalations` folders, a missing file or bad JSON.
 - `layoutTimeline({lanes, waits, to}) → {height, columns:[{role, slots}], bars:[{role,slot,name,dispatch,start,end|null,y1,y2,open,outcome,duration}], bands:[{kind:"wait"|"idle"|"skip", y1, y2, label}], ticks:[{y,label}]}`. Quiet stretch over 20 min → 36 px band (wait when an inbox item was open, else idle); active stretch over 60 min → 48 px "skip" band; bars at least 6 px.
 
+## inbox/lib/epic.mjs (design docs/superpowers/specs/2026-12-10-epic-missions-design.md, 6.8)
+- `readEpics(home, nowMs) → raw epic records` (open + closed within RECENT_MS; bad JSON skipped).
+- `epicView(e, missionViews) → {repo_slug, id, ticket, title, status, children:[{id, ticket, title, stage, merged, waits_for, waiting, terminal}] (epic order; a missing mission has stage null), merged, waits (children at queue with waits), updated, terminal}`.
+- `wavesOf(children) → {id: wave}`: 1 + the longest chain of waits_for inside the epic; unknown ids ignored; a loop is capped.
+- `epicDetail(slug, id, {home}) → null | {epic, events:[{at,text}], order:{ready (status building|done), waits:[{from, to, why (order.json[from].why or "")}]}, waves, artifacts:[{label, kind:"path", value}]}`. Reads only `epics/<slug>/<id>.json`, the children's mission files and `files/<slug>/<id>/order.json`.
+
 ## Route
+- `GET /api/epics/<slug>/<id>` (token like the other GETs) → 200 epicDetail | 404 | 405 for other methods.
 - `GET /api/missions/<slug>/<id>` (token like the other GETs) → 200 missionDetail | 404 | 405 for other methods. No local file is served; artifact paths are text.
 
 ## Metrics log (phase 2) — plan: inbox/PLAN-phase2.md

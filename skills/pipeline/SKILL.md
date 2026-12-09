@@ -30,6 +30,8 @@ must be able to type into a brainstorm senior's terminal, and only Orca workers 
 | ticket post | claude | sonnet | medium | mission worktree | precheck autogate.json + marked shots | body `POSTED: <url>` (`--report-path` ticket-post.json) |
 | ui reviewer | claude | opus | medium | mission worktree | marked precheck screens + `git diff` + ticket design (skill field-ux-review) | body `APPROVED`, `FIX: <line>` or `NEEDS_USER: <line>` (`--report-path` ui-review-N.md) |
 | owner page | claude | opus | medium | mission worktree | PR, diff, spec, ticket, precheck report | body `RISK: <Low\|Medium\|High> — <line>`, `--report-path` the page |
+| orderer (epic) | claude | opus | medium | `path:<repo>` | epic.md + relations.json + each child's plan | `--report-path` order.json (writes order.html), body `ORDER: <n> waits` |
+| plan re-check (epic) | claude | opus | medium | mission worktree | spec + plan + the merges it waited for | body `PLAN_OK`, `PLAN_UPDATED` + `tasks:` line, `SPEC_STALE: <line>` or `FAILED: <line>` |
 | qa draft | claude | opus | medium | mission worktree | ticket, PR, diff | body `PUBLISHED: <url>` (page published, ticket comment posted) or `CONFIRM: <n>` (not published); `--report-path` the page |
 
 Task-spec templates: `references/roles.md`. Fill every `{placeholder}`; a worker sees only
@@ -52,7 +54,7 @@ released after its last task. `events+="released <role> <handle>"` each time.
 `state.py lane <repo-basename> <id> start --dispatch <dispatchId> --role <role> --name '<name>'` (quote the name:
 it has spaces). Role and
 name follow the task title: `reader <angle>`, `validator ticket`, `senior spec`, `planner plan`, `build task <n>`, `review r<n>`,
-`greptile PR <n>`, `precheck gate`, `owner page`, `qa draft`; any other worker: role = the first word of its task title, name = the rest without the
+`greptile PR <n>`, `precheck gate`, `owner page`, `qa draft`, `orderer epic`, `recheck plan`; any other worker: role = the first word of its task title, name = the rest without the
 mission id. `settled+=` ends the lane by itself. A worker that stops without `worker_done` (an
 `escalation` with `stopReason`): `state.py lane <repo-basename> <id> end --dispatch <dispatchId> --outcome failed`.
 A worker you stop or replace in any other way (closed in Recovery, a new Dispatch for the same
@@ -88,6 +90,8 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
 | state (git-free) | `~/.claude/pipeline/<repo-basename>/<id>.json`, written only with `python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py` (`new`, `set`, `done`, `abort`, `show`, `list`, `run`, `owner`) |
 | git, file and PR steps | `python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py <step> <repo-basename> <id>`: it touches only that mission's repo, worktree, branch and files. Never raw `git`, `cp`, `rm`, `mv` or `sed` |
 | worktree | `orca worktree create --repo <selector> --name <id> --base-branch <base> --no-parent`; branch `feature/<id>-<slug>` |
+| epic record | `~/.claude/pipeline/epics/<repo-basename>/<eid>.json`, written only with `state.py epic ...` (Epics) |
+| epic files | `~/.claude/pipeline/files/<repo-basename>/<eid>/` (`<efiles>`): `epic.md`, `relations.json` (you, `state.py file write`); `order.json`, `order.html` (orderer) |
 
 ## Loop
 
@@ -109,6 +113,7 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
    and quotes in the ticket text stay as they are; close it with a `MISSION_EOF` line), then `mission_ops.py owner-repo <repo>` → `state.py set ... owner_repo=<owner/repo>`.
    `--plan-only` in the arguments (or `/pipeplan`) → **Plan mode** (below): pick `prep_dir`
    (Plan mode, Folder), then `state.py set ... mode=plan prep_dir=<rel>`.
+   A Linear ticket with child tickets is an epic: **Epics**, E1 (below), not one mission.
    Open the board: `/pboard`. No mission creates its own Run.
 
    **Another coordinator?** Before Binding, read the `terminal` field of
@@ -141,7 +146,9 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
       `pr` with no greptile reviewer started yet → PR age from `createdAt` in `gh pr view <n>
       --repo <owner_repo> --json number,url,state,createdAt`; older than 5 min: start the greptile
       reviewer now; else arm `mission_ops.py greptile-delay` with `--seconds` = the time left.
-      Stage `pr` or `ready` → arm `mission_ops.py merge-watch`. Stage `merged` → no watcher: a qa draft,
+      Stage `pr` or `ready` → arm `mission_ops.py merge-watch`. Every epic `state.py epic list` shows as
+      `building` → Epics E4; as `planning` → E2's `epic status` check; as `ordering` → `worker-show --dispatch <last order.dispatches id>`:
+      still running → wait; ended with no `order.settled` entry → E3's failure rule. Stage `merged` → no watcher: a qa draft,
       precheck or owner page worker still active → wait for it (Waiting); none active → run Finish.
    8. `state.py heartbeat --terminal $ORCA_TERMINAL_HANDLE`, then one wake (Waiting, steps 1 to
       3): mail that came while no coordinator ran is taken now, because no Orca notice comes
@@ -193,7 +200,8 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
    the body line into `stages.plan.tasks`, `stages.plan.parallel`; if `spec-is-plan: yes`, the plan
    path is the spec path. Release the planner. Then `state.py show` the mission: `mode=plan` →
    **Plan mode**: spec and plan both inside `<prep_dir>` → Cleanup (Plan mode, Switch), then P1;
-   otherwise Switch. Never step 5.
+   otherwise Switch. Never step 5. The mission has `epic` → **Epics**: `stages.queue.status` is `pending` → E2;
+   any other (the spec ran again in E5) → back to E5. Never step 5 here.
 5. **Worktree.** Ticket first (skip with no ticket): `orca linear issue <TICKET> --json`; if the
    state `type` is `triage`, `backlog` or `unstarted`, `orca linear status set <TICKET> --to
    "In Progress" --json`, `events+="ticket In Progress"`. A `started` or later state stays as it
@@ -275,7 +283,8 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
      `--user-text` their word. If the user declines: `stage=ready
      stages.pr.status=done`, then step 8b.
    - When the merge watcher wakes you with `MERGED` (the **merged path**): `stage=merged
-     note="merged; QA draft"`, `attention=null`, and `state.py escalate-close <repo-basename> <id>
+     note="merged; QA draft"`, `attention=null` (with `epic`: also `merged=true merge_sha=<sha>`, then
+     Epics E4 right after this step), and `state.py escalate-close <repo-basename> <id>
      --reason 'merged'` in that step. A precheck or owner page worker still running is not released:
      let it finish (a precheck stopped mid-run leaves the simulator and its run worktree behind) and
      only release it on its `worker_done`. With a ticket, start the qa draft worker (roles.md "qa
@@ -294,7 +303,7 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
      Run **Finish** (step 9) with `--reason "MERGED into <base>: PR #<n> (<sha>, <mergedAt>)"` once no
      precheck, UI/UX review, owner page or qa draft worker of this mission is active and the QA stop (if
      any) is answered. `CLOSED` without merge: `note="PR #<n> closed
-     unmerged"`, `attention=null`, and in the same step `state.py escalate-close <repo-basename>
+     unmerged"`, `attention=null` (with `epic`: also `pr_closed=true`, then Epics E4), and in the same step `state.py escalate-close <repo-basename>
      <id> --reason 'PR #<n> closed unmerged'` (a Greptile item may still be open), tell the user
      and wait for their word. Exit 2 (6 h without a
      result): re-arm the watcher.
@@ -408,7 +417,8 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
    Tell the user what was left behind: untracked spec/plan files (if step 5 did not remove them), a worktree,
    a branch, an open PR. You delete nothing.
 
-State vocabulary: `stage` is one of `read validate spec plan worktree build review pr ready merged done aborted`
+State vocabulary: `stage` is one of `read validate spec plan queue worktree recheck build review pr ready merged done aborted`
+(`queue` and `recheck`: epic children only, Epics E2 and E5)
 (`pr` = PR open, Greptile check running or waiting on the user; `ready` = Greptile done,
 waiting for the merge; `merged` = PR merged, QA draft and Finish still to run; `done` and `aborted` are terminal: the board hides them and stops
 auto-opening); every
@@ -504,6 +514,96 @@ commit.
   - Never switch back to the full flow.
 - **Abort** in plan mode leaves `<prep_dir>` behind, untracked or modified; tell the user.
 
+## Epics
+
+Design: `docs/superpowers/specs/2026-12-10-epic-missions-design.md`. An epic is a Linear ticket with
+child tickets. Each kept child is a normal mission with `epic=<eid>`; the epic record
+(`state.py epic ...`) holds the children and the order. You never read `epic.md`, `relations.json`,
+`order.json` or `order.html`: paths, one-line bodies and `state.py` exit codes only. `<eid>` = the
+epic ticket lower-case; `<efiles>` = `state.py file dir <repo-basename> <eid>`.
+
+**E1. Intake.** In step 1, after the repo check and before `state.py new`: `orca linear issue <TICKET>
+--children --depth 1 --json`. No children → a normal mission. Children → an epic:
+`--plan-only` or `/pipeplan` → refuse, a notice, create nothing.
+1. Keep each child whose `state.type` is `triage`, `backlog` or `unstarted`. Skip `completed`,
+   `canceled`, `duplicate`. A `started` child: `state.py list <repo-basename>` shows an open mission
+   with its id → it joins (`state.py set <repo-basename> <child id> epic=<eid>`; at stage `merged`
+   also `merged=true merge_sha=<sha>`, the sha from `gh pr view <n> --repo <owner_repo> --json
+   mergeCommit`); else skip it with a notice `epic <eid>: <TICKET> started with no mission; skipped`.
+   A kept child whose id a closed mission already holds (`state.py list --all`) gets the id
+   `<id>-r<n>`, the first free `n` from 2. Nothing kept or joined → a notice, create nothing.
+2. Tie-break order: the order in which the children's ticket ids first appear in the epic
+   description (its "In this epic" table); children it does not name follow in Linear's order.
+3. `state.py epic new <repo-basename> <eid> --run-id <shared> --ticket <TICKET> --title '<title>'
+   --repo <repo> --base-branch <base> --children <id,...>` (kept and joined, tie-break order).
+4. `state.py file write <repo-basename> <eid> epic.md` (the epic text, heredoc as for mission.md).
+   For each kept child `orca linear issue <child> --relations --json`; write `relations.json` the same
+   way: `{"<child id>": {"blocked_by": ["<ticket>", ...], "blocks": [...]}}`.
+5. Each kept child: the normal Intake with `--epic <eid>` added to `state.py new`, then step 2. All
+   children read, validate, spec and plan at the same time.
+6. Epic ticket: the step 5 ticket rule now (`triage`/`backlog`/`unstarted` → In Progress).
+   `state.py epic set <repo-basename> <eid> events+="<n> missions, <k> skipped: <tickets>"`, a notice.
+
+**E2. Queue.** Step 4 of a mission with `epic` ends here, never in step 5:
+`stage=queue stages.queue.status=active note="waits for epic order"`. Then `state.py epic status
+<repo-basename> <eid>`: `waiting <n>` → end the turn; `missing <ids>` (intake stopped early) → E1
+step 5 for each id, then end the turn; `all-planned` and the epic `status` is `planning` (`epic
+show`) → E3. A joined child counts as planned at any stage.
+
+**E3. Order.** `state.py epic set ... status=ordering`. Start the orderer (roles.md "orderer",
+`--worktree path:<repo>`; `{children}` one line per open child in tie-break order: `<id> <TICKET>
+<plan path>`, plus ` running` for a joined child (closed children are left out); `{order_json}` =
+`<efiles>/order.json`, `{order_html}` = `<efiles>/order.html`). It belongs to the epic, not to a
+child, so Finish or Abort of a child never stops it: `epic set ... order.dispatches+=<id>
+order.path=<efiles>/order.html` (no lane, no mission `dispatches`). End the turn. Routing:
+`state.py owner <dispatchId>` prints `<repo-basename> <eid> epic-live` → this step;
+`epic-settled` → a re-sent message, no action. On its `worker_done`: `epic set ...
+order.settled+=<id>`, release it, then `state.py epic apply-order <repo-basename> <eid> <efiles>/order.json`
+(run again after a restart, it prints the stored result and changes nothing):
+- exit 0 → for each child with waits: `note="waits <TICKET>, ..."`. A notice `epic <eid>: order
+  ready, <printed line>; page <efiles>/order.html`. No stop (Phuc, D2). Then E4.
+- exit 3, or the orderer `failed` / escalated / gone (Binding: `worker-show` of the last
+  `order.dispatches` id shows it ended with no `worker_done`): the first time, start the orderer once more
+  (`epic set order.retry=1`). The second time: `state.py epic apply-order <repo-basename> <eid>
+  --serial`, a notice `epic <eid>: order failed twice, building one by one`, then E4.
+
+**E4. Release.** `state.py epic ready <repo-basename> <eid>` prints the children that may build now.
+For each:
+- `waits_for` empty → `stages.queue.status=done stages.recheck.status=skipped`, step 5.
+- `waits_for` set → `stages.queue.status=done`, `mission_ops.py fetch-base <repo-basename> <id>` →
+  `<ref>`, step 5 with `orca worktree create ... --base-branch <ref>` (diff and PR still use
+  `base_branch`), then E5 before step 6.
+Then `state.py epic blocked <repo-basename> <eid>` (`<stage>` is `aborted`, `done`, `pr-closed` or
+`missing`): each line `<waiter> <awaited> <stage>` whose
+waiter has no event `epic wait <awaited>` yet → `events+="epic wait <awaited>"`,
+`attention.reason="waits for <TICKET>, which is <stage> without a merge"`, a notice, and the inbox item
+`state.py escalate <repo-basename> <waiter> --station epic_wait --question '<the reason>' --option
+'Drop the wait' --option 'Abort mission'` (`events+="inbox item <id>"`). "Drop the wait" →
+`waits_for=<the list without it>` `attention=null`, then E4; "Abort mission" → step 10.
+E4 runs: after `apply-order`; in the merged path (step 8) of a mission with `epic`; after Finish
+or Abort of a child; at Binding step 7 for every epic `state.py epic list` shows as `building`.
+
+**E5. Re-check.** `stage=recheck stages.recheck.status=active note="plan re-check"`. Start "plan
+re-check" (roles.md, `--worktree name:<id>`; `{merged}` one line per awaited mission: `<TICKET> PR
+#<n> <merge_sha>` from its state). End the turn. First word of its body:
+- `PLAN_OK` → `stages.recheck.status=done stages.recheck.verdict=ok`, step 6.
+- `PLAN_UPDATED` → parse its second line as in step 4, `verdict=updated`, step 6.
+- `SPEC_STALE: <line>` → `stages.recheck.status=waiting_user attention.terminal=<h>
+  attention.reason="spec stale after merge: <line>"`, keep its terminal, the inbox item
+  (`--station recheck --option 'Run spec again' --option 'Build as planned' --option 'Abort
+  mission'`). "Run spec again" → step 3 (auto) and step 4 with `--worktree name:<id>` and the
+  worktree spec and plan paths as destinations, then E5 again (it commits them). "Build as
+  planned" → step 6. "Abort mission" → step 10.
+- `FAILED: <line>` or `failed` → `stages.recheck.status=failed`, tell the user, wait for their word.
+
+**E6. End.** After E4 in Finish or Abort of a child of an epic that is not `aborted`: `state.py epic
+status` prints `all-closed merged=<n>`: `n` ≥ 1 → `epic set ... status=done events+="all children
+closed"`, epic ticket by Finish step 2's rule (In Progress → Dev Complete), a notice; `n` = 0 →
+`epic set ... status=aborted`, the ticket stays, a notice. "Stop <epic>" from the user →
+`epic set ... status=aborted` FIRST, then Abort (step 10) every open child and stop the orderer if
+it runs; the ticket stays. Aborting one child of a `planning` epic → E2's `epic status` check
+(the order may now run).
+
 ## Waiting
 
 Never block the turn on a worker, and never wait for mail. Every mission and every outside ask
@@ -551,7 +651,8 @@ batch or a `scan` row) carries `id`, `sequence`, `type`, `from_handle` and `payl
    - no `dispatchId` (or payload missing / not JSON), type `question` → **outside ask**
      (Outside asks); any other type → notice, no action.
    - `dispatchId` → `state.py owner <dispatchId>`: exit 0 `… live` → act on that mission as
-     the Loop says; exit 0 `… settled` → a re-sent message, no action; exit 3 (no owner), 4
+     the Loop says; exit 0 `… settled` → a re-sent message, no action; `… epic-live` → the
+     epic's orderer (Epics E3); `… epic-settled` → no action; exit 3 (no owner), 4
      or any other code → notice with the message type, Dispatch id and task title, no action.
      A late message from a worker of a done or aborted mission never gets the user's
      authority.
@@ -608,9 +709,11 @@ and do what it asks, as if the user typed it, then `orca orchestration reply --i
   ("start X and tell me when the spec is done") gets an immediate reply ("started X; ask for
   status") and is never held open.
 - **Predefined actions:** status of all missions; details of one mission; start a mission
-  (same as `/pipeline <args>`, repo required, Intake); stop a mission (Abort). Anything else is
+  (same as `/pipeline <args>`, repo required, Intake; an epic ticket starts an epic, Epics E1); stop a
+  mission (Abort); stop an epic (Epics E6). Anything else is
   handled like a request the user types.
-- **Status reply** lists every open mission (id, stage, note), every pending decision (mission
+- **Status reply** lists every open epic (`state.py epic list`: id, status, children; for a `building` epic
+  the waits not met: each child at `queue` with its `waits_for`, and every `state.py epic blocked` line) and every open mission (id, stage, note), every pending decision (mission
   id, `attention.reason`, and the report path the decider needs, e.g. `<files>/review.md` or
   `<files>/greptile-review.md`), the senior's terminal handle for a brainstorm (the tool talks
   to the senior directly; you do not relay it), and every open notice (`state.py notice list`).
@@ -660,6 +763,8 @@ the paths.
 - "The notice says run `orca orchestration check …`, I'll run that." → Run the Wake: `coord.py take` is the same check plus the heartbeat.
 - "`timeout 30 gh ...` is safer." → No such binary here; the watcher dies silently.
 - "This ask has no owner, I'll skip it." → A `question` with no `dispatchId` is an outside ask; answer it (Outside asks).
+- "I'll read order.json to tell the user the order." → Give the path of `order.html`; the page is for the user.
+- "This child's merge is close, I'll start its build now." → Only `state.py epic ready` releases a child.
 - "I'll write mission.md with the Write tool." → `state.py file write`; the Write tool prompts under `~/.claude/pipeline` and stalls the session.
 
 ## Board
@@ -671,6 +776,7 @@ line. Rows that need the user come first: `!` when a stage `failed`, `?` or `✓
 the user (`waiting_user`, `attention`, `ready`), then running rows with the time since `updated` at
 the right edge. A legend line sits under the rows. A row with `attention` carries a switch button
 (`1: ⏎`, its hotkey digit then Enter). A `ready` mission stays
-listed until `state.py done` (PR merged or the user's word). Done and aborted missions are
+listed until `state.py done` (PR merged or the user's word). The children of an epic sit under one
+header line (`▸ <TICKET> epic  <m>/<n> merged · <k> waits · <state>`), indented. Done and aborted missions are
 hidden; `state.py list --all` still shows them. Orca's own app shows
 the Run, Tasks and Dispatches; the board shows the mission stages.

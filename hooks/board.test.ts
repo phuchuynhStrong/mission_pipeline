@@ -5,6 +5,8 @@ import {
   PANE,
   ageOf,
   badgeOf,
+  boardLinesOf,
+  epicHeaderOf,
   coordinatorLineOf,
   freshHealth,
   healthArgv,
@@ -22,7 +24,7 @@ import {
   trackOf,
 } from './register'
 import type { LspHealth } from './register'
-import type { Mission } from '../types'
+import type { Epic, Mission } from '../types'
 
 const sample: Mission = {
   id: 'wbs-12345',
@@ -44,16 +46,30 @@ const sample: Mission = {
 }
 
 /** A fake ~/.claude/pipeline holding the given missions, one repo folder each, and `files` at the root. */
-function fakeFs(on: On, list: Mission[], opens?: Array<Record<string, unknown>>, files: Record<string, string> = {}) {
+function fakeFs(on: On, list: Mission[], opens?: Array<Record<string, unknown>>, files: Record<string, string> = {}, epicFiles: Record<string, string> = {}) {
   const root = '/home/t/.claude/pipeline'
-  const rootFile = (path: string) => (path.startsWith(`${root}/`) ? files[path.slice(root.length + 1)] : undefined)
+  // epicFiles: '<slug>/<id>.json' -> text, served under <root>/epics/
+  const epicSlugs = [...new Set(Object.keys(epicFiles).map(k => k.split('/')[0]))]
+  const rootFile = (path: string) =>
+    path.startsWith(`${root}/epics/`) ? epicFiles[path.slice(root.length + 7)] : path.startsWith(`${root}/`) ? files[path.slice(root.length + 1)] : undefined
   on('env.get', async (_, e) => ({ value: e.name === 'HOME' ? '/home/t' : undefined }))
   on('fs.exists', async (_, e) => ({ value: e.path === root || rootFile(e.path) !== undefined }))
   on('fs.list', async (_, e) => {
     if (e.path === root) {
-      const dirs = list.map(m => ({ name: m.repo_slug, kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false }))
+      const dirs = [...new Set(list.map(m => m.repo_slug))].map(name => ({ name, kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false }))
       const plain = Object.keys(files).map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false }))
-      return { value: [...dirs, ...plain] }
+      const epics = epicSlugs.length ? [{ name: 'epics', kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false }] : []
+      return { value: [...dirs, ...plain, ...epics] }
+    }
+    if (e.path === `${root}/epics`) {
+      return { value: epicSlugs.map(name => ({ name, kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false })) }
+    }
+    if (e.path.startsWith(`${root}/epics/`)) {
+      const slug = e.path.slice(root.length + 7)
+      const value = Object.keys(epicFiles)
+        .filter(k => k.startsWith(`${slug}/`))
+        .map(k => ({ name: k.slice(slug.length + 1), kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false }))
+      return { value }
     }
     const value = list
       .filter(m => e.path === `${root}/${m.repo_slug}`)
@@ -92,12 +108,13 @@ const props = {
 
 test('trackOf returns one status per stage', () => {
   // read, scope, spec, plan, preflight, worktree, build, review, verify, pr; an old mission has no scope, preflight or verify
-  expect(trackOf(sample)).toEqual(['done', 'pending', 'pending', 'waiting_user', 'pending', 'pending', 'pending', 'pending', 'pending', 'pending', 'pending', 'pending', 'pending', 'pending', 'pending'])
-  expect(trackOf({ ...sample, stages: {} })).toEqual(Array(15).fill('pending'))
-  expect(trackOf({ ...sample, stages: undefined as unknown as Mission['stages'] })).toEqual(Array(15).fill('pending'))
-  expect(trackOf({ ...sample, stages: { ...sample.stages, ready: { status: 'active' } } })).toHaveLength(15)
-  const skipped = trackOf({ ...sample, stages: { ...sample.stages, scope: { status: 'skipped' }, verify: { status: 'active' } } })
-  expect([skipped[2], skipped[9]]).toEqual(['skipped', 'active'])
+  // queue and recheck (epic children) sit after plan and after worktree
+  expect(trackOf(sample)).toEqual(['done', 'pending', 'pending', 'waiting_user', ...Array(13).fill('pending')])
+  expect(trackOf({ ...sample, stages: {} })).toEqual(Array(17).fill('pending'))
+  expect(trackOf({ ...sample, stages: undefined as unknown as Mission['stages'] })).toEqual(Array(17).fill('pending'))
+  expect(trackOf({ ...sample, stages: { ...sample.stages, ready: { status: 'active' } } })).toHaveLength(17)
+  const skipped = trackOf({ ...sample, stages: { ...sample.stages, scope: { status: 'skipped' }, verify: { status: 'active' }, queue: { status: 'active' } } })
+  expect([skipped[2], skipped[11], skipped[5]]).toEqual(['skipped', 'active', 'active'])
 })
 
 test('badgeOf: failed beats asks beats merge beats working', () => {
@@ -516,4 +533,58 @@ test('notices and the coordinator line show with no open mission too', async ($,
   expect(await ui.find({ text: 'No open missions.' })).toBeDefined()
   expect(await ui.find({ text: '! look' })).toBeDefined()
   expect(await ui.find({ text: 'Coordinator · not started' })).toBeDefined()
+})
+
+
+// ---------- epics (design 2026-12-10, 6.8) ----------
+const epic: Epic = { id: 'wbs-1', ticket: 'WBS-1', title: 'Epic', repo_slug: 'JMS.FIELD.VNEXT', status: 'building', children: ['k1', 'k2', 'k3'] }
+const kid = (id: string, extra: Partial<Mission> = {}): Mission => ({
+  ...sample, id, ticket: id.toUpperCase(), epic: 'wbs-1', note: id, stage: 'build',
+  stages: { build: { status: 'active' } }, ...extra,
+})
+
+test('stage words for an epic child: queue and chk', () => {
+  expect(stageWordOf({ ...sample, stage: 'queue' })).toBe('queue')
+  expect(stageWordOf({ ...sample, stage: 'recheck' })).toBe('chk')
+})
+
+test('epicHeaderOf counts merged children and children that wait', () => {
+  const kids = [kid('k1', { stage: 'merged', merged: true }), kid('k2', { stage: 'queue', waits_for: ['k1'] }), kid('k3', { stage: 'queue', waits_for: [] })]
+  expect(epicHeaderOf(epic, kids)).toBe('▸ WBS-1 epic  1/3 merged · 1 waits · order ready')
+  expect(epicHeaderOf({ ...epic, status: 'planning' }, [])).toBe('▸ WBS-1 epic  0/3 merged · 0 waits · planning')
+})
+
+test('boardLinesOf groups epic children under one header at the place of the most urgent child', () => {
+  const lone = { ...sample, id: 'solo', ticket: 'SOLO', stages: { spec: { status: 'active' as const } } }
+  const asking = kid('k2', { attention: { terminal: 't_k2', reason: 'r' } })
+  const lines = boardLinesOf([lone, kid('k1'), asking, kid('k3', { stage: 'done' })], [epic], 0)
+  expect(lines.map(l => (l.kind === 'epic' ? 'EPIC' : `${l.indent ? '  ' : ''}${l.row.ticket}`))).toEqual(['EPIC', '  K2', '  K1', 'SOLO'])
+})
+
+test('boardLinesOf gives hotkeys in display order and none to the header', () => {
+  const solo = { ...sample, id: 'solo', ticket: 'SOLO', attention: { terminal: 't_s', reason: 'r' }, stages: { build: { status: 'failed' as const } } }
+  const lines = boardLinesOf([kid('k1', { attention: { terminal: 't_1', reason: 'r' } }), solo, kid('k2', { attention: { terminal: 't_2', reason: 'r' } })], [epic], 0)
+  const keys = lines.map(l => (l.kind === 'epic' ? 'EPIC' : `${l.row.ticket}:${l.row.hotkey ?? '-'}`))
+  expect(keys).toEqual(['SOLO:1', 'EPIC', 'K1:2', 'K2:3'])
+})
+
+test('boardLinesOf: no header when every child is closed; a child whose epic file is missing is a plain row', () => {
+  expect(boardLinesOf([kid('k1', { stage: 'done' })], [epic], 0)).toEqual([])
+  const lines = boardLinesOf([kid('k1')], [], 0)
+  expect(lines.map(l => l.kind)).toEqual(['row'])
+  expect(lines[0]?.kind === 'row' && lines[0].indent).toBe(false)
+})
+
+test('the pane draws the epic header from epics/<repo>/<id>.json and indents its children', async ($, on) => {
+  fakeFs(on, [kid('k1', { stage: 'queue', note: 'waits WBS-9', waits_for: ['k9'] }), kid('k2')], undefined, {},
+    { 'JMS.FIELD.VNEXT/wbs-1.json': JSON.stringify(epic), 'JMS.FIELD.VNEXT/bad.json': '{not json', 'JMS.FIELD.VNEXT/null.json': 'null', 'JMS.FIELD.VNEXT/arr.json': '[]' })
+  await $.command.run(open)
+  const ui = await $.ui.mount({ plugin: 'pipeline', surface: 'terminal', component: 'Pane', requestId: PANE, props })
+  expect(await ui.find({ text: /▸ WBS-1 epic {2}0\/3 merged · 1 waits · order ready/ })).toBeDefined()
+  expect(await ui.find({ text: 'waits WBS-9' })).toBeDefined()
+  expect(await ui.find({ text: /^queue\s*$/ })).toBeDefined()
+  // indented: the two-space lane comes before the marker of each child
+  expect((await ui.findAll({ type: 'Text', text: /^ {2}$/ })).length).toBe(2)
+  // the epic file is not read as a mission row
+  expect(await ui.find({ text: /^WBS-1 / })).toBeUndefined()
 })
