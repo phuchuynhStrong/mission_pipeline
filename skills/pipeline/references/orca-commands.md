@@ -102,6 +102,8 @@ python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py pr-split <slug> <id> --s
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py pr-create <slug> <id>               # gh pr create from pr-title.txt + pr-body-rest.md -> {"number","url"}
 #   on a GraphQL "Something went wrong" it runs `gh pr list --repo <owner_repo> --head <branch> --state all --json number,url` and prints a found PR; non-zero = no PR
 gh pr view <n> --repo <owner_repo> --json number,url,state,createdAt,headRefOid,mergedAt,mergeCommit,closedAt   # Binding step 7: PR age from createdAt
+# PR reviews and comments, read only (never `gh api`: it is denied); prints the path and the counts, you pass the path on
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py pr-comments <slug> <id>             # -> <files>/pr-comments.json {pr, repo, reviews, review_comments, issue_comments}
 
 # close (stage `ready` -> done)
 gh pr list --repo <owner_repo> --head <branch> --state merged --json number,mergeCommit,mergedAt

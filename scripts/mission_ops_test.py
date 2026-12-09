@@ -318,6 +318,60 @@ echo '{list_out}'
         self.assertIn("Something went wrong", r.stderr)
 
 
+class PrCommentsTest(OpsCase):
+    PAGES = {"reviews": '[[{"id":1}],[{"id":2}]]', "pulls": '[[{"id":3}]]', "issues": '[[]]'}
+
+    def gh(self, rc=0):
+        self.log = os.path.join(self.home, "gh.log")
+        self.fake_gh(f"""for a in "$@"; do printf '%s\\n' "$a"; done >> '{self.log}'; echo --- >> '{self.log}'
+[ {rc} -eq 0 ] || {{ echo 'HTTP 404' >&2; exit {rc}; }}
+case "$6" in
+  */reviews) echo '{self.PAGES["reviews"]}' ;;
+  repos/*/pulls/*) echo '{self.PAGES["pulls"]}' ;;
+  *) echo '{self.PAGES["issues"]}' ;;
+esac
+""")
+
+    def calls(self):
+        return [c.strip("\n").split("\n") for c in self.read(self.log).split("---\n") if c.strip()]
+
+    def test_pr_comments_reads_three_lists_into_one_file(self):
+        self.mission()
+        self.gh()
+        r = self.ops("pr-comments", "app", "m1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = os.path.join(self.files, "pr-comments.json")
+        self.assertEqual(r.stdout, f"{out} reviews=2 review_comments=1 issue_comments=0\n")
+        self.assertEqual(json.loads(self.read(out)), {"pr": 7, "repo": "o/r", "reviews": [{"id": 1}, {"id": 2}],
+                                                      "review_comments": [{"id": 3}], "issue_comments": []})
+        self.assertEqual(self.calls(), [
+            ["api", "-X", "GET", "--paginate", "--slurp", "repos/o/r/pulls/7/reviews"],
+            ["api", "-X", "GET", "--paginate", "--slurp", "repos/o/r/pulls/7/comments"],
+            ["api", "-X", "GET", "--paginate", "--slurp", "repos/o/r/issues/7/comments"]])
+
+    def test_pr_comments_gh_failure_passes_the_code_and_writes_nothing(self):
+        self.mission()
+        self.gh(rc=4)
+        r = self.ops("pr-comments", "app", "m1")
+        self.assertEqual(r.returncode, 4)
+        self.assertIn("HTTP 404", r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.files, "pr-comments.json")))
+
+    def test_pr_comments_refuses_no_pr_or_a_bad_repo(self):
+        self.gh()
+        self.mission(pr=0)
+        self.assertEqual(self.ops("pr-comments", "app", "m1").returncode, 3)
+        self.mission()
+        p = os.path.join(self.root, "app", "m1.json")
+        m = json.loads(self.read(p))
+        m["owner_repo"] = "o/r/../x -f body=y"
+        self.write(p, json.dumps(m))
+        r = self.ops("pr-comments", "app", "m1")
+        self.assertEqual(r.returncode, 3)
+        self.assertIn("owner_repo", r.stderr)
+        self.assertFalse(os.path.exists(self.log))
+
+
 class WatchTest(OpsCase):
     def test_greptile_delay(self):
         self.mission()
