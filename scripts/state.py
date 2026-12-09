@@ -28,6 +28,7 @@
   state.py lane <slug> <id> end (--dispatch D | --role R --name N) [--outcome succeeded|failed]
   state.py epic new <slug> <eid> --run-id R --children a,b [--ticket T --title S --repo P --base-branch B]
   state.py epic set <slug> <eid> k=v.. | show | path | list [--all] | status | ready | blocked <slug> <eid>
+                    # status: waiting <n> | all-planned | all-closed
   state.py epic apply-order <slug> <eid> (<order.json> | --serial)   # exit 3 + one reason line on a bad order
   state.py escalate-close <slug> <id> [--reason R] [--item ITEM]  # open/delivery_failed items (and "sending" ones
                     # not updated for 60 s) of the mission -> closed; prints count; --item: that one item only
@@ -1273,12 +1274,17 @@ def cmd_epic(a):
                 print(f'{s}/{e.get("id")}  status={e.get("status")}  children={len(e.get("children") or [])}')
     elif act == "status":
         epic = load_epic(a.slug, a.eid)
-        waiting = 0
+        waiting = closed = 0
         for c in epic["children"]:
             m = kid_of(a.slug, c)
             if m is None or m.get("stage") in PLANNING:
                 waiting += 1
-        print("all-planned" if waiting == 0 else f"waiting {waiting}")
+            elif m.get("stage") in TERMINAL:
+                closed += 1
+        if closed == len(epic["children"]):
+            print("all-closed")  # every child done or aborted: the epic can finish
+        else:
+            print("all-planned" if waiting == 0 else f"waiting {waiting}")
     elif act == "apply-order":
         epic = load_epic(a.slug, a.eid)
         kids = {c: kid_of(a.slug, c) for c in epic["children"]}

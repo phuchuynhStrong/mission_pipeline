@@ -346,6 +346,56 @@ Observable acceptance: {page_path} exists and render.mjs shows no ✗; worker_do
 --report-path {page_path}.
 ```
 
+## orderer
+
+Epic only (SKILL.md Epics, E3). Read only; it writes the order, never code.
+
+```
+Target: {repo}, read only. Epic: {epic_md}. Linear links: {relations}.
+Children, tie-break order (first = earliest), one per line `<id> <TICKET> <plan path>`, " running" = already building:
+{children}
+Change: decide which children wait for which, then write {order_json} and {order_html}. Rules, in this order:
+1. "A blocked by B" in {relations}, both children → A waits for B. A blocker that is not a child: drop
+   it and say so in A's why.
+2. Two plans whose file maps name the same file → the later child (tie-break order) waits for the
+   earlier one, unless that makes a loop with rule 1 (drop the overlap wait) or rule 1 already orders
+   the pair, directly or through other children.
+3. "Same file" ignores *.g.dart, *.freezed.dart, *.mocks.dart, pubspec.lock, package-lock.json and
+   yarn.lock. Every other shared file counts, also .arb, pubspec.yaml, routes and barrels. A plan with
+   no file map: read its tasks; still not sure → assume overlap with every earlier child.
+4. Write direct waits only. A " running" child never waits; others may wait for it.
+{order_json}: one JSON object with a key for EVERY child id:
+{"<id>": {"waits_for": ["<id>", ...], "why": "<one line: the shared files, or the link>"}}
+{order_html}: one self-contained page (inline <style> only, no scripts, no external files, light and
+dark colours): one column per wave, each child's ticket, its waits and their why, and the dropped links.
+Ownership: only {order_json} and {order_html}. No code changes.
+Observable acceptance: worker_done --outcome succeeded --report-path {order_json}, and the FIRST line
+of its body is exactly: ORDER: <total number of waits> waits
+```
+
+## plan re-check
+
+Epic only (SKILL.md Epics, E5): a child that waited, in its new worktree, before build.
+
+```
+Target: {repo}, current worktree (branch {branch}). Spec: {spec_path}. Plan: {plan_path}.
+Waited for, one per line `<TICKET> PR #<n> <merge sha>`:
+{merged}
+Change:
+1. For each merge sha: `git merge-base --is-ancestor <sha> HEAD`. One fails → change nothing; the FIRST
+   body line is `FAILED: base misses <TICKET> <sha>`.
+2. Read each merge (`git show --stat <sha>`, then its diff) and compare it with the spec and the plan.
+3. Plan still right → no change. The plan needs changes (paths, symbols, task order, tests) → rewrite
+   it at {plan_path} in the same style. The spec no longer holds (a merge changed the behaviour it relies
+   on) → do not edit it; the FIRST body line is `SPEC_STALE: <one line>`.
+4. The spec or the plan has changes that are not committed (yours, or a spec run again) → commit only
+   those files: `#{TICKET} docs({scope}): re-check plan after {tickets}`. Never --amend, --no-verify or push.
+Ownership: only {spec_path} and {plan_path}.
+Observable acceptance: worker_done --outcome succeeded, and the FIRST line of its body is exactly one of
+`PLAN_OK`, `PLAN_UPDATED` (then a second line `tasks: <N>; parallel: <yes|no>; spec-is-plan: no`),
+`SPEC_STALE: <line>` or `FAILED: <line>`.
+```
+
 ## qa draft
 
 The tester handoff, written after the merge, published as a Claude artifact, with a comment on the

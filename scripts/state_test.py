@@ -1118,6 +1118,9 @@ class EpicTest(StateCase):
         self.kid("b", stage="aborted")
         self.kid("c", stage="build")  # joined: already running
         self.assertEqual(self.state("epic", "status", "R", "wbs-1").stdout, "all-planned\n")
+        self.kid("a", stage="done")
+        self.kid("c", stage="aborted")
+        self.assertEqual(self.state("epic", "status", "R", "wbs-1").stdout, "all-closed\n")
 
     # apply-order
     def test_apply_order_writes_waits(self):
