@@ -88,8 +88,11 @@ plugin folder; `<shared>` comes from `python3 -I <root>/scripts/state.py run`.
 
 One local page that lists every stop where a mission waits for you (reviewer or Greptile
 `NEEDS_USER`, implementer `failed`, an escalation) and lets you answer each one in the page.
-The answer goes back to the coordinator as an outside ask through Orca. The page also shows
-which mission is at which station, the live workers, and open notices.
+The answer goes back to the coordinator as an outside ask through Orca. A left menu opens the
+Inbox (stops and notices) and Missions: open missions plus done and aborted ones of the last
+14 days. A mission page shows its events, a timeline of its agents (from `state.py lane`
+events; missions from before lanes have no timeline), its agents, files and links. Health and
+Improve are placeholders for phase 2.
 
 - Start it with `/inbox`. It opens an Orca terminal titled "Factory inbox" that runs
   `node <root>/inbox/server.mjs` on 127.0.0.1 (port 47380, or `INBOX_PORT`), and prints the

@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { getItem, listItems, claimAnswer, recordDelivery, closeItem } from './lib/items.mjs';
 import { deliver } from './lib/deliver.mjs';
 import { overview, defaultWorkerList } from './lib/overview.mjs';
+import { missionDetail } from './lib/mission.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const INDEX_HTML = path.join(HERE, 'public', 'index.html');
@@ -305,6 +306,20 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
       return sendJson(res, 200, await overview({ workerList, listItems, home }));
     }
     if (method === 'GET' && p === '/api/events') return handleEvents(req, res);
+
+    const mm = /^\/api\/missions\/([^/]+)\/([^/]+)$/.exec(p);
+    if (mm) {
+      if (method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' });
+      let slug, mid;
+      try {
+        slug = decodeURIComponent(mm[1]);
+        mid = decodeURIComponent(mm[2]);
+      } catch {
+        return sendJson(res, 404, { error: 'not_found' });
+      }
+      const d = await missionDetail(slug, mid, { home, listItems });
+      return d ? sendJson(res, 200, d) : sendJson(res, 404, { error: 'not_found' });
+    }
 
     const m = /^\/api\/items\/([^/]+)\/(answer|close|detail)$/.exec(p);
     if (m) {

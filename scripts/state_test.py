@@ -786,5 +786,81 @@ class EscalateTest(StateCase):
         self.assertEqual(r.stdout.strip(), os.path.join(self.root, "app", "m1.json"))
 
 
+
+class LaneTest(StateCase):
+    def setUp(self):
+        super().setUp()
+        r = self.state("new", "repo", "m1", "--run-id", "run_a", "--ticket", "WBS-1", "--title", "t")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.path = os.path.join(self.root, "repo", "m1.json")
+
+    def lanes(self):
+        return [e["lane"] for e in json.loads(self.read(self.path))["events"] if "lane" in e]
+
+    def test_start_then_end_by_dispatch(self):
+        self.assertEqual(self.state("lane", "repo", "m1", "start", "--role", "reader", "--name", "stopjob", "--dispatch", "ctx_1").returncode, 0)
+        r = self.state("lane", "repo", "m1", "end", "--dispatch", "ctx_1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "lane end reader stopjob (succeeded)")
+        ls = self.lanes()
+        self.assertEqual([l["phase"] for l in ls], ["start", "end"])
+        self.assertEqual(ls[1], {"phase": "end", "role": "reader", "name": "stopjob", "dispatch": "ctx_1", "outcome": "succeeded"})
+
+    def test_end_by_role_and_name_with_outcome(self):
+        self.state("lane", "repo", "m1", "start", "--role", "build", "--name", "task 1")
+        r = self.state("lane", "repo", "m1", "end", "--role", "build", "--name", "task 1", "--outcome", "failed")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.lanes()[-1]["outcome"], "failed")
+
+    def test_second_open_start_refused(self):
+        self.state("lane", "repo", "m1", "start", "--role", "reader", "--name", "a", "--dispatch", "ctx_1")
+        r = self.state("lane", "repo", "m1", "start", "--role", "reader", "--name", "b", "--dispatch", "ctx_1")
+        self.assertEqual(r.returncode, 3)
+        self.assertEqual(len(self.lanes()), 1)
+
+    def test_start_again_after_end_ok(self):
+        self.state("lane", "repo", "m1", "start", "--role", "review", "--name", "r1")
+        self.state("lane", "repo", "m1", "end", "--role", "review", "--name", "r1")
+        self.assertEqual(self.state("lane", "repo", "m1", "start", "--role", "review", "--name", "r1").returncode, 0)
+
+    def test_end_without_open_lane_exit4(self):
+        r = self.state("lane", "repo", "m1", "end", "--dispatch", "ctx_9")
+        self.assertEqual(r.returncode, 4)
+        self.assertEqual(self.lanes(), [])
+
+    def test_start_needs_role_and_name(self):
+        self.assertEqual(self.state("lane", "repo", "m1", "start", "--role", "reader").returncode, 2)
+        self.assertEqual(self.state("lane", "repo", "m1", "start", "--role", "reader", "--name", "").returncode, 2)
+
+    def test_settled_ends_its_lane_only(self):
+        self.state("lane", "repo", "m1", "start", "--role", "build", "--name", "task 1", "--dispatch", "ctx_1")
+        self.state("lane", "repo", "m1", "start", "--role", "build", "--name", "task 2", "--dispatch", "ctx_2")
+        r = self.state("set", "repo", "m1", "settled+=ctx_1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        ends = [l for l in self.lanes() if l["phase"] == "end"]
+        self.assertEqual([(l["dispatch"], l["outcome"]) for l in ends], [("ctx_1", "succeeded")])
+
+    def test_settled_without_lane_adds_nothing(self):
+        self.state("set", "repo", "m1", "settled+=ctx_7")
+        self.assertEqual(self.lanes(), [])
+
+    def test_done_and_abort_close_open_lanes(self):
+        self.state("lane", "repo", "m1", "start", "--role", "greptile", "--name", "PR 1")
+        self.assertEqual(self.state("done", "repo", "m1", "--reason", "merged").returncode, 0)
+        ls = self.lanes()
+        self.assertEqual((ls[-1]["phase"], ls[-1]["outcome"]), ("end", "closed"))
+        events = json.loads(self.read(self.path))["events"]
+        self.assertTrue(events[-1]["text"].startswith("DONE"))
+        self.state("new", "repo", "m2", "--run-id", "run_a")
+        self.state("lane", "repo", "m2", "start", "--role", "build", "--name", "task 1")
+        self.state("abort", "repo", "m2", "--reason", "x")
+        m2 = json.loads(self.read(os.path.join(self.root, "repo", "m2.json")))
+        self.assertEqual([e["lane"]["outcome"] for e in m2["events"] if "lane" in e], [None, "closed"])
+
+    def test_old_file_without_events(self):
+        self.mission("repo", "old")
+        r = self.state("lane", "repo", "old", "start", "--role", "reader", "--name", "x")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
 if __name__ == "__main__":
     unittest.main()

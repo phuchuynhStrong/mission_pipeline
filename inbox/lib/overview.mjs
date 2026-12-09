@@ -8,6 +8,7 @@ import { join } from 'node:path';
 const TERMINAL = ['done', 'aborted']; // scripts/state.py TERMINAL
 const NOT_MISSION_DIRS = new Set(['files', 'escalations']); // state.py FILES; inbox items folder
 const CACHE_MS = 5000;
+export const RECENT_MS = 14 * 24 * 60 * 60 * 1000; // done/aborted missions stay listed this long after their last update
 
 export function pipelineHome() {
   return process.env.PIPELINE_HOME || join(homedir(), '.claude', 'pipeline');
@@ -47,7 +48,7 @@ async function readJson(p) {
   }
 }
 
-async function readMissions(home) {
+async function readMissions(home, nowMs) {
   let slugs;
   try {
     slugs = (await readdir(home, { withFileTypes: true }))
@@ -68,7 +69,10 @@ async function readMissions(home) {
     for (const name of names) {
       const m = await readJson(join(home, slug, name));
       if (!m || typeof m !== 'object' || Array.isArray(m)) continue;
-      if (TERMINAL.includes(m.stage)) continue;
+      if (TERMINAL.includes(m.stage)) {
+        const u = typeof m.updated === 'string' ? Date.parse(m.updated) : NaN;
+        if (Number.isNaN(u) || nowMs - u > RECENT_MS) continue;
+      }
       out.push(m);
       m.__slug = slug;
     }
@@ -76,7 +80,7 @@ async function readMissions(home) {
   return out;
 }
 
-function missionView(m) {
+export function missionView(m) {
   const stages = m.stages && typeof m.stages === 'object' ? m.stages : {};
   const status = stages[m.stage]?.status ?? null;
   const pr = stages.pr && stages.pr.number && stages.pr.url ? { number: stages.pr.number, url: stages.pr.url } : null;
@@ -94,6 +98,9 @@ function missionView(m) {
     pr,
     run_id: m.run_id ?? null,
     stages_order: Object.keys(stages),
+    terminal: TERMINAL.includes(m.stage),
+    created: m.created ?? null,
+    greptile: typeof stages.pr?.greptile === 'string' && stages.pr.greptile ? stages.pr.greptile : null,
   };
 }
 
@@ -137,10 +144,10 @@ async function workersFor(runId, workerList, nowMs) {
  * listItems defaults to ./items.mjs listItems.
  */
 export async function overview({ workerList = defaultWorkerList, listItems, home = pipelineHome(), now = Date.now } = {}) {
-  const raw = await readMissions(home);
+  const raw = await readMissions(home, now());
   const missions = raw.map(missionView);
 
-  const runIds = [...new Set(missions.map((m) => m.run_id).filter((r) => typeof r === 'string' && r))];
+  const runIds = [...new Set(missions.filter((m) => !m.terminal).map((m) => m.run_id).filter((r) => typeof r === 'string' && r))];
   let workers = [];
   let workers_error = null;
   try {

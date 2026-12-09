@@ -397,3 +397,17 @@ test('server.mjs without ORCA_TERMINAL_HANDLE prints the /inbox warning', async 
   const out = await runServerProcess(env);
   assert.match(out, /WARNING: ORCA_TERMINAL_HANDLE is not set\. Start it with \/inbox so it runs in its own Orca terminal; answers to the coordinator will fail\./);
 });
+
+test('GET /api/missions/<slug>/<id>: 200 with detail, 404 when missing or bad, 403 without token, 405 on POST', async () => {
+  await start();
+  mkdirSync(join(home, 'APP'), { recursive: true });
+  writeFileSync(join(home, 'APP', 'm1.json'), JSON.stringify({ id: 'm1', repo_slug: 'APP', stage: 'build', stages: {}, events: [] }));
+  const ok = await request('GET', '/api/missions/APP/m1');
+  assert.equal(ok.status, 200);
+  assert.equal(ok.json.mission.id, 'm1');
+  assert.deepEqual(ok.json.timeline.columns, []);
+  assert.equal((await request('GET', '/api/missions/APP/nope')).status, 404);
+  assert.equal((await request('GET', '/api/missions/..%2F..%2Fetc/passwd')).status, 404);
+  assert.equal((await request('GET', '/api/missions/APP/m1', { withToken: false })).status, 403);
+  assert.equal((await request('POST', '/api/missions/APP/m1', { body: {} })).status, 405);
+});
