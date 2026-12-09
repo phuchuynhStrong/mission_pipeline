@@ -3,9 +3,10 @@
 Each test runs state.py as a CLI with HOME pointed at a temp folder, so ROOT is
 <tmp>/.claude/pipeline and nothing touches the real mission files.
 """
-import json, os, subprocess, sys, tempfile, unittest
+import datetime, json, os, subprocess, sys, tempfile, unittest
 
 STATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "state.py")
+os.environ.pop("PIPELINE_HOME", None)  # state.py prefers PIPELINE_HOME; these tests isolate with HOME
 
 
 class StateCase(unittest.TestCase):
@@ -567,6 +568,223 @@ class VerificationLoopTest(StateCase):
         self.write(os.path.join(self.root, "app", "m1.json"), json.dumps({"id": "m1", "stage": "build", "note": ""}))
         r = self.state("count", "app", "m1", "workers")
         self.assertEqual((r.returncode, r.stdout), (0, "1 -\n"))
+
+class EscalateTest(StateCase):
+    KEYS = ["id", "created", "updated", "station", "mission", "question", "options", "recommendation",
+            "detail_path", "route", "status", "answer", "delivery", "closed_reason"]
+
+    def setUp(self):
+        super().setUp()
+        self.esc = os.path.join(self.root, "escalations")
+        self.state("new", "app", "m1", "--run-id", "run_a", "--ticket", "WBS-1", "--title", "Fix it")
+
+    def item(self, iid):
+        return json.loads(self.read(os.path.join(self.esc, f"{iid}.json")))
+
+    def escalate(self, *extra, mid="m1", station="review"):
+        r = self.state("escalate", "app", mid, "--station", station, "--question", "Fix or decline?", *extra)
+        return r, r.stdout.strip()
+
+    def test_escalate_writes_an_outside_ask_item(self):
+        r, iid = self.escalate("--option", "fix", "--option", "decline", "--recommendation", "fix",
+                               "--detail", "rel/detail.md")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertRegex(iid, r"^\d{8}T\d{6}-m1-review-[0-9a-f]{4}$")
+        it = self.item(iid)
+        self.assertEqual(list(it), self.KEYS)
+        self.assertEqual(it["id"], iid)
+        self.assertEqual(it["created"], it["updated"])
+        self.assertRegex(it["created"], r"[+-]\d{2}:\d{2}$")
+        self.assertEqual(it["mission"], {"repo_slug": "app", "id": "m1", "ticket": "WBS-1", "title": "Fix it"})
+        self.assertEqual((it["question"], it["options"], it["recommendation"]), ("Fix or decline?", ["fix", "decline"], "fix"))
+        self.assertTrue(os.path.isabs(it["detail_path"]) and it["detail_path"].endswith("rel/detail.md"))
+        self.assertEqual(it["route"], {"kind": "outside_ask", "run_id": "run_a"})
+        self.assertEqual((it["status"], it["answer"], it["delivery"], it["closed_reason"]), ("open", None, None, None))
+        self.assertTrue(self.read(os.path.join(self.esc, f"{iid}.json")).startswith('{\n  "id"'))  # 2-space indent
+
+    def test_escalate_defaults_and_empty_ticket_is_null(self):
+        self.state("new", "app", "m2", "--run-id", "run_b")
+        r, iid = self.escalate(mid="m2", station="question")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        it = self.item(iid)
+        self.assertEqual((it["options"], it["recommendation"], it["detail_path"]), ([], None, None))
+        self.assertEqual(it["mission"], {"repo_slug": "app", "id": "m2", "ticket": None, "title": ""})
+
+    def test_escalate_worker_reply_route(self):
+        r, iid = self.escalate("--msg-id", "msg_1", "--from-handle", "term_c", station="implementer_failed")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.item(iid)["route"],
+                         {"kind": "worker_reply", "run_id": "run_a", "msg_id": "msg_1", "from_handle": "term_c"})
+
+    def test_escalate_refusals_write_nothing(self):
+        self.assertEqual(self.escalate("--msg-id", "msg_1")[0].returncode, 3)
+        self.assertEqual(self.escalate("--from-handle", "term_c")[0].returncode, 3)
+        self.assertEqual(self.escalate(mid="nope")[0].returncode, 3)
+        self.assertNotEqual(self.escalate(station="bogus")[0].returncode, 0)
+        self.mission("app", "old")  # no run_id
+        self.assertEqual(self.escalate(mid="old")[0].returncode, 3)
+        self.assertFalse(os.path.exists(self.esc) and os.listdir(self.esc))
+
+    def test_escalate_two_stations_get_two_ids(self):
+        a, b = self.escalate()[1], self.escalate(station="greptile")[1]
+        self.assertNotEqual(a, b)
+        self.assertEqual(sorted(os.listdir(self.esc)), sorted([f"{a}.json", f"{b}.json"]))
+
+    def test_escalate_reuses_only_an_open_unanswered_item_of_the_same_station(self):
+        first = self.escalate()[1]
+        r, again = self.escalate()
+        self.assertEqual((r.returncode, again), (0, first))
+        self.assertEqual(os.listdir(self.esc), [f"{first}.json"])
+        self.state("new", "app", "m2", "--run-id", "run_a")
+        other = self.escalate(mid="m2")[1]  # another mission: its own item
+        self.assertNotEqual(other, first)
+        for status in ("answered", "closed"):  # a settled item is not reused
+            self.set_status(first, status)
+            new = self.escalate()[1]
+            self.assertNotEqual(new, first)
+            self.set_status(new, "closed")
+
+    def test_escalate_replaces_a_sending_failed_or_answered_open_item(self):
+        for status, answer in (("sending", {"text": "a", "at": "x"}), ("delivery_failed", {"text": "a", "at": "x"}),
+                               ("open", {"text": "a", "at": "x"})):
+            old = self.escalate()[1]
+            it = self.item(old)
+            it["status"], it["answer"] = status, answer
+            self.write(os.path.join(self.esc, f"{old}.json"), json.dumps(it))
+            r, new = self.escalate()
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertNotEqual(new, old, status)
+            closed = self.item(old)
+            self.assertEqual((closed["status"], closed["closed_reason"]), ("closed", "replaced by a new stop"), status)
+            self.assertEqual((self.item(new)["status"], self.item(new)["answer"]), ("open", None))
+            self.state("escalate-close", "app", "m1", "--item", new)
+        self.assertEqual([n for n in os.listdir(self.esc) if ".lock" in n or ".tmp" in n], [])
+
+    def test_escalate_leaves_a_locked_item_and_writes_a_new_one(self):
+        old = self.escalate()[1]
+        self.set_status(old, "sending")
+        self.lock(old, 0)
+        r, new = self.escalate()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotEqual(new, old)
+        self.assertEqual(self.item(old)["status"], "sending")
+
+    def test_escalate_close_closes_sending_with_an_unparsable_updated_time(self):
+        bad, missing = self.items_of(2)
+        for iid, value in ((bad, "not a time"), (missing, None)):
+            it = self.item(iid)
+            it["status"], it["updated"] = "sending", value
+            self.write(os.path.join(self.esc, f"{iid}.json"), json.dumps(it))
+        r = self.state("escalate-close", "app", "m1", "--reason", "r")
+        self.assertEqual((r.returncode, r.stdout), (0, "2\n"), r.stderr)
+        self.assertEqual([self.item(i)["status"] for i in (bad, missing)], ["closed", "closed"])
+
+    def test_escalations_folder_is_not_a_mission_slug(self):
+        self.escalate()
+        r = self.state("list")
+        self.assertEqual((r.returncode, r.stdout.splitlines()), (0, ["app/m1  stage=read  created"]))
+        self.assertEqual(self.state("owner", "ctx_none").returncode, 3)
+
+    def set_status(self, iid, status, age=0):
+        it = self.item(iid)
+        it["status"] = status
+        if age:
+            when = datetime.datetime.now().astimezone() - datetime.timedelta(seconds=age)
+            it["updated"] = when.isoformat(timespec="seconds")
+        self.write(os.path.join(self.esc, f"{iid}.json"), json.dumps(it))
+
+    def items_of(self, n):
+        """n items of mission m1, one per station (escalate reuses a pending item of a station)."""
+        return [self.escalate(station=s)[1] for s in ("review", "greptile", "implementer_failed", "escalation",
+                                                     "validate", "risk_gate", "question")[:n]]
+
+    def test_escalate_close_closes_open_and_failed_of_that_mission_only(self):
+        self.state("new", "app", "m2", "--run-id", "run_a")
+        open_, failed, sending, answered, old_sending = self.items_of(5)
+        self.set_status(failed, "delivery_failed")
+        self.set_status(sending, "sending", age=10)
+        self.set_status(answered, "answered", age=600)
+        self.set_status(old_sending, "sending", age=61)
+        other = self.escalate(mid="m2")[1]
+        self.write(os.path.join(self.esc, "broken.json"), "{not json")
+        r = self.state("escalate-close", "app", "m1", "--reason", "attention cleared")
+        self.assertEqual((r.returncode, r.stdout), (0, "3\n"), r.stderr)
+        for iid in (open_, failed, old_sending):
+            it = self.item(iid)
+            self.assertEqual((it["status"], it["closed_reason"]), ("closed", "attention cleared"))
+        self.assertEqual([self.item(i)["status"] for i in (sending, answered, other)], ["sending", "answered", "open"])
+        self.assertEqual([n for n in os.listdir(self.esc) if ".lock" in n or ".tmp" in n], [])
+        r = self.state("escalate-close", "app", "m1")
+        self.assertEqual(r.stdout, "0\n")
+
+    def test_escalate_close_item_closes_only_that_item(self):
+        self.state("new", "app", "m2", "--run-id", "run_a")
+        a, b = self.items_of(2)
+        other = self.escalate(mid="m2")[1]
+        r = self.state("escalate-close", "app", "m1", "--item", b, "--reason", "task 2 retried")
+        self.assertEqual((r.returncode, r.stdout), (0, "1\n"), r.stderr)
+        self.assertEqual([self.item(i)["status"] for i in (a, b)], ["open", "closed"])
+        self.assertEqual(self.item(b)["closed_reason"], "task 2 retried")
+        # an item of another mission, or an unknown id, closes nothing
+        self.assertEqual(self.state("escalate-close", "app", "m1", "--item", other).stdout, "0\n")
+        self.assertEqual(self.state("escalate-close", "app", "m1", "--item", "nope").stdout, "0\n")
+        self.assertEqual(self.item(other)["status"], "open")
+
+    def test_escalate_close_without_reason_and_without_folder(self):
+        self.assertEqual(self.state("escalate-close", "app", "m1").stdout, "0\n")
+        iid = self.escalate()[1]
+        self.assertEqual(self.state("escalate-close", "app", "m1").stdout, "1\n")
+        self.assertEqual((self.item(iid)["status"], self.item(iid)["closed_reason"]), ("closed", None))
+
+    def lock(self, iid, age):
+        lock = os.path.join(self.esc, f"{iid}.lock")
+        self.write(lock, "")
+        t = os.path.getmtime(lock) - age
+        os.utime(lock, (t, t))
+        return lock
+
+    def test_escalate_close_breaks_a_stale_lock_and_skips_a_live_one(self):
+        stale, live = self.items_of(2)
+        self.lock(stale, 60)
+        self.lock(live, 0)
+        r = self.state("escalate-close", "app", "m1")
+        self.assertEqual((r.returncode, r.stdout), (4, f"1\nskipped {live}\n"))
+        self.assertEqual((self.item(stale)["status"], self.item(live)["status"]), ("closed", "open"))
+        self.assertTrue(os.path.exists(os.path.join(self.esc, f"{live}.lock")))
+        self.assertEqual([n for n in os.listdir(self.esc) if ".stale-" in n or n == f"{stale}.lock"], [])
+
+    def test_break_stale_lock_puts_back_a_fresh_lock(self):
+        # Two breakers saw the same stale lock; the first broke it and a live holder took a fresh one.
+        # The second breaker's rename then moves the fresh lock: it must put it back, not delete it.
+        iid = self.escalate()[1]
+        lock = self.lock(iid, 0)
+        code = ("import importlib.util, sys; s = importlib.util.spec_from_file_location('st', sys.argv[1]);"
+                " m = importlib.util.module_from_spec(s); s.loader.exec_module(m); m.break_stale_lock(sys.argv[2])")
+        r = subprocess.run([sys.executable, "-I", "-c", code, STATE, lock],
+                           env={**os.environ, "HOME": self.home}, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(os.path.exists(lock))
+        self.assertEqual([n for n in os.listdir(self.esc) if ".stale-" in n], [])
+        stale = self.lock(iid, 60)  # a stale one is removed
+        subprocess.run([sys.executable, "-I", "-c", code, STATE, stale], env={**os.environ, "HOME": self.home})
+        self.assertEqual([n for n in os.listdir(self.esc) if ".lock" in n], [])
+
+    def test_pipeline_home_wins_over_home(self):
+        other = os.path.join(self.home, "elsewhere")
+        env = {**os.environ, "HOME": self.home, "PIPELINE_HOME": other}
+        r = subprocess.run([sys.executable, "-I", STATE, "new", "app", "m9", "--run-id", "run_z"],
+                           env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(os.path.exists(os.path.join(other, "app", "m9.json")))
+        self.assertFalse(os.path.exists(os.path.join(self.root, "app", "m9.json")))
+        r = subprocess.run([sys.executable, "-I", STATE, "escalate", "app", "m9", "--station", "question",
+                            "--question", "q"], env=env, capture_output=True, text=True)
+        self.assertTrue(os.path.exists(os.path.join(other, "escalations", f"{r.stdout.strip()}.json")))
+        # an empty PIPELINE_HOME falls back to HOME
+        r = subprocess.run([sys.executable, "-I", STATE, "path", "app", "m1"],
+                           env={**env, "PIPELINE_HOME": ""}, capture_output=True, text=True)
+        self.assertEqual(r.stdout.strip(), os.path.join(self.root, "app", "m1.json"))
+
 
 if __name__ == "__main__":
     unittest.main()

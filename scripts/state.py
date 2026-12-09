@@ -19,9 +19,19 @@
   state.py file write <slug> <id> <name> | dir <slug> <id>   # ROOT/files/<slug>/<id>/; write reads stdin
   state.py file append <slug> <id> <name>          # stdin appended under a lock (parallel workers lose no row)
   state.py count <slug> <id> <name>                # counters[name] += 1 -> "<value> <limit|->"; exit 5 over the limit
+  state.py escalate <slug> <id> --station S --question Q [--option O]... [--recommendation R] [--detail PATH]
+                    [--msg-id M --from-handle H]    # one inbox item in ROOT/escalations/ -> prints its id
+  state.py escalate-close <slug> <id> [--reason R] [--item ITEM]  # open/delivery_failed items (and "sending" ones
+                    # not updated for 60 s) of the mission -> closed; prints count; --item: that one item only
 
 `run` exits 3 when coordinator.json is corrupt or has no run_id. `owner` exits 3 when
 no open mission lists the Dispatch, 4 when two do; any other non-zero exit is a failure.
+`escalate` prints the id of an open item with no answer of the same mission and station when
+one exists, and writes nothing; a sending/delivery_failed item (or an open one with an answer) of
+that station is closed ("replaced by a new stop") and a new item is written. `escalate-close` exits 4 when an item was locked:
+it prints the count, then one `skipped <item id>` line per locked item.
+
+ROOT is env PIPELINE_HOME when set (not empty), else ~/.claude/pipeline.
 
 Dotted keys walk nested dicts. A value is parsed as JSON when it parses,
 else kept as a string. `key+=value` appends to a list; `dispatches+=` and
@@ -30,9 +40,9 @@ else kept as a string. `key+=value` appends to a list; `dispatches+=` and
 `attention` is the board's switch button: set `attention.terminal=<handle>
 attention.reason="<one line>"` when a mission waits on the user; `attention=null` clears it.
 """
-import fcntl, json, os, sys, argparse, datetime, tempfile
+import fcntl, json, os, sys, argparse, datetime, tempfile, secrets, time
 
-ROOT = os.path.join(os.path.expanduser("~"), ".claude", "pipeline")
+ROOT = os.environ.get("PIPELINE_HOME") or os.path.join(os.path.expanduser("~"), ".claude", "pipeline")
 STAGES = ["read", "scope", "spec", "plan", "preflight", "worktree", "build", "review", "verify", "pr"]
 # Stage statuses: pending active waiting_user done failed skipped. `skipped` = not part of this mission's flow.
 # Mission counters and their limits (design 5.8). `gate:<stage>:<round>` uses the limit of `gate`.
@@ -41,6 +51,8 @@ TERMINAL = ["done", "aborted"]  # stage values the board treats as closed; "read
 COORD = os.path.join(ROOT, "coordinator.json")  # the coordinator's saved Run, shared by every mission
 RAW_LISTS = ("dispatches", "settled")  # Orca ids: append as given, never parse_value
 FILES = "files"  # ROOT/files/<slug>/<id>/: per-mission files, not missions
+ESCALATIONS = "escalations"  # ROOT/escalations/<item_id>.json: factory inbox items, not missions
+NOT_SLUGS = (FILES, ESCALATIONS)
 
 
 def now():
@@ -98,7 +110,7 @@ def open_missions():
         return
     for s in sorted(os.listdir(ROOT)):
         d = os.path.join(ROOT, s)
-        if s == FILES or not os.path.isdir(d):
+        if s in NOT_SLUGS or not os.path.isdir(d):
             continue
         for name in sorted(os.listdir(d)):
             if name.endswith(".json"):
@@ -575,6 +587,199 @@ def cmd_file(a):
     print(p)
 
 
+STATIONS = ["review", "greptile", "implementer_failed", "escalation", "validate", "risk_gate", "question"]
+CLOSABLE = ("open", "delivery_failed")
+PENDING = ("open", "sending", "delivery_failed")  # escalate reuses (open, no answer) or replaces these
+SENDING_STALE_S = 60  # escalate-close also closes a "sending" item not updated for this long
+LOCK_STALE_S = 30  # same rule as inbox/lib/items.mjs: an older <id>.lock may be broken
+
+
+def write_item(p, item):
+    """Atomic: <file>.tmp-<pid>-<rand> in the same folder, then rename (inbox CONTRACT.md)."""
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    tmp = f"{p}.tmp-{os.getpid()}-{secrets.token_hex(4)}"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(item, f, indent=2, ensure_ascii=False)
+    os.replace(tmp, p)
+
+
+def break_stale_lock(lock):
+    """Rename a stale lock to <id>.lock.stale-<pid>-<rand>, then delete it. The rename is atomic,
+    so of two breakers only one moves the stale file. If the file we moved is not stale (another
+    breaker already put a fresh lock in its place), put it back with link, which never overwrites."""
+    aside = f"{lock}.stale-{os.getpid()}-{secrets.token_hex(4)}"
+    try:
+        os.rename(lock, aside)
+    except OSError:
+        return  # gone or already moved by another breaker: retry the create
+    try:
+        if time.time() - os.path.getmtime(aside) <= LOCK_STALE_S:
+            try:
+                os.link(aside, lock)
+            except OSError:
+                pass  # a new lock is already there: the live holder still has one
+    except OSError:
+        pass
+    try:
+        os.remove(aside)
+    except OSError:
+        pass
+
+
+def lock_item(p):
+    """Take <id>.lock with O_EXCL, as the Node server does. Returns the lock path, or None after ~3 s."""
+    lock = p[:-len(".json")] + ".lock"
+    for _ in range(30):
+        try:
+            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            return lock
+        except FileExistsError:
+            try:
+                stale = time.time() - os.path.getmtime(lock) > LOCK_STALE_S
+            except OSError:
+                continue  # released between the create and the stat
+            if stale:
+                break_stale_lock(lock)
+                continue
+            time.sleep(0.1)
+    return None
+
+
+def read_items():
+    """(path, item) for every readable item; unreadable files are skipped, as listItems does."""
+    d = os.path.join(ROOT, ESCALATIONS)
+    names = sorted(n for n in os.listdir(d) if n.endswith(".json")) if os.path.isdir(d) else []
+    out = []
+    for name in names:
+        p = os.path.join(d, name)
+        try:
+            with open(p, encoding="utf-8") as f:
+                item = json.load(f)
+            if isinstance(item, dict) and isinstance(item.get("mission"), dict):
+                out.append((p, item))
+        except (OSError, ValueError):
+            continue
+    return out
+
+
+def of_mission(item, slug, mid):
+    return (item["mission"].get("repo_slug"), item["mission"].get("id")) == (slug, mid)
+
+
+def closable(item):
+    """open/delivery_failed, or "sending" with no update for SENDING_STALE_S (a crash mid-send)."""
+    status = item.get("status")
+    if status in CLOSABLE:
+        return True
+    if status != "sending":
+        return False
+    try:
+        updated = datetime.datetime.fromisoformat(item.get("updated"))
+        if updated.tzinfo is None:
+            updated = updated.astimezone()
+    except (TypeError, ValueError):
+        return True  # an updated time that cannot be parsed counts as stale, as items.mjs does
+    return (datetime.datetime.now().astimezone() - updated).total_seconds() > SENDING_STALE_S
+
+
+def cmd_escalate(a):
+    if not (safe_part(a.slug) and safe_part(a.id)):
+        print("refused: bad slug or id", file=sys.stderr)
+        sys.exit(3)
+    if bool(a.msg_id) != bool(a.from_handle):
+        print("refused: --msg-id and --from-handle go together", file=sys.stderr)
+        sys.exit(3)
+    try:
+        m = load(a.slug, a.id)
+    except (OSError, ValueError):
+        print(f"refused: no readable mission {path_of(a.slug, a.id)}", file=sys.stderr)
+        sys.exit(3)
+    run_id = m.get("run_id")
+    if not isinstance(run_id, str) or not run_id:
+        print(f"refused: mission {a.slug}/{a.id} has no run_id", file=sys.stderr)
+        sys.exit(3)
+    if a.msg_id:
+        route = {"kind": "worker_reply", "run_id": run_id, "msg_id": a.msg_id, "from_handle": a.from_handle}
+    else:
+        route = {"kind": "outside_ask", "run_id": run_id}
+    # One pending item per mission and station. An open item with no answer is reused (a Recovery
+    # re-run writes none); any other pending one is closed and replaced by a new item.
+    for p, old in read_items():
+        if not (of_mission(old, a.slug, a.id) and old.get("station") == a.station and old.get("status") in PENDING):
+            continue
+        lock = lock_item(p)
+        if lock is None:
+            continue  # the server holds it: leave it, write a new item
+        try:
+            with open(p, encoding="utf-8") as f:
+                old = json.load(f)  # read again under the lock
+            if old.get("status") == "open" and old.get("answer") is None:
+                print(old.get("id"))
+                return
+            if old.get("status") in PENDING:
+                old["status"] = "closed"
+                old["closed_reason"] = "replaced by a new stop"
+                old["updated"] = now()
+                write_item(p, old)
+        except (OSError, ValueError):
+            pass
+        finally:
+            try:
+                os.remove(lock)
+            except OSError:
+                pass
+    d = os.path.join(ROOT, ESCALATIONS)
+    stamp = datetime.datetime.now().strftime("%Y%m%dT%H%M%S")
+    while True:
+        iid = f"{stamp}-{a.id}-{a.station}-{secrets.token_hex(2)}"
+        if not os.path.exists(os.path.join(d, f"{iid}.json")):
+            break
+    at = now()
+    item = {
+        "id": iid, "created": at, "updated": at,
+        "station": a.station,
+        "mission": {"repo_slug": a.slug, "id": a.id, "ticket": m.get("ticket") or None, "title": m.get("title") or ""},
+        "question": a.question, "options": list(a.option or []),
+        "recommendation": a.recommendation, "detail_path": os.path.abspath(a.detail) if a.detail else None,
+        "route": route,
+        "status": "open", "answer": None, "delivery": None, "closed_reason": None,
+    }
+    write_item(os.path.join(d, f"{iid}.json"), item)
+    print(iid)
+
+
+def cmd_escalate_close(a):
+    count, skipped = 0, []
+    for p, item in read_items():
+        if not of_mission(item, a.slug, a.id) or (a.item and item.get("id") != a.item) or not closable(item):
+            continue
+        lock = lock_item(p)
+        if lock is None:
+            skipped.append(item.get("id") or os.path.basename(p)[:-len(".json")])
+            continue
+        try:
+            with open(p, encoding="utf-8") as f:
+                item = json.load(f)  # read again under the lock: the server may have claimed it
+            if closable(item):
+                item["status"] = "closed"
+                item["closed_reason"] = a.reason
+                item["updated"] = now()
+                write_item(p, item)
+                count += 1
+        except (OSError, ValueError):
+            pass
+        finally:
+            try:
+                os.remove(lock)
+            except OSError:
+                pass
+    print(count)
+    for iid in skipped:
+        print(f"skipped {iid}")
+    if skipped:
+        sys.exit(4)
+
+
 def cmd_owner(a):
     hits = [
         f'{s} {m["id"]} {"settled" if a.dispatch in m.get("settled", []) else "live"}'
@@ -591,7 +796,7 @@ def cmd_owner(a):
 
 def cmd_list(a):
     slugs = [a.slug] if a.slug else sorted(
-        s for s in os.listdir(ROOT) if s != FILES and os.path.isdir(os.path.join(ROOT, s))
+        s for s in os.listdir(ROOT) if s not in NOT_SLUGS and os.path.isdir(os.path.join(ROOT, s))
     ) if os.path.isdir(ROOT) else []
     for s in slugs:
         d = os.path.join(ROOT, s)
@@ -648,6 +853,12 @@ def main():
     fa = fs.add_parser("append"); fa.add_argument("slug"); fa.add_argument("id"); fa.add_argument("name")
     fd = fs.add_parser("dir"); fd.add_argument("slug"); fd.add_argument("id")
     fl.set_defaults(fn=cmd_file)
+    es = sub.add_parser("escalate"); es.add_argument("slug"); es.add_argument("id")
+    es.add_argument("--station", required=True, choices=STATIONS); es.add_argument("--question", required=True)
+    es.add_argument("--option", action="append"); es.add_argument("--recommendation"); es.add_argument("--detail")
+    es.add_argument("--msg-id"); es.add_argument("--from-handle"); es.set_defaults(fn=cmd_escalate)
+    ec = sub.add_parser("escalate-close"); ec.add_argument("slug"); ec.add_argument("id"); ec.add_argument("--reason")
+    ec.add_argument("--item"); ec.set_defaults(fn=cmd_escalate_close)
     a = p.parse_args()
     a.fn(a)
 

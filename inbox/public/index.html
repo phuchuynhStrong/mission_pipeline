@@ -1,0 +1,457 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="data:,">
+<title>Factory inbox</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f4f5f3; --surface: #ffffff; --border: #dfe3e0; --border-bright: #9aa19d;
+  --text: #121614; --text-dim: #545e59; --accent: #955700; --accent-dim: rgba(149,87,0,.12); --on-accent: #ffffff;
+  --err: #a33a2a;
+  --font: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --r1: 4px; --r2: 10px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0b0d0c; --surface: #141816; --border: #232a26; --border-bright: #56605b;
+    --text: #e6ebe8; --text-dim: #949f99; --accent: #f2a93b; --accent-dim: rgba(242,169,59,.16); --on-accent: #0b0d0c;
+    --err: #ef8a78;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 var(--font); -webkit-font-smoothing: antialiased; }
+button, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+a { color: var(--accent); }
+
+.bar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 16px; background: var(--surface); border-bottom: 1px solid var(--border); }
+.bar h1 { font-size: 15px; margin: 0 8px 0 0; }
+.pill { border: 1px solid var(--border-bright); border-radius: 999px; padding: 1px 9px; font-size: 12px; white-space: nowrap; }
+.pill.hot { border-color: var(--accent); color: var(--accent); background: var(--accent-dim); font-weight: 600; }
+.pill.dim { color: var(--text-dim); }
+.bar .right { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+.conn { font-size: 12px; color: var(--text-dim); }
+
+.banner { margin: 12px 16px 0; padding: 8px 12px; border: 1px solid var(--err); border-radius: var(--r2); color: var(--err); font-size: 13px; overflow-wrap: anywhere; }
+.banner[hidden] { display: none; }
+
+.grid { display: grid; grid-template-columns: minmax(300px, 1fr) minmax(360px, 1.3fr); gap: 20px; padding: 16px; max-width: 1400px; margin: 0 auto; }
+@media (max-width: 860px) { .grid { grid-template-columns: minmax(0, 1fr); padding: 12px; } }
+.col { min-width: 0; }
+.label { font: 600 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--text-dim); margin: 0 0 8px; }
+.label + .empty, .empty { color: var(--text-dim); font-size: 13px; margin: 0 0 12px; }
+.sec { margin-top: 20px; }
+
+.card { border: 1px solid var(--border-bright); border-radius: var(--r2); padding: 12px; margin-bottom: 10px; background: var(--surface); }
+.card.failed { border-color: var(--err); }
+.card.done { border-color: var(--border); background: transparent; color: var(--text-dim); padding: 8px 12px; }
+.ch { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.chip { font: 600 11px var(--mono); letter-spacing: .04em; text-transform: uppercase; border: 1px solid var(--border-bright); border-radius: var(--r1); padding: 0 6px; }
+.chip.acc { border-color: var(--accent); color: var(--accent); }
+.chip.err { border-color: var(--err); color: var(--err); }
+.tk { font-weight: 600; }
+.age { margin-left: auto; color: var(--text-dim); font-size: 12px; white-space: nowrap; }
+.mt { color: var(--text-dim); font-size: 13px; margin: 2px 0 0; overflow-wrap: anywhere; }
+.q { margin: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.opts { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+.opt { border: 1px solid var(--border-bright); border-radius: var(--r1); padding: 3px 10px; background: transparent; cursor: pointer; text-align: left; }
+.opt:hover { border-color: var(--accent); }
+.opt.sel { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--accent-dim); }
+.rec { display: block; color: var(--text-dim); font-size: 13px; margin: 6px 0; overflow-wrap: anywhere; }
+.rec b { color: var(--text); font-weight: 600; }
+textarea { width: 100%; min-height: 56px; resize: vertical; border: 1px solid var(--border-bright); border-radius: var(--r1); padding: 6px 8px; background: var(--bg); }
+.send { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+.btn { border: 1px solid var(--border-bright); border-radius: var(--r1); padding: 4px 12px; background: transparent; cursor: pointer; }
+.btn.pri { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+.btn:disabled { opacity: .55; cursor: default; }
+.lnk { font-size: 12px; color: var(--text-dim); }
+.msg { font-size: 12px; }
+.msg.err, .errtxt { color: var(--err); overflow-wrap: anywhere; }
+.done p { margin: 4px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+.card.sending { border-style: dashed; }
+.spin { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -2px; margin-right: 6px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+
+.line { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 2px; padding-bottom: 6px; }
+.st { flex: 1 0 84px; min-width: 84px; max-width: 140px; text-align: center; }
+.stn { font: 11px var(--mono); color: var(--text-dim); border-bottom: 2px solid var(--border-bright); padding-bottom: 3px; white-space: nowrap; }
+.st.has .stn { color: var(--text); }
+.arr { color: var(--text-dim); padding-top: 1px; font-size: 12px; }
+.toks { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; align-items: center; }
+.tok { font-size: 11px; border: 1px solid var(--border-bright); border-radius: 999px; padding: 1px 7px; background: var(--surface); cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tok.wait { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-dim); color: var(--accent); font-weight: 600; }
+@media (max-width: 560px) {
+  .line { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0; }
+  .line .arr { display: none; }
+  .st { display: contents; }
+  .stn { padding: 0 12px 0 0; min-height: 31px; display: flex; align-items: center; border-bottom: 1px solid var(--border); text-align: left; }
+  .toks { flex-direction: row; flex-wrap: wrap; margin: 0; padding: 4px 0; border-bottom: 1px solid var(--border); align-items: center; min-height: 31px; }
+}
+.tok[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tinfo { border: 1px solid var(--border); border-radius: var(--r2); background: var(--surface); padding: 10px 12px; margin-top: 8px; font-size: 13px; }
+.tinfo[hidden] { display: none; }
+.tinfo dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 6px 0 0; }
+.tinfo dt { color: var(--text-dim); }
+.tinfo dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+
+.tw { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { font-weight: 600; color: var(--text-dim); font-size: 12px; }
+td { overflow-wrap: anywhere; }
+.dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--text-dim); margin-right: 5px; vertical-align: 1px; }
+.dot.on { background: var(--accent); border-color: var(--accent); }
+.nt { font-size: 13px; margin: 0 0 6px; overflow-wrap: anywhere; }
+.nt .k { font: 600 11px var(--mono); color: var(--text-dim); margin-right: 6px; text-transform: uppercase; }
+.nt .w { color: var(--text-dim); font-size: 12px; margin-left: 6px; }
+</style>
+</head>
+<body>
+<header class="bar">
+  <h1>Factory inbox</h1>
+  <span class="pill hot" id="c-wait">0 waiting for you</span>
+  <span class="pill" id="c-miss">0 missions moving</span>
+  <span class="pill" id="c-agents">0 agents live</span>
+  <span class="pill dim" id="c-notices">0 notices</span>
+  <span class="right"><span class="conn" id="conn">connecting…</span><button class="btn" id="refresh" type="button">Refresh</button></span>
+</header>
+<div class="banner" id="err" role="alert" hidden></div>
+<main class="grid">
+  <section class="col" aria-labelledby="h-wait">
+    <p class="label" id="h-wait">Waiting for you</p>
+    <div id="wait"></div>
+    <div class="sec">
+      <p class="label">Answered / closed</p>
+      <div id="done"></div>
+    </div>
+  </section>
+  <section class="col" aria-labelledby="h-line">
+    <p class="label" id="h-line">The line</p>
+    <div class="line" id="line"></div>
+    <div class="tinfo" id="tinfo" hidden></div>
+    <div class="sec">
+      <p class="label">Agents now</p>
+      <p class="banner" id="werr" hidden></p>
+      <div class="tw"><table><thead><tr><th>Mission</th><th>Agent</th><th>State</th><th>Liveness</th></tr></thead><tbody id="agents"></tbody></table></div>
+    </div>
+    <div class="sec">
+      <p class="label">Notices</p>
+      <div id="notices"></div>
+    </div>
+  </section>
+</main>
+<script>
+"use strict";
+(() => {
+  // scripts/state.py STAGES, then "ready" (PR open, waiting for merge).
+  const STAGES = ["read", "scope", "spec", "plan", "preflight", "worktree", "build", "review", "verify", "pr", "ready"];
+  const STATION = { review: "Review", greptile: "Greptile", implementer_failed: "Implementer failed", escalation: "Escalation", validate: "Validate", risk_gate: "Risk gate", question: "Question" };
+  const DONE_LIMIT = 10;
+  // server.mjs RECOVERED_ERROR: the server stopped mid-send, so Orca may have delivered the answer.
+  const MAYBE_DELIVERED = "server stopped during send; it may have been delivered";
+  const MAYBE_CONFIRM = "It may already be delivered. Send again?";
+
+  const token = new URLSearchParams(location.search).get("t") || "";
+  const $ = (id) => document.getElementById(id);
+
+  // Build DOM nodes. Text goes through text nodes only: data never reaches innerHTML.
+  function h(tag, attrs, ...kids) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v == null || v === false) continue;
+      if (k === "class") el.className = v;
+      else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+      else el.setAttribute(k, v === true ? "" : String(v));
+    }
+    for (const c of kids.flat()) if (c != null && c !== false) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    return el;
+  }
+  const str = (v) => (v == null ? "" : String(v));
+  const isLive = (w) => w.liveness === "live" || w.liveness === "alive"; // Orca worker-list says "live"; tests used "alive"
+
+  function age(iso) {
+    const t = Date.parse(iso);
+    if (!Number.isFinite(t)) return "";
+    const s = Math.max(0, Math.round((Date.now() - t) / 1000));
+    if (s < 60) return "now";
+    const m = Math.round(s / 60);
+    if (m < 60) return m + " min";
+    const hr = Math.round(m / 60);
+    if (hr < 48) return hr + " h";
+    return Math.round(hr / 24) + " d";
+  }
+  const safeUrl = (u) => { try { const x = new URL(str(u)); return x.protocol === "https:" || x.protocol === "http:" ? x.href : null; } catch { return null; } };
+
+  async function api(path, opts = {}) {
+    const res = await fetch(path, { ...opts, headers: { "X-Inbox-Token": token, ...(opts.body ? { "Content-Type": "application/json" } : {}) } });
+    let body = null;
+    try { body = await res.json(); } catch { /* not JSON */ }
+    return { status: res.status, ok: res.ok, body };
+  }
+
+  // Page state kept across reloads.
+  let state = null;
+  const drafts = new Map();   // item id -> text in its box
+  const pending = new Map();  // item id -> true while its POST runs
+  const notes = new Map();    // item id -> {text, err} result line under a card
+  let openToken = null;       // mission key whose detail shows under the line
+
+  // ---------- data ----------
+  let loading = null, again = false;
+  async function load() {
+    if (loading) { again = true; return loading; }
+    loading = (async () => {
+      try {
+        const r = await api("/api/state");
+        if (!r.ok || !r.body) throw new Error(r.status === 403 ? "The token in the URL is wrong or missing (403)." : "GET /api/state failed: HTTP " + r.status);
+        state = r.body;
+        showErr("");
+        render();
+      } catch (e) {
+        showErr(String(e && e.message || e));
+      }
+    })();
+    try { await loading; } finally { loading = null; }
+    if (again) { again = false; return load(); }
+  }
+  function showErr(text) { const b = $("err"); b.textContent = text; b.hidden = !text; }
+
+  // ---------- render ----------
+  function render() {
+    if (!state) return;
+    const items = Array.isArray(state.items) ? state.items : [];
+    const missions = Array.isArray(state.missions) ? state.missions : [];
+    const workers = Array.isArray(state.workers) ? state.workers : [];
+    const notices = Array.isArray(state.notices) ? state.notices : [];
+
+    const waiting = items.filter((i) => i.status === "open" || i.status === "delivery_failed" || i.status === "sending" || pending.has(i.id));
+    const done = items.filter((i) => !waiting.includes(i)).slice(0, DONE_LIMIT);
+    const needYou = waiting.filter((i) => i.status !== "sending" && !pending.has(i.id)).length;
+    const live = workers.filter(isLive).length;
+
+    $("c-wait").textContent = needYou + " waiting for you";
+    $("c-wait").className = needYou ? "pill hot" : "pill";
+    $("c-miss").textContent = missions.length + (missions.length === 1 ? " mission moving" : " missions moving");
+    $("c-agents").textContent = live + (live === 1 ? " agent live" : " agents live");
+    $("c-notices").textContent = notices.length + (notices.length === 1 ? " notice" : " notices");
+    document.title = (needYou ? "(" + needYou + ") " : "") + "Factory inbox";
+
+    renderWaiting(waiting);
+    $("done").replaceChildren(...(done.length ? done.map(doneCard) : [h("p", { class: "empty" }, "Nothing yet.")]));
+    renderLine(missions);
+    renderAgents(workers, missions);
+    $("notices").replaceChildren(...(notices.length ? notices.map(noticeRow) : [h("p", { class: "empty" }, "No open notices.")]));
+    const we = $("werr");
+    we.textContent = state.workers_error ? "Worker list failed: " + state.workers_error : "";
+    we.hidden = !state.workers_error;
+  }
+
+  // Cards are kept by id so a reload does not drop focus or a half-typed answer.
+  const cardCache = new Map(); // id -> {sig, el}
+  function renderWaiting(list) {
+    const host = $("wait");
+    const keep = new Set();
+    const els = list.map((it) => {
+      keep.add(it.id);
+      const sig = JSON.stringify([it.updated, it.status, pending.has(it.id), notes.get(it.id)]);
+      const hit = cardCache.get(it.id);
+      if (hit && hit.sig === sig) return hit.el;
+      const el = openCard(it);
+      cardCache.set(it.id, { sig, el });
+      return el;
+    });
+    for (const id of [...cardCache.keys()]) if (!keep.has(id)) cardCache.delete(id);
+    if (!els.length) els.push(h("p", { class: "empty" }, "Nothing waits for you."));
+    // Keep the focused element in place if its card did not change.
+    const same = els.length === host.children.length && els.every((e, i) => e === host.children[i]);
+    if (!same) host.replaceChildren(...els);
+  }
+
+  function head(it, chipClass, chipText, right) {
+    const m = it.mission || {};
+    return [
+      h("div", { class: "ch" },
+        h("span", { class: "chip " + chipClass }, chipText),
+        h("span", { class: "tk" }, str(m.ticket || m.id)),
+        h("span", { class: "age", title: str(it.created) }, right)),
+      m.title ? h("p", { class: "mt" }, str(m.title)) : null,
+    ];
+  }
+
+  // An answer in flight (this tab's own POST shows the normal card with "Sending…").
+  function sendingCard(it) {
+    return h("article", { class: "card sending" },
+      head(it, "acc", "Sending · " + (STATION[it.station] || str(it.station)), age(it.updated)),
+      h("p", { class: "q" }, str(it.question)),
+      h("p", { class: "msg" }, h("span", { class: "spin", "aria-hidden": "true" }), "Sending “" + str(it.answer && it.answer.text) + "”…"));
+  }
+
+  function openCard(it) {
+    if (it.status === "sending" && !pending.has(it.id)) return sendingCard(it);
+    const failed = it.status === "delivery_failed";
+    const maybe = failed && it.delivery && it.delivery.error === MAYBE_DELIVERED;
+    const busy = pending.has(it.id);
+    if (!drafts.has(it.id)) drafts.set(it.id, failed && it.answer ? str(it.answer.text) : "");
+    const ta = h("textarea", { "aria-label": "Answer for " + str(it.mission && (it.mission.ticket || it.mission.id)), placeholder: "Pick an option or write the answer…", disabled: busy });
+    ta.value = drafts.get(it.id);
+    const opts = (Array.isArray(it.options) ? it.options : []).map((o) => {
+      const b = h("button", { type: "button", class: "opt", disabled: busy }, str(o));
+      if (ta.value === str(o)) b.classList.add("sel");
+      b.addEventListener("click", () => { ta.value = str(o); drafts.set(it.id, ta.value); mark(); ta.focus(); });
+      return b;
+    });
+    const mark = () => opts.forEach((b) => b.classList.toggle("sel", b.textContent === ta.value));
+    ta.addEventListener("input", () => { drafts.set(it.id, ta.value); mark(); });
+
+    const send = h("button", { type: "button", class: "btn pri", disabled: busy }, busy ? "Sending…" : "Send");
+    send.addEventListener("click", () => { if (maybe && !confirm(MAYBE_CONFIRM)) return; answer(it.id, ta.value); });
+    const retry = failed && it.answer ? h("button", { type: "button", class: "btn", disabled: busy, title: "Send the stored answer again" }, "Retry") : null;
+    if (retry) retry.addEventListener("click", () => { if (maybe && !confirm(MAYBE_CONFIRM)) return; answer(it.id, str(it.answer.text)); });
+    const n = notes.get(it.id);
+    const label = maybe ? "Maybe delivered" : failed ? "Not delivered" : (STATION[it.station] || str(it.station) || "Stop");
+    return h("article", { class: "card" + (failed ? " failed" : "") },
+      head(it, failed ? "err" : "acc", label + (failed ? " · " + (STATION[it.station] || str(it.station)) : ""), age(it.created)),
+      h("p", { class: "q" }, str(it.question)),
+      opts.length ? h("div", { class: "opts" }, opts) : null,
+      it.recommendation ? h("small", { class: "rec" }, "Agent suggests: ", h("b", {}, str(it.recommendation))) : null,
+      failed ? h("p", { class: "msg err" }, "Delivery failed: " + str(it.delivery && it.delivery.error || "unknown error") + (it.answer ? " · stored answer: “" + str(it.answer.text) + "”" : "")) : null,
+      ta,
+      h("div", { class: "send" }, send, retry,
+        it.detail_path ? h("a", { class: "lnk", href: "/api/items/" + encodeURIComponent(it.id) + "/detail?t=" + encodeURIComponent(token), target: "_blank", rel: "noopener noreferrer" }, "Open detail ↗") : null,
+        n ? h("span", { class: "msg" + (n.err ? " err" : "") }, n.text) : null));
+  }
+
+  function doneCard(it) {
+    const m = it.mission || {};
+    let chip = it.status, line = str(it.question);
+    if (it.status === "answered") {
+      chip = "Answered";
+      line = "“" + str(it.answer && it.answer.text) + "” · delivered";
+    } else if (it.status === "sending") {
+      chip = "Sending";
+      line = "“" + str(it.answer && it.answer.text) + "” · sending…";
+    } else if (it.status === "closed") {
+      chip = "Closed";
+      line = it.closed_reason ? str(it.closed_reason) : "closed";
+    }
+    const when = it.status === "answered" && it.delivery ? "sent " + age(it.delivery.at) + " ago" : age(it.updated);
+    return h("article", { class: "card done" },
+      h("div", { class: "ch" }, h("span", { class: "chip" }, chip), h("span", { class: "tk" }, str(m.ticket || m.id)),
+        h("span", { class: "chip" }, STATION[it.station] || str(it.station)), h("span", { class: "age" }, when.replace("now ago", "just now"))),
+      h("p", {}, line));
+  }
+
+  async function answer(id, text) {
+    if (pending.has(id)) return;
+    if (!str(text).trim()) { notes.set(id, { text: "Write or pick an answer first.", err: true }); render(); return; }
+    pending.set(id, true);
+    notes.delete(id);
+    render();
+    let note;
+    try {
+      const r = await api("/api/items/" + encodeURIComponent(id) + "/answer", { method: "POST", body: JSON.stringify({ text }) });
+      const item = r.body && r.body.item;
+      if (r.ok && item) {
+        note = item.status === "answered" ? null : { text: "Delivery failed: " + str(item.delivery && item.delivery.error), err: true };
+        if (item.status === "answered") drafts.delete(id);
+        replaceItem(item);
+      } else if (r.status === 409) {
+        note = { text: "Already answered or not open any more.", err: true };
+        if (item) replaceItem(item);
+      } else if (r.status === 404) {
+        note = { text: "This item is gone.", err: true };
+      } else {
+        note = { text: "Send failed: HTTP " + r.status + (r.body && r.body.error ? " · " + str(r.body.error) : ""), err: true };
+      }
+    } catch (e) {
+      note = { text: "Send failed: " + str(e && e.message || e), err: true };
+    }
+    pending.delete(id);
+    if (note) notes.set(id, note); else notes.delete(id);
+    render();
+  }
+  function replaceItem(item) {
+    if (!state || !Array.isArray(state.items)) return;
+    const i = state.items.findIndex((x) => x.id === item.id);
+    if (i >= 0) state.items[i] = item;
+  }
+
+  // ---------- the line ----------
+  const mkey = (m) => str(m.repo_slug) + "/" + str(m.id);
+  function renderLine(missions) {
+    const stages = STAGES.slice();
+    for (const m of missions) if (m.stage && !stages.includes(m.stage)) stages.push(m.stage); // a stage the page does not know still shows
+    const parts = [];
+    stages.forEach((s, i) => {
+      if (i) parts.push(h("div", { class: "arr", "aria-hidden": "true" }, "→"));
+      const here = missions.filter((m) => m.stage === s);
+      parts.push(h("div", { class: "st" + (here.length ? " has" : "") },
+        h("div", { class: "stn" }, s),
+        h("div", { class: "toks" }, here.map((m) => {
+          const k = mkey(m);
+          const b = h("button", { type: "button", class: "tok" + (m.waiting ? " wait" : ""), "aria-pressed": String(openToken === k), title: str(m.title || m.id) }, str(m.ticket || m.id));
+          b.addEventListener("click", () => { openToken = openToken === k ? null : k; render(); });
+          return b;
+        }))));
+    });
+    $("line").replaceChildren(...parts);
+
+    const box = $("tinfo");
+    const m = missions.find((x) => mkey(x) === openToken);
+    if (!m) { openToken = null; box.hidden = true; box.replaceChildren(); return; }
+    const pr = m.pr && safeUrl(m.pr.url);
+    const rows = [
+      ["Mission", str(m.id) + (m.ticket ? " · " + str(m.ticket) : "")],
+      ["Title", str(m.title)],
+      ["Stage", str(m.stage) + (m.status ? " · " + str(m.status) : "")],
+      ["Waiting", m.waiting ? "yes" : "no"],
+      ["Attention", m.attention ? (typeof m.attention === "string" ? m.attention : JSON.stringify(m.attention)) : "—"],
+      ["Note", str(m.note) || "—"],
+      ["PR", pr ? h("a", { href: pr, target: "_blank", rel: "noopener noreferrer" }, "#" + str(m.pr.number)) : "—"],
+      ["Updated", m.updated ? str(m.updated) + " (" + age(m.updated) + ")" : "—"],
+    ];
+    box.replaceChildren(h("dl", {}, rows.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])));
+    box.hidden = false;
+  }
+
+  function renderAgents(workers, missions) {
+    const byId = new Map(missions.map((m) => [m.id, m]));
+    const rows = workers.map((w) => {
+      const m = byId.get(w.mission_id);
+      return h("tr", {},
+        h("td", {}, m ? str(m.ticket || m.id) : (w.mission_id ? str(w.mission_id) : "—")),
+        h("td", {}, str(w.agent) || "—"),
+        h("td", {}, str(w.state) || "—"),
+        h("td", {}, h("span", { class: "dot" + (isLive(w) ? " on" : "") }), str(w.liveness) || "—"));
+    });
+    if (!rows.length) rows.push(h("tr", {}, h("td", { colspan: "4", class: "empty" }, state.workers_error ? "Unknown." : "No agents in the open runs.")));
+    $("agents").replaceChildren(...rows);
+  }
+
+  function noticeRow(n) {
+    return h("p", { class: "nt" }, h("span", { class: "k" }, str(n.kind)), str(n.line),
+      n.mission ? h("span", { class: "w" }, "· " + str(n.mission)) : null,
+      n.at ? h("span", { class: "w" }, "· " + age(n.at)) : null);
+  }
+
+  // ---------- live updates ----------
+  $("refresh").addEventListener("click", load);
+  function connect() {
+    const es = new EventSource("/api/events?t=" + encodeURIComponent(token));
+    es.addEventListener("open", () => { $("conn").textContent = "live"; });
+    es.addEventListener("change", () => load());
+    es.addEventListener("error", () => { $("conn").textContent = es.readyState === EventSource.CLOSED ? "not live · use Refresh" : "reconnecting…"; });
+  }
+  if (!token) showErr("No token in the URL. Open the link that /inbox printed (it ends with ?t=…).");
+  load();
+  connect();
+})();
+</script>
+</body>
+</html>
