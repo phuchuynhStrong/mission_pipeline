@@ -91,8 +91,14 @@ One local page that lists every stop where a mission waits for you (reviewer or 
 The answer goes back to the coordinator as an outside ask through Orca. A left menu opens the
 Inbox (stops and notices) and Missions: open missions plus done and aborted ones of the last
 14 days. A mission page shows its events, a timeline of its agents (from `state.py lane`
-events; missions from before lanes have no timeline), its agents, files and links. Health and
-Improve are placeholders for phase 2.
+events; missions from before lanes have no timeline), its agents, files and links.
+
+Health reads the metrics log (`~/.claude/pipeline/metrics.jsonl`): the coordinator writes one
+line after each merge (Finish). It shows 6 numbers for the last 30 days, the failures and
+disagreements grouped by station and cause, the eval scores from `~/brain/evals` (or
+`EVALS_DIR`), and the log lines, where you set your risk level, the validate verdict and
+reverts. Improve lists the changes that `/factory-weekly` proposes; you start that command by
+hand. Approve or reject each one; approving only records the decision.
 
 - Start it with `/inbox`. It opens an Orca terminal titled "Factory inbox" that runs
   `node <root>/inbox/server.mjs` on 127.0.0.1 (port 47380, or `INBOX_PORT`), and prints the
@@ -134,6 +140,7 @@ skills/pipeline/SKILL.md       the coordinator skill
 skills/pipeline/references/    Orca command list, worker role specs
 commands/pipeplan.md           /pipeplan: the pipeline in plan mode
 commands/inbox.md              /inbox: start the factory inbox page
+commands/factory-weekly.md     /factory-weekly: weekly summary by hand, writes proposals for Improve
 inbox/                         factory inbox server, page and tests
 hooks/                         /pboard pane (register.tsx, hooks.json, test)
 scripts/state.py               mission state: new / set / done / abort / show / list

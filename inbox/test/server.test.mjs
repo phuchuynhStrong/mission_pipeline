@@ -411,3 +411,27 @@ test('GET /api/missions/<slug>/<id>: 200 with detail, 404 when missing or bad, 4
   assert.equal((await request('GET', '/api/missions/APP/m1', { withToken: false })).status, 403);
   assert.equal((await request('POST', '/api/missions/APP/m1', { body: {} })).status, 405);
 });
+
+test('health, metric set and proposal decide routes', async () => {
+  await start({ evals: join(home, 'no-evals') });
+  writeFileSync(join(home, 'metrics.jsonl'), JSON.stringify({ kind: 'line', id: 'L1', at: new Date().toISOString(), mission: { repo_slug: 'APP', id: 'm1' }, risk: { agent: null, phuc: null } }) + '\n');
+  const h = await request('GET', '/api/health');
+  assert.equal(h.status, 200);
+  assert.equal(h.json.summary.n, 1);
+  assert.equal((await request('GET', '/api/health', { withToken: false })).status, 403);
+  const ok = await request('POST', '/api/metrics/L1/set', { body: { field: 'risk.phuc', value: 'High' } });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.json.line.risk.phuc, 'High');
+  assert.equal((await request('POST', '/api/metrics/L1/set', { body: { field: 'risk.phuc', value: 'Huge' } })).status, 400);
+  assert.equal((await request('POST', '/api/metrics/L1/set', { body: { field: 'risk.phuc' } })).status, 400);
+  assert.equal((await request('POST', '/api/metrics/nope/set', { body: { field: 'risk.phuc', value: 'Low' } })).status, 404);
+  assert.equal((await request('GET', '/api/metrics/L1/set')).status, 405);
+  assert.equal((await request('POST', '/api/metrics/L1/set', { body: { field: 'risk.phuc', value: 'Low' }, withToken: false })).status, 403);
+  mkdirSync(join(home, 'proposals'));
+  writeFileSync(join(home, 'proposals', 'P1.json'), JSON.stringify({ id: 'P1', title: 't', status: 'needs_review' }));
+  assert.equal((await request('GET', '/api/proposals')).json.proposals.length, 1);
+  const d = await request('POST', '/api/proposals/P1/decide', { body: { decision: 'rejected', note: 'no' } });
+  assert.equal(d.json.proposal.status, 'rejected');
+  assert.equal((await request('POST', '/api/proposals/P1/decide', { body: { decision: 'approved' } })).status, 409);
+  assert.equal((await request('POST', '/api/proposals/P1/decide', { body: { decision: 'x' } })).status, 400);
+});

@@ -1,0 +1,287 @@
+// Phase 2 data for the factory inbox: metrics log, factory health numbers, eval scores, proposals.
+// Contract: inbox/CONTRACT.md "inbox/lib/health.mjs". Plan: inbox/PLAN-phase2.md. Node built-ins only.
+import { appendFile, open, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { pipelineHome } from './overview.mjs';
+
+export const WINDOW_DAYS = 30;
+export const ENOUGH_LINES = 20; // trends mean something after about 20 lines (decisions.md)
+const DAY = 24 * 60 * 60 * 1000;
+
+// Same table as scripts/state.py METRIC_FIELDS.
+export const METRIC_FIELDS = {
+  'risk.agent': ['Low', 'Medium', 'High', null],
+  'risk.phuc': ['Low', 'Medium', 'High', null],
+  'validate.result': ['clear', 'paused', null],
+  'validate.phuc_verdict': ['right', 'wrong', null],
+  reverted: 'object',
+  tokens: 'int',
+};
+
+export function evalsDir() {
+  return process.env.EVALS_DIR || join(homedir(), 'brain', 'evals');
+}
+
+export function checkMetricValue(field, value) {
+  if (!Object.hasOwn(METRIC_FIELDS, field)) return false;
+  const rule = METRIC_FIELDS[field];
+  if (rule === 'object') {
+    return value === null || (typeof value === 'object' && !Array.isArray(value) && Object.hasOwn(value, 'at') && Object.keys(value).every((k) => ['at', 'sha', 'note'].includes(k)));
+  }
+  if (rule === 'int') return value === null || (Number.isInteger(value) && value >= 0);
+  return rule.includes(value);
+}
+
+function setPath(obj, dotted, value) {
+  const keys = dotted.split('.');
+  let node = obj;
+  for (const k of keys.slice(0, -1)) {
+    if (!node[k] || typeof node[k] !== 'object') node[k] = {};
+    node = node[k];
+  }
+  node[keys.at(-1)] = value;
+}
+
+/** Folded metric lines, oldest first. Bad rows and unknown fields are skipped (as state.py read_metrics). */
+export async function readMetrics(home = pipelineHome()) {
+  let text;
+  try {
+    text = await readFile(join(home, 'metrics.jsonl'), 'utf8');
+  } catch {
+    return [];
+  }
+  const byId = new Map();
+  for (const raw of text.split('\n')) {
+    if (!raw.trim()) continue;
+    let e;
+    try {
+      e = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+    if (!e || typeof e !== 'object' || Array.isArray(e)) continue;
+    if (typeof e.id !== 'string' || !e.id) continue; // same rule as state.py read_metrics
+    if (e.kind === 'line') byId.set(e.id, e);
+    else if (e.kind === 'set' && byId.has(e.id) && typeof e.field === 'string' && Object.hasOwn(METRIC_FIELDS, e.field)) setPath(byId.get(e.id), e.field, e.value ?? null);
+  }
+  return [...byId.values()];
+}
+
+/** Append one 'set' row. Throws {code:'NOT_FOUND'|'BAD_VALUE'}. */
+export async function setMetric(home, id, field, value) {
+  const lines = await readMetrics(home);
+  if (!lines.some((l) => l.id === id)) throw Object.assign(new Error('no metric line ' + id), { code: 'NOT_FOUND' });
+  if (!checkMetricValue(field, value)) throw Object.assign(new Error(field + ' cannot be ' + JSON.stringify(value)), { code: 'BAD_VALUE' });
+  await appendFile(join(home, 'metrics.jsonl'), JSON.stringify({ kind: 'set', id, at: new Date().toISOString(), field, value }) + '\n');
+  return (await readMetrics(home)).find((l) => l.id === id);
+}
+
+const t = (iso) => {
+  const v = typeof iso === 'string' ? Date.parse(iso) : NaN;
+  return Number.isNaN(v) ? null : v;
+};
+const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+function median(xs) {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+const round1 = (v) => (v === null ? null : Math.round(v * 10) / 10);
+// "N/M" text; a bare number is read as N/5 (state.py greptile_text writes it that way).
+const greptileScore = (g) => {
+  const s = String(g ?? '').trim();
+  const m = /^(\d+)\s*\/\s*(\d+)$/.exec(s) || (/^\d+$/.test(s) ? [s, s, '5'] : null);
+  return m && Number(m[2]) > 0 ? Number(m[1]) / Number(m[2]) : null;
+};
+const RISK_RANK = { Low: 1, Medium: 2, High: 3 };
+
+/** Why a line counts as a failure or a disagreement: [{station, cause}] (empty when fine). */
+export function failuresOf(l) {
+  const out = [];
+  const ra = l.risk?.agent ?? null;
+  const rp = l.risk?.phuc ?? null;
+  if (ra && rp && ra !== rp) {
+    out.push({ station: 'risk gate', cause: RISK_RANK[ra] < RISK_RANK[rp] ? 'agent level lower than Phuc' : 'agent level higher than Phuc', detail: 'agent ' + ra + ', Phuc ' + rp });
+  }
+  if (l.reverted) out.push({ station: 'merge', cause: 'reverted after merge' });
+  if (l.validate?.phuc_verdict === 'wrong') {
+    const r = l.validate.result;
+    out.push({ station: 'validate', cause: r === 'paused' ? 'paused a clear ticket' : r === 'clear' ? 'missed an unclear ticket' : 'verdict wrong, no result recorded' });
+  }
+  if ((num(l.review_fix_rounds) ?? 0) >= 2) out.push({ station: 'review', cause: '2 or more fix rounds' });
+  const g = greptileScore(l.greptile);
+  if (g !== null && g < 0.8) out.push({ station: 'greptile', cause: 'score below 4/5' });
+  return out;
+}
+
+/** summarize(lines, nowMs) -> {n, total, enough, window_days, strip:[...], failures:[...]} for the last WINDOW_DAYS. */
+export function summarize(lines, nowMs = Date.now()) {
+  const inWin = lines.filter((l) => {
+    const at = t(l.at);
+    return at !== null && nowMs - at <= WINDOW_DAYS * DAY;
+  }).sort((a, b) => t(a.at) - t(b.at));
+  const vals = (f) => inWin.map(f).filter((v) => v !== null);
+  const openH = vals((l) => (num(l.pr_open_to_merge_min) === null ? null : l.pr_open_to_merge_min / 60));
+  const both = inWin.filter((l) => l.risk?.agent && l.risk?.phuc);
+  const agree = both.filter((l) => l.risk.agent === l.risk.phuc).length;
+  const reverted = inWin.filter((l) => l.reverted).length;
+  const fixes = vals((l) => num(l.review_fix_rounds));
+  const agentMin = vals((l) => (num(l.agent_minutes) > 0 ? l.agent_minutes : null));
+  const tokens = vals((l) => num(l.tokens));
+  const paused = inWin.filter((l) => l.validate?.result === 'paused');
+  const pausedRight = paused.filter((l) => l.validate?.phuc_verdict === 'right').length;
+  const pausedWrong = paused.filter((l) => l.validate?.phuc_verdict === 'wrong').length;
+  const strip = [
+    { key: 'open_to_merge', label: 'PR open → merge', value: round1(median(openH)), unit: 'h', detail: 'median of ' + openH.length, series: openH.map(round1) },
+    { key: 'risk_agreement', label: 'Risk agreement', value: both.length ? Math.round((agree / both.length) * 100) : null, unit: '%',
+      detail: both.length ? 'agent vs Phuc, ' + agree + '/' + both.length : 'no risk levels yet', series: both.map((l) => (l.risk.agent === l.risk.phuc ? 1 : 0)) },
+    { key: 'revert_rate', label: 'Revert rate', value: inWin.length ? Math.round((reverted / inWin.length) * 100) : null, unit: '%',
+      detail: reverted + ' of ' + inWin.length + ' merges', series: inWin.map((l) => (l.reverted ? 1 : 0)) },
+    { key: 'fix_rounds', label: 'Review fix rounds', value: fixes.length ? round1(fixes.reduce((a, b) => a + b, 0) / fixes.length) : null, unit: '',
+      detail: 'mean per mission', series: fixes },
+    tokens.length
+      ? { key: 'tokens', label: 'Tokens / mission', value: Math.round(median(tokens)), unit: '', detail: 'median of ' + tokens.length, series: tokens }
+      : { key: 'agent_minutes', label: 'Agent minutes / mission', value: round1(median(agentMin)), unit: 'm', detail: 'median of ' + agentMin.length + ' (from lanes)', series: agentMin.map(round1) },
+    { key: 'validate_pauses', label: 'Validate pauses', value: paused.length || null, unit: '',
+      detail: paused.length ? pausedRight + ' right, ' + pausedWrong + ' wrong, ' + (paused.length - pausedRight - pausedWrong) + ' not graded' : 'no validate station yet', series: [] },
+  ];
+  const groups = new Map();
+  for (const l of inWin) {
+    for (const f of failuresOf(l)) {
+      const k = f.station + '|' + f.cause;
+      const g = groups.get(k) || { station: f.station, cause: f.cause, count: 0, line_ids: [], last: null };
+      g.count += 1;
+      g.line_ids.push(l.id);
+      g.last = { line_id: l.id, ticket: l.mission?.ticket ?? null, mission: l.mission ?? null, at: l.at, detail: f.detail ?? null };
+      groups.set(k, g);
+    }
+  }
+  const failures = [...groups.values()].sort((a, b) => b.count - a.count || (t(b.last.at) ?? 0) - (t(a.last.at) ?? 0));
+  return { n: inWin.length, total: lines.length, enough: inWin.length >= ENOUGH_LINES, window_days: WINDOW_DAYS, strip, failures };
+}
+
+/** Eval scores: every <dir>/<eval>/results/*.md; the score of a run is its last "X/Y = N%" line. */
+export async function readEvals(dir = evalsDir()) {
+  let names;
+  try {
+    names = (await readdir(dir, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const name of names) {
+    let files;
+    try {
+      files = (await readdir(join(dir, name, 'results'))).filter((f) => f.endsWith('.md')).sort();
+    } catch {
+      continue;
+    }
+    const runs = [];
+    for (const f of files) {
+      let text;
+      try {
+        text = await readFile(join(dir, name, 'results', f), 'utf8');
+      } catch {
+        continue;
+      }
+      const all = [...text.matchAll(/(\d+)\s*\/\s*(\d+)\s*=\s*(\d+(?:\.\d+)?)%/g)];
+      if (!all.length) continue;
+      const m = all.at(-1);
+      runs.push({ run: f.replace(/\.md$/, ''), passed: Number(m[1]), total: Number(m[2]), pct: Number(m[3]) });
+    }
+    // Sort by run name without ".md" ("2026-12-09" < "2026-12-09-r2" < "2026-12-16"), newest first.
+    runs.sort((a, b) => (a.run < b.run ? 1 : a.run > b.run ? -1 : 0));
+    if (runs.length) out.push({ name, runs });
+  }
+  return out;
+}
+
+const SAFE = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
+
+export async function listProposals(home = pipelineHome()) {
+  const d = join(home, 'proposals');
+  let files;
+  try {
+    files = (await readdir(d)).filter((f) => f.endsWith('.json')).sort().reverse();
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const f of files) {
+    try {
+      const p = JSON.parse(await readFile(join(d, f), 'utf8'));
+      if (p && typeof p === 'object' && !Array.isArray(p) && p.id) out.push(p);
+    } catch {
+      // half-written or bad file: skip
+    }
+  }
+  return out;
+}
+
+const LOCK_STALE_MS = 30_000; // same rule as state.py lock_item / items.mjs
+
+// <id>.lock with O_EXCL, shared with state.py lock_item. Returns the lock path or null after ~3 s.
+async function lockFile(p) {
+  const lock = p.replace(/\.json$/, '.lock');
+  for (let i = 0; i < 30; i++) {
+    try {
+      await (await open(lock, 'wx')).close();
+      return lock;
+    } catch (err) {
+      if (err?.code !== 'EEXIST') throw err;
+      try {
+        if (Date.now() - (await stat(lock)).mtimeMs > LOCK_STALE_MS) {
+          await unlink(lock).catch(() => {});
+          continue;
+        }
+      } catch {
+        continue; // released between the open and the stat
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+  return null;
+}
+
+/** decideProposal -> proposal. Throws {code:'NOT_FOUND'|'NOT_DECIDABLE'|'BAD_VALUE'|'LOCKED'}. */
+export async function decideProposal(home, id, decision, note = null) {
+  if (!['approved', 'rejected'].includes(decision)) throw Object.assign(new Error('decision must be approved or rejected'), { code: 'BAD_VALUE' });
+  if (!SAFE.test(String(id)) || String(id).includes('..')) throw Object.assign(new Error('not found'), { code: 'NOT_FOUND' });
+  const p = join(home, 'proposals', id + '.json');
+  try {
+    await stat(p);
+  } catch {
+    throw Object.assign(new Error('not found'), { code: 'NOT_FOUND' });
+  }
+  const lock = await lockFile(p);
+  if (!lock) throw Object.assign(new Error('proposal is locked'), { code: 'LOCKED' });
+  try {
+    let prop;
+    try {
+      prop = JSON.parse(await readFile(p, 'utf8'));
+    } catch {
+      prop = null;
+    }
+    if (!prop || typeof prop !== 'object' || Array.isArray(prop)) throw Object.assign(new Error('not found'), { code: 'NOT_FOUND' });
+    if (prop.status !== 'needs_review') throw Object.assign(new Error('already ' + prop.status), { code: 'NOT_DECIDABLE', proposal: prop });
+    const at = new Date().toISOString();
+    prop.status = decision;
+    prop.updated = at;
+    prop.decision = { at, note: typeof note === 'string' && note.trim() ? note.trim() : null };
+    const tmp = p + '.tmp-' + process.pid + '-' + randomBytes(3).toString('hex');
+    await writeFile(tmp, JSON.stringify(prop, null, 2));
+    await rename(tmp, p);
+    return prop;
+  } finally {
+    await unlink(lock).catch(() => {});
+  }
+}
+
+/** health({home, evals, now}) -> {lines (newest first), summary, evals} */
+export async function health({ home = pipelineHome(), evals = evalsDir(), now = Date.now } = {}) {
+  const lines = await readMetrics(home);
+  return { lines: [...lines].reverse(), summary: summarize(lines, now()), evals: await readEvals(evals) };
+}

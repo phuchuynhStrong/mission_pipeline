@@ -49,7 +49,7 @@ a { color: var(--accent); }
 .card.failed { border-color: var(--err); }
 .card.done { border-color: var(--border); background: transparent; color: var(--text-dim); padding: 8px 12px; }
 .ch { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.chip { font: 600 11px var(--mono); letter-spacing: .04em; text-transform: uppercase; border: 1px solid var(--border-bright); border-radius: var(--r1); padding: 0 6px; }
+.chip { white-space: nowrap; font: 600 11px var(--mono); letter-spacing: .04em; text-transform: uppercase; border: 1px solid var(--border-bright); border-radius: var(--r1); padding: 0 6px; }
 .chip.acc { border-color: var(--accent); color: var(--accent); }
 .chip.err { border-color: var(--err); color: var(--err); }
 .tk { font-weight: 600; }
@@ -157,7 +157,37 @@ svg.tl .bn { font-size: 10px; fill: var(--text); }
 .art { display: flex; gap: 10px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
 .art .lb { min-width: 110px; color: var(--text-dim); }
 .art code { font: 12px var(--mono); overflow-wrap: anywhere; flex: 1; }
-.phase2 { margin: 16px; padding: 16px; border: 1px dashed var(--border-bright); border-radius: var(--r2); color: var(--text-dim); max-width: 640px; }
+
+.strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; padding: 4px 16px 12px; }
+.metric { border: 1px solid var(--border); border-radius: var(--r2); background: var(--surface); padding: 10px 12px; min-width: 0; }
+.metric .ml { font: 600 11px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--text-dim); }
+.metric .mv { font-size: 24px; font-weight: 650; margin: 2px 0; }
+.metric .mv small { font-size: 13px; color: var(--text-dim); margin-left: 2px; }
+.metric .md { font-size: 12px; color: var(--text-dim); }
+.metric svg { display: block; margin-top: 6px; }
+.metric svg polyline { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+.hgrid { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.5fr); gap: 20px; padding: 0 16px 24px; }
+@media (max-width: 1000px) { .hgrid { grid-template-columns: minmax(0, 1fr); } }
+.panel { border: 1px solid var(--border); border-radius: var(--r2); background: var(--surface); padding: 10px 12px; margin-bottom: 16px; min-width: 0; }
+.panel .label { margin-top: 2px; }
+.ev2 { display: grid; grid-template-columns: minmax(0, 1fr) 120px 48px; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+.ev2:last-child { border-bottom: 0; }
+.ev2 b { font-size: 15px; text-align: right; }
+.ev2 svg polyline { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+.lines td, .lines th { white-space: nowrap; padding: 4px 5px; }
+.lines td select { font: inherit; font-size: 12px; background: var(--bg); color: var(--text); border: 1px solid var(--border-bright); border-radius: var(--r1); }
+.lines td .btn { padding: 1px 8px; font-size: 12px; }
+.apb { margin: 4px 16px 12px; border: 1px solid var(--border); border-radius: var(--r2); background: var(--surface); padding: 12px; max-width: 900px; }
+.apb .big { font-size: 20px; font-weight: 650; }
+.pbar { display: flex; height: 8px; background: var(--border); border-radius: 4px; overflow: hidden; margin: 8px 0 4px; }
+.pbar i { display: block; }
+.pbar .a { background: var(--accent); }
+.pbar .r { background: var(--err); opacity: .6; }
+.prop { border: 1px solid var(--border); border-radius: var(--r2); background: var(--surface); padding: 12px; margin: 0 16px 10px; max-width: 900px; }
+.prop h3 { font-size: 15px; margin: 0 0 4px; }
+.prop .why { color: var(--text-dim); font-style: italic; margin: 0 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.prop .meta { font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
+.prop .meta a { margin-right: 8px; }
 @media (max-width: 860px) {
   .shell { grid-template-columns: minmax(0, 1fr); align-content: start; }
   .side { position: static; height: auto; overflow-x: auto; min-width: 0; flex-direction: row; flex-wrap: nowrap; align-items: center; border-right: 0; border-bottom: 1px solid var(--border); }
@@ -177,8 +207,8 @@ svg.tl .bn { font-size: 10px; fill: var(--text); }
   <div class="brand">Factory</div>
   <a class="nav" id="n-inbox" href="#/inbox">Inbox <span class="n" id="n-inbox-c"></span></a>
   <a class="nav" id="n-missions" href="#/missions">Missions <span class="n" id="n-missions-c"></span></a>
-  <a class="nav dim" id="n-health" href="#/health">Health <span class="p2">phase 2</span></a>
-  <a class="nav dim" id="n-improve" href="#/improve">Improve <span class="p2">phase 2</span></a>
+  <a class="nav" id="n-health" href="#/health">Health <span class="n" id="n-health-c"></span></a>
+  <a class="nav" id="n-improve" href="#/improve">Improve <span class="n" id="n-improve-c"></span></a>
   <div class="foot"><span class="conn" id="conn">connecting…</span><button class="btn" id="refresh" type="button">Refresh</button></div>
 </nav>
 <div class="content">
@@ -226,9 +256,25 @@ svg.tl .bn { font-size: 10px; fill: var(--text); }
   </div>
 </section>
 
-<section class="view" id="v-phase2" hidden>
-  <header class="vhead"><h1 id="h-phase2">Health</h1></header>
-  <div class="phase2">Phase 2. This screen reads the metrics log, which is not built yet. It starts after the log has about 20 lines.</div>
+<section class="view" id="v-health" aria-labelledby="h-health" hidden>
+  <header class="vhead"><h1 id="h-health">Factory health</h1><span class="pill dim" id="hwin"></span><span class="pill" id="henough" hidden></span></header>
+  <p class="banner" id="herr" hidden></p>
+  <div class="strip" id="strip"></div>
+  <div class="hgrid">
+    <div>
+      <div class="panel"><p class="label">Failures and disagreements</p><div id="fails"></div></div>
+      <div class="panel"><p class="label">Eval scores</p><div id="evals"></div></div>
+    </div>
+    <div class="panel"><p class="label">Log lines · newest first · your fields are editable</p><div id="loglines"></div></div>
+  </div>
+</section>
+
+<section class="view" id="v-improve" aria-labelledby="h-improve" hidden>
+  <header class="vhead"><h1 id="h-improve">Improve</h1><span class="pill dim">changes proposed by the weekly summary; you start it by hand with /factory-weekly</span></header>
+  <p class="banner" id="ierr" hidden></p>
+  <div class="apb" id="apb"></div>
+  <div class="filters" id="pfilters" role="tablist"></div>
+  <div id="props"></div>
 </section>
 </div>
 </div>
@@ -313,7 +359,8 @@ svg.tl .bn { font-size: 10px; fill: var(--text); }
     const parts = location.hash.replace(/^#\/?/, "").split("/").map((p) => { try { return decodeURIComponent(p); } catch { return ""; } });
     if (parts[0] === "m" && parts[1] && parts[2]) return { view: "mission", slug: parts[1], id: parts[2] };
     if (parts[0] === "missions") return { view: "missions" };
-    if (parts[0] === "health" || parts[0] === "improve") return { view: "phase2", which: parts[0] };
+    if (parts[0] === "health") return { view: "health" };
+    if (parts[0] === "improve") return { view: "improve" };
     return { view: "inbox" };
   }
   let filter = "all";
@@ -323,19 +370,19 @@ svg.tl .bn { font-size: 10px; fill: var(--text); }
   const mkey = (slug, id) => str(slug) + "/" + str(id);
 
   function show(view) {
-    for (const v of ["inbox", "missions", "mission", "phase2"]) $("v-" + v).hidden = v !== view;
-    const r = route();
+    for (const v of ["inbox", "missions", "mission", "health", "improve"]) $("v-" + v).hidden = v !== view;
     $("n-inbox").classList.toggle("on", view === "inbox");
     $("n-missions").classList.toggle("on", view === "missions" || view === "mission");
-    $("n-health").classList.toggle("on", view === "phase2" && r.which === "health");
-    $("n-improve").classList.toggle("on", view === "phase2" && r.which === "improve");
+    $("n-health").classList.toggle("on", view === "health");
+    $("n-improve").classList.toggle("on", view === "improve");
   }
 
   // ---------- render ----------
   function render() {
     const r = route();
     show(r.view);
-    if (r.view === "phase2") $("h-phase2").textContent = r.which === "improve" ? "Improve" : "Health";
+    if (r.view === "health") renderHealth();
+    if (r.view === "improve") renderImprove();
     if (!state) return;
     const items = Array.isArray(state.items) ? state.items : [];
     const missions = Array.isArray(state.missions) ? state.missions : [];
@@ -355,6 +402,9 @@ svg.tl .bn { font-size: 10px; fill: var(--text); }
     $("c-notices").textContent = notices.length + (notices.length === 1 ? " notice" : " notices");
     $("n-inbox-c").textContent = needYou ? String(needYou) : "";
     $("n-missions-c").textContent = moving ? String(moving) : "";
+    const nr = pdata ? (pdata.proposals || []).filter((p) => p.status === "needs_review").length : 0;
+    $("n-improve-c").textContent = nr ? String(nr) : "";
+    $("n-health-c").textContent = "";
     document.title = (needYou ? "(" + needYou + ") " : "") + "Factory inbox";
 
     if (r.view === "inbox") {
@@ -391,7 +441,7 @@ svg.tl .bn { font-size: 10px; fill: var(--text); }
   function renderMissions(missions, workers) {
     $("filters").replaceChildren(...FILTERS.map(([k, label, fn]) => {
       const n = missions.filter(fn).length;
-      const b = h("button", { type: "button", role: "tab", "aria-selected": String(filter === k), class: filter === k ? "on" : "" }, label, h("span", { class: "c" }, String(n)));
+      const b = h("button", { type: "button", role: "tab", "aria-selected": String(filter === k), "aria-label": label + ", " + n, class: filter === k ? "on" : "" }, label, h("span", { class: "c" }, String(n)));
       b.addEventListener("click", () => { filter = k; render(); });
       return b;
     }));
@@ -487,6 +537,155 @@ svg.tl .bn { font-size: 10px; fill: var(--text); }
     else if (tab === "agents") body.replaceChildren(agentsTable(d.lanes, workers));
     else if (tab === "artifacts") body.replaceChildren(artifacts(d.artifacts));
     else body.replaceChildren(metadata(m));
+  }
+
+
+  // ---------- health and improve (phase 2) ----------
+  let hdata = null;   // GET /api/health
+  let pdata = null;   // GET /api/proposals
+  let pfilter = "needs_review";
+  const pnotes = new Map(); // proposal id -> note text
+  const revertOpen = new Set(); // line ids with the revert form open
+  const FIELD_NAME = { "risk.phuc": "Your risk level", "validate.phuc_verdict": "Validate verdict" };
+  let hseq = 0;
+  // Proposals load on every screen (the Improve count in the menu); health only on Health and Improve.
+  async function loadPhase2() {
+    const v = route().view;
+    const wantHealth = v === "health" || v === "improve";
+    const seq = ++hseq;
+    try {
+      const [pr, hr] = await Promise.all([api("/api/proposals"), wantHealth ? api("/api/health") : null]);
+      if (seq !== hseq) return;
+      if (!pr.ok || (hr && !hr.ok)) throw new Error("GET health/proposals failed: HTTP " + (pr.ok ? hr.status : pr.status));
+      pdata = pr.body;
+      if (hr) hdata = hr.body;
+      for (const id of ["herr", "ierr"]) { $(id).hidden = true; $(id).textContent = ""; }
+    } catch (e) {
+      for (const id of ["herr", "ierr"]) { $(id).textContent = str(e && e.message || e); $(id).hidden = false; }
+    }
+    render();
+  }
+  const compact = (v) => (Math.abs(v) >= 1e6 ? Math.round(v / 1e5) / 10 + "M" : Math.abs(v) >= 1e4 ? Math.round(v / 100) / 10 + "k" : String(v));
+  function spark(series, w, hgt) {
+    const xs = (series || []).filter((v) => typeof v === "number" && Number.isFinite(v));
+    if (xs.length < 2) return null;
+    const lo = Math.min(...xs), hi = Math.max(...xs), span = hi - lo || 1;
+    const pts = xs.map((v, i) => (i / (xs.length - 1)) * (w - 4) + 2 + "," + (hgt - 2 - ((v - lo) / span) * (hgt - 4))).join(" ");
+    return s("svg", { width: w, height: hgt, viewBox: "0 0 " + w + " " + hgt, "aria-hidden": "true" }, s("polyline", { points: pts }));
+  }
+  const missionLink = (m, text) => m && m.repo_slug && m.id ? h("a", { href: mhref(m) }, text) : h("span", {}, text);
+  const fmtDay = (iso) => { const t = Date.parse(iso); return Number.isFinite(t) ? new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "—"; };
+  async function setField(id, field, value) {
+    const r = await api("/api/metrics/" + encodeURIComponent(id) + "/set", { method: "POST", body: JSON.stringify({ field, value }) });
+    if (!r.ok) { $("herr").textContent = "Save failed: HTTP " + r.status + (r.body && r.body.error ? " · " + str(r.body.error) : ""); $("herr").hidden = false; }
+    loadPhase2();
+  }
+  function selectFor(l, field, opts) {
+    const cur = field.split(".").reduce((o, k) => (o == null ? null : o[k]), l);
+    const sel = h("select", { "aria-label": (FIELD_NAME[field] || field) + " for " + str(l.mission && (l.mission.ticket || l.mission.id)) },
+      [h("option", { value: "" }, "—"), ...opts.map((o) => h("option", { value: o, selected: cur === o }, o))]);
+    sel.addEventListener("change", () => setField(l.id, field, sel.value || null));
+    return sel;
+  }
+  function renderHealth() {
+    const ae = document.activeElement;
+    if (revertOpen.size && ae && ae.tagName === "INPUT" && ae.closest("#loglines")) return; // keep the open revert form while you type in it
+    if (!hdata) { $("strip").replaceChildren(h("p", { class: "empty" }, "Loading…")); return; }
+    const sm = hdata.summary || {};
+    $("hwin").textContent = "last " + sm.window_days + " days · " + sm.n + (sm.n === 1 ? " merge" : " merges");
+    $("henough").hidden = !!sm.enough;
+    $("henough").textContent = "trends need about 20 lines (" + sm.n + " now)";
+    $("strip").replaceChildren(...(sm.strip || []).map((x) => h("div", { class: "metric" },
+      h("div", { class: "ml" }, str(x.label)),
+      h("div", { class: "mv" }, x.value == null ? "—" : compact(x.value), x.value == null ? null : h("small", {}, str(x.unit))),
+      h("div", { class: "md" }, str(x.detail)),
+      spark(x.series, 140, 28))));
+    const fails = sm.failures || [];
+    $("fails").replaceChildren(fails.length
+      ? h("div", { class: "tw" }, h("table", {}, h("thead", {}, h("tr", {}, ["Station", "Cause", "Count", "Last"].map((c) => h("th", {}, c)))),
+          h("tbody", {}, fails.map((f) => h("tr", {}, h("td", {}, h("span", { class: "chip acc" }, str(f.station))), h("td", {}, str(f.cause)),
+            h("td", {}, String(f.count)), h("td", {}, missionLink(f.last && f.last.mission, str(f.last && (f.last.ticket || f.last.line_id))),
+              f.last && f.last.detail ? h("small", { style: "display:block;color:var(--text-dim)" }, str(f.last.detail)) : null))))))
+      : h("p", { class: "empty" }, sm.n ? "No failures or disagreements in this window." : "No log lines yet."));
+    const evs = hdata.evals || [];
+    $("evals").replaceChildren(...(evs.length ? evs.map((e) => {
+      const last = e.runs[0];
+      return h("div", { class: "ev2" }, h("span", {}, str(e.name), h("small", { class: "md", style: "display:block;color:var(--text-dim)" }, e.runs.length + " runs · last " + str(last.run) + " · " + last.passed + "/" + last.total)),
+        spark([...e.runs].reverse().map((r) => r.pct), 120, 24) || h("span", {}), h("b", {}, last.pct + "%"));
+    }) : [h("p", { class: "empty" }, "No eval results found in ~/brain/evals.")]));
+    const mt = (l) => { const v = Date.parse(l.merged_at || l.at); return Number.isFinite(v) ? v : 0; };
+    const lines = [...(hdata.lines || [])].sort((a, b) => mt(b) - mt(a));
+    $("loglines").replaceChildren(lines.length
+      ? h("div", { class: "tw lines" }, h("table", {}, h("thead", {}, h("tr", {}, ["Mission", "Merged", "Open→merge", "Fixes", "Greptile", "Agent risk", "Your risk", "Validate", "Reverted"].map((c) => h("th", {}, c)))),
+          h("tbody", {}, lines.map((l) => {
+            let rv;
+            if (revertOpen.has(l.id)) {
+              const inp = h("input", { type: "text", placeholder: "revert sha (optional)", "aria-label": "Revert commit for " + str(l.mission && l.mission.ticket), style: "width:120px;font:12px var(--mono)" });
+              const save = h("button", { type: "button", class: "btn pri" }, "Save");
+              const cancel = h("button", { type: "button", class: "btn" }, "Cancel");
+              save.addEventListener("click", () => { revertOpen.delete(l.id); setField(l.id, "reverted", { at: new Date().toISOString(), sha: inp.value.trim() || null, note: null }); });
+              cancel.addEventListener("click", () => { revertOpen.delete(l.id); render(); });
+              rv = h("span", { style: "display:inline-flex;gap:4px" }, inp, save, cancel);
+              setTimeout(() => inp.focus(), 0);
+            } else {
+              rv = h("button", { type: "button", class: "btn", title: l.reverted ? "Remove the revert mark" : "Mark this merge as reverted" }, l.reverted ? "Undo" : "Mark");
+              rv.addEventListener("click", () => { if (l.reverted) setField(l.id, "reverted", null); else { revertOpen.add(l.id); render(); } });
+            }
+            return h("tr", {},
+              h("td", { style: "white-space:nowrap" }, missionLink(l.mission, str(l.mission && (l.mission.ticket || l.mission.id)))),
+              h("td", { style: "white-space:nowrap" }, fmtDay(l.merged_at || l.at)),
+              h("td", {}, typeof l.pr_open_to_merge_min === "number" ? dur(l.pr_open_to_merge_min * 60000) : "—"),
+              h("td", {}, String(l.review_fix_rounds ?? "—")),
+              h("td", {}, str(l.greptile) || "—"),
+              h("td", {}, str(l.risk && l.risk.agent) || "—"),
+              h("td", {}, selectFor(l, "risk.phuc", ["Low", "Medium", "High"])),
+              h("td", {}, l.validate && l.validate.result ? [str(l.validate.result) + " ", selectFor(l, "validate.phuc_verdict", ["right", "wrong"])] : "—"),
+              h("td", {}, l.reverted ? [h("span", { class: "chip err" }, "reverted"), " "] : null, rv));
+          }))))
+      : h("p", { class: "empty" }, "No log lines yet. The coordinator writes one after each merge (Finish step)."));
+  }
+  function renderImprove() {
+    if (!pdata) { $("props").replaceChildren(h("p", { class: "empty", style: "padding:0 16px" }, "Loading…")); return; }
+    const all = pdata.proposals || [];
+    const n = (st) => all.filter((p) => p.status === st).length;
+    const ap = n("approved"), rj = n("rejected"), nr = n("needs_review"), tot = all.length || 1;
+    $("apb").replaceChildren(h("span", { class: "big" }, ap + "/" + all.length), " approved · " + rj + " rejected · " + nr + " waiting",
+      h("div", { class: "pbar" }, h("i", { class: "a", style: "width:" + (ap / tot) * 100 + "%" }), h("i", { class: "r", style: "width:" + (rj / tot) * 100 + "%" })),
+      h("small", { class: "md", style: "color:var(--text-dim)" }, "Approving only records your decision. You apply the change by hand (ask Claude), then run the eval."));
+    const F = [["needs_review", "Needs review"], ["approved", "Approved"], ["rejected", "Rejected"]];
+    $("pfilters").replaceChildren(...F.map(([k, label]) => {
+      const b = h("button", { type: "button", role: "tab", "aria-selected": String(pfilter === k), "aria-label": label + ", " + n(k), class: pfilter === k ? "on" : "" }, label, h("span", { class: "c" }, String(n(k))));
+      b.addEventListener("click", () => { pfilter = k; render(); });
+      return b;
+    }));
+    const byLine = new Map(((hdata && hdata.lines) || []).map((l) => [l.id, l]));
+    const list = all.filter((p) => p.status === pfilter);
+    $("props").replaceChildren(...(list.length ? list.map((p) => {
+      const ev = (Array.isArray(p.evidence) ? p.evidence : []).map((e) => {
+        const l = byLine.get(e);
+        return l ? missionLink(l.mission, str(l.mission && (l.mission.ticket || l.mission.id))) : h("span", {}, str(e) + " ");
+      });
+      const box = [];
+      if (p.status === "needs_review") {
+        const ta = h("textarea", { placeholder: "Note (optional)", "aria-label": "Note for " + str(p.title) });
+        ta.value = pnotes.get(p.id) || "";
+        ta.addEventListener("input", () => pnotes.set(p.id, ta.value));
+        const go = (decision) => async () => {
+          const r = await api("/api/proposals/" + encodeURIComponent(p.id) + "/decide", { method: "POST", body: JSON.stringify({ decision, note: ta.value }) });
+          if (!r.ok) { $("ierr").textContent = "Decide failed: HTTP " + r.status; $("ierr").hidden = false; }
+          pnotes.delete(p.id);
+          loadPhase2();
+        };
+        box.push(ta, h("div", { class: "send" }, h("button", { type: "button", class: "btn pri", onclick: go("approved") }, "Approve"), h("button", { type: "button", class: "btn", onclick: go("rejected") }, "Reject")));
+      } else if (p.decision) {
+        box.push(h("p", { class: "meta" }, str(p.status) + " " + age(p.decision.at) + (p.decision.note ? " · “" + str(p.decision.note) + "”" : "")));
+      }
+      return h("article", { class: "prop" }, h("h3", {}, str(p.title)), h("p", { class: "why" }, str(p.why)),
+        ev.length ? h("p", { class: "meta" }, "Evidence: ", ev) : null,
+        p.target ? h("p", { class: "meta" }, "Changes: ", h("code", {}, str(p.target))) : null,
+        p.diff_path ? h("p", { class: "meta" }, "Diff: ", h("code", {}, str(p.diff_path))) : null,
+        h("p", { class: "meta" }, "Proposed " + age(p.created)), ...box);
+    }) : [h("p", { class: "empty", style: "padding:0 16px" }, all.length ? (pfilter === "needs_review" ? "No proposal waits for you." : "None yet.") : "No proposals yet. Start the weekly summary by hand: /factory-weekly.")]));
   }
 
   const SVG = "http://www.w3.org/2000/svg";
@@ -694,17 +893,18 @@ svg.tl .bn { font-size: 10px; fill: var(--text); }
   }
 
   // ---------- live updates ----------
-  $("refresh").addEventListener("click", () => { load(); loadDetail(true); });
-  window.addEventListener("hashchange", () => { render(); loadDetail(false); });
+  $("refresh").addEventListener("click", () => { load(); loadDetail(true); loadPhase2(); });
+  window.addEventListener("hashchange", () => { render(); loadDetail(false); loadPhase2(); });
   function connect() {
     const es = new EventSource("/api/events?t=" + encodeURIComponent(token));
     es.addEventListener("open", () => { $("conn").textContent = "live"; });
-    es.addEventListener("change", () => { load(); loadDetail(true); });
+    es.addEventListener("change", () => { load(); loadDetail(true); loadPhase2(); });
     es.addEventListener("error", () => { $("conn").textContent = es.readyState === EventSource.CLOSED ? "not live · use Refresh" : "reconnecting…"; });
   }
   if (!token) showErr("No token in the URL. Open the link that /inbox printed (it ends with ?t=…).");
   render();
   load();
+  loadPhase2();
   connect();
 })();
 </script>

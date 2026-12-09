@@ -217,9 +217,9 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
    the mission is the authorisation to push this branch and open this one PR; nothing else is
    ever pushed.
    - When the delay wakes you: start the greptile reviewer (roles.md), end the turn.
-     `GREPTILE_OK` → release it, `stages.pr.greptile=<score>`, `stage=ready
+     `GREPTILE_OK` → release it, `stages.pr.greptile=<score>` (`<score>` as `N/5`; none → leave it empty), `stage=ready
      stages.pr.status=done note="ready: PR #<n> open, Greptile <score>; closes on merge"`.
-     `NEEDS_USER:` → `stages.pr.status=waiting_user attention.terminal=<handle>
+     `NEEDS_USER:` → `stages.pr.greptile=<score> stages.pr.status=waiting_user attention.terminal=<handle>
      attention.reason="Greptile <score>: <line>"`, keep its terminal, tell the user the handle,
      the score, the one line and the fixes page `<files>/greptile-review-fixes.html` (the
      greptile reviewer has opened it). In the same step write the inbox item: `python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py
@@ -260,7 +260,14 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
       (the code only, no message text) and tell the user the full error.
    4. `state.py escalate-close <repo-basename> <id> --reason '<reason>'`, so no stale item stays
       in the factory inbox.
-   5. `state.py done <repo-basename> <id> --reason "<reason>"`. `done` hides the row.
+   5. Metrics line, only when the PR merged (not on the user's word alone): `gh pr view <n> --repo
+      <owner_repo> --json createdAt,mergedAt,mergeCommit`, then `state.py metrics add <repo-basename> <id>
+      --merged-at <mergedAt> --merge-sha <mergeCommit.oid> --pr-created-at <createdAt>` and
+      `events+="metrics line <printed id>"`. It runs before `done`, so the lanes are still in the file.
+      Running it again for the same merge prints the same id and writes nothing. A failure never
+      blocks Finish: tell the user the error. Validate, risk and revert fields stay empty; Phuc fills
+      them on the Health screen of the factory inbox.
+   6. `state.py done <repo-basename> <id> --reason "<reason>"`. `done` hides the row.
 10. **Abort** (only when the user says stop). Release every worker of the mission: for each
    id in its `dispatches`, `worker-show --dispatch <id>`, then `worker-release`, or
    `worker-stop` then `worker-abandon` when stop fails (active workers too), stop its
