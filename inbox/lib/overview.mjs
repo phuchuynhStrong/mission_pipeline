@@ -1,0 +1,176 @@
+// Overview of the line for the factory inbox: open missions, workers, open notices, items.
+// Contract: inbox/CONTRACT.md "inbox/lib/overview.mjs". Node built-ins only.
+import { execFile } from 'node:child_process';
+import { readdir, readFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+const TERMINAL = ['done', 'aborted']; // scripts/state.py TERMINAL
+const NOT_MISSION_DIRS = new Set(['files', 'escalations']); // state.py FILES; inbox items folder
+const CACHE_MS = 5000;
+
+export function pipelineHome() {
+  return process.env.PIPELINE_HOME || join(homedir(), '.claude', 'pipeline');
+}
+
+// run_id -> { at, workers } ; failures are not cached.
+const cache = new Map();
+export function resetWorkerCache() {
+  cache.clear();
+}
+
+/** Default worker list: `orca orchestration worker-list --environment local --run <run> --json` -> result.workers. */
+export function defaultWorkerList(runId) {
+  const cmd = process.env.ORCA_CLI_COMMAND || 'orca';
+  const args = ['orchestration', 'worker-list', '--environment', 'local', '--run', runId, '--json'];
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, { timeout: 15000, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => {
+      if (err) return reject(err);
+      try {
+        const out = JSON.parse(stdout);
+        if (!out || out.ok === false || !Array.isArray(out.result?.workers)) {
+          return reject(new Error(`worker-list failed: ${String(stdout).slice(0, 300)}`));
+        }
+        resolve(out.result.workers);
+      } catch (e) {
+        reject(new Error(`worker-list output is not JSON: ${e.message}`));
+      }
+    });
+  });
+}
+
+async function readJson(p) {
+  try {
+    return JSON.parse(await readFile(p, 'utf8'));
+  } catch {
+    return null; // unreadable or half-written file: skip it
+  }
+}
+
+async function readMissions(home) {
+  let slugs;
+  try {
+    slugs = (await readdir(home, { withFileTypes: true }))
+      .filter((d) => d.isDirectory() && !NOT_MISSION_DIRS.has(d.name) && !d.name.startsWith('.'))
+      .map((d) => d.name)
+      .sort();
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const slug of slugs) {
+    let names;
+    try {
+      names = (await readdir(join(home, slug))).filter((n) => n.endsWith('.json')).sort();
+    } catch {
+      continue;
+    }
+    for (const name of names) {
+      const m = await readJson(join(home, slug, name));
+      if (!m || typeof m !== 'object' || Array.isArray(m)) continue;
+      if (TERMINAL.includes(m.stage)) continue;
+      out.push(m);
+      m.__slug = slug;
+    }
+  }
+  return out;
+}
+
+function missionView(m) {
+  const stages = m.stages && typeof m.stages === 'object' ? m.stages : {};
+  const status = stages[m.stage]?.status ?? null;
+  const pr = stages.pr && stages.pr.number && stages.pr.url ? { number: stages.pr.number, url: stages.pr.url } : null;
+  return {
+    repo_slug: m.repo_slug || m.__slug,
+    id: m.id,
+    ticket: m.ticket ?? null,
+    title: m.title ?? null,
+    stage: m.stage ?? null,
+    status,
+    waiting: Boolean(m.attention) || status === 'waiting_user',
+    attention: m.attention ?? null,
+    note: m.note ?? null,
+    updated: m.updated ?? null,
+    pr,
+    run_id: m.run_id ?? null,
+    stages_order: Object.keys(stages),
+  };
+}
+
+// Same folding as scripts/state.py read_notices: a line with "kind" adds a notice,
+// a line {id, cleared:true} without "kind" clears it. Bad lines are skipped (state.py exits 3 instead).
+async function readOpenNotices(home) {
+  let text;
+  try {
+    text = await readFile(join(home, 'notices.jsonl'), 'utf8');
+  } catch {
+    return [];
+  }
+  const byId = new Map();
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    let e;
+    try {
+      e = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!e || typeof e !== 'object' || Array.isArray(e)) continue;
+    if ('kind' in e) byId.set(e.id, e);
+    else if (e.cleared && byId.has(e.id)) byId.set(e.id, { ...byId.get(e.id), cleared: true });
+  }
+  return [...byId.values()].filter((n) => !n.cleared);
+}
+
+async function workersFor(runId, workerList, nowMs) {
+  const hit = cache.get(runId);
+  if (hit && nowMs - hit.at < CACHE_MS) return hit.workers;
+  const workers = await workerList(runId);
+  if (!Array.isArray(workers)) throw new Error(`worker list for ${runId} is not an array`);
+  cache.set(runId, { at: nowMs, workers });
+  return workers;
+}
+
+/**
+ * overview({workerList, listItems, home, now}) -> { generated, missions, workers, workers_error, notices, items }
+ * workerList(runId) -> raw worker rows (Orca concise view: dispatchId, state, liveness, terminal).
+ * listItems defaults to ./items.mjs listItems.
+ */
+export async function overview({ workerList = defaultWorkerList, listItems, home = pipelineHome(), now = Date.now } = {}) {
+  const raw = await readMissions(home);
+  const missions = raw.map(missionView);
+
+  const runIds = [...new Set(missions.map((m) => m.run_id).filter((r) => typeof r === 'string' && r))];
+  let workers = [];
+  let workers_error = null;
+  try {
+    const nowMs = now();
+    const lists = await Promise.all(runIds.map((r) => workersFor(r, workerList, nowMs)));
+    lists.forEach((rows, i) => {
+      const runId = runIds[i];
+      for (const w of rows) {
+        const dispatchId = w.dispatchId ?? w.dispatch_id ?? null;
+        const owner = raw.find((m) => m.run_id === runId && Array.isArray(m.dispatches) && dispatchId && m.dispatches.includes(dispatchId));
+        workers.push({
+          run_id: runId,
+          dispatch_id: dispatchId,
+          state: w.state ?? null,
+          liveness: w.liveness ?? null,
+          agent: w.agent ?? null,
+          terminal: w.terminal ?? null,
+          mission_id: owner ? owner.id : null,
+          role: null,
+        });
+      }
+    });
+  } catch (e) {
+    workers = [];
+    workers_error = String(e?.message || e);
+  }
+
+  const notices = await readOpenNotices(home);
+  const li = listItems || (await import('./items.mjs')).listItems;
+  const items = await li();
+
+  return { generated: new Date(now()).toISOString(), missions, workers, workers_error, notices, items };
+}

@@ -84,6 +84,26 @@ plugin folder; `<shared>` comes from `python3 -I <root>/scripts/state.py run`.
    mission has a live worker (0.6.0 drops `coord.py wait`; an old session still runs it): both files hold `<root>`, and `<root>` holds the
    plugin version, so the old paths point at a folder that is gone.
 
+## Factory inbox
+
+One local page that lists every stop where a mission waits for you (reviewer or Greptile
+`NEEDS_USER`, implementer `failed`, an escalation) and lets you answer each one in the page.
+The answer goes back to the coordinator as an outside ask through Orca. The page also shows
+which mission is at which station, the live workers, and open notices.
+
+- Start it with `/inbox`. It opens an Orca terminal titled "Factory inbox" that runs
+  `node <root>/inbox/server.mjs` on 127.0.0.1 (port 47380, or `INBOX_PORT`), and prints the
+  URL with its token from that terminal's output. It must run in its own Orca terminal: answers
+  to the coordinator use that terminal as the Orca sender, and the coordinator's reply goes to
+  its mailbox. Started any other way, the server prints a warning and those answers fail. If the
+  terminal already runs, `/inbox` says so; the URL is `http://127.0.0.1:<port>/?t=<token>`
+  with the token from `cat ~/.claude/pipeline/inbox-token`.
+- The coordinator writes one item per stop with `state.py escalate` and closes it with
+  `state.py escalate-close`. Items live in `~/.claude/pipeline/escalations/<item_id>.json`;
+  the token is in `~/.claude/pipeline/inbox-token`.
+- Nothing runs until you start it: no launch agent, no timer. With the server stopped, items
+  still collect in the folder and show the next time you start it.
+
 ## For tool authors
 
 A tool (or another Claude session) asks the coordinator through Orca, never by typing into
@@ -110,6 +130,8 @@ its terminal:
 skills/pipeline/SKILL.md       the coordinator skill
 skills/pipeline/references/    Orca command list, worker role specs
 commands/pipeplan.md           /pipeplan: the pipeline in plan mode
+commands/inbox.md              /inbox: start the factory inbox page
+inbox/                         factory inbox server, page and tests
 hooks/                         /pboard pane (register.tsx, hooks.json, test)
 scripts/state.py               mission state: new / set / done / abort / show / list
 types/index.d.ts               Mission state types shared by the hook and the test

@@ -162,7 +162,13 @@ released after its last task. `events+="released <role> <handle>"` each time.
    wave, all `--worktree name:<id>`. End the turn after the starts. Update `stages.build.done` after each. Release an
    implementer when its last task `succeeded` (parallel: each on its own `worker_done`; serial:
    after task N). A `failed` outcome stops the build and keeps that terminal open: set `note`
-   and `attention.terminal=<handle>`, tell the user the handle, wait for their word.
+   and `attention.terminal=<handle>`, tell the user the handle, wait for their word. In the
+   same step write the inbox item: `python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py escalate <repo-basename> <id> --station
+   implementer_failed --question 'one or more implementers failed: <reasons>' --option 'Retry task' --option 'Abort
+   mission' [--detail <report path, if the worker gave one>]`, then `events+="inbox item <item
+   id>"` (the id it prints). Parallel implementers share this one item (one station): a second
+   failure while it is still open prints the same id. When the user's word clears `attention`, run `state.py
+   escalate-close <repo-basename> <id> --item <item id> --reason '<why>'` (Waiting: `--item`).
 7. **Review.** When `done == tasks`, start the reviewer in the worktree (round 1; report
    `review.md`), `stages.review.rounds=1`, end the turn. Act on the first word of its body:
    - `APPROVED` → release the reviewer, `stages.review.status=done`, go to step 8. The reviewer
@@ -176,9 +182,13 @@ released after its last task. `events+="released <role> <handle>"` each time.
    - `NEEDS_USER:` → `stages.review.status=waiting_user attention.terminal=<handle>
      attention.reason="<reason>"`, keep the reviewer's terminal, tell the user its handle, the
      one-line reason and the fixes page (the report path with `.md` → `-fixes.html`; the
-     reviewer has opened it), end the turn. The user decides; you do not dispatch a fix unasked. When
+     reviewer has opened it), end the turn. In the same step write the inbox item: `python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py
+     escalate <repo-basename> <id> --station review --question '<the one-line reason>' --option
+     'Fix' --option 'Accept as is' --option 'Abort mission' --detail <the fixes page path>`, then
+     `events+="inbox item <item id>"` (the id it prints). The user decides; you do not dispatch a fix unasked. When
      the user gives their decisions (in chat, or relayed by the reviewer as a `status` message),
-     release and close the reviewer, start a fix-round implementer with the decisions, then
+     release and close the reviewer, set `attention=null` and run `state.py escalate-close
+     <repo-basename> <id> --item <item id> --reason '<why>'`, start a fix-round implementer with the decisions, then
      re-review as above (this round does not count toward the 2-round cap).
 8. **PR.** `stage=pr stages.pr.status=active note="opening PR"`.
    `mission_ops.py push <repo-basename> <id>` (mission branch only); split the body without
@@ -201,14 +211,23 @@ released after its last task. `events+="released <role> <handle>"` each time.
      `NEEDS_USER:` → `stages.pr.status=waiting_user attention.terminal=<handle>
      attention.reason="Greptile <score>: <line>"`, keep its terminal, tell the user the handle,
      the score, the one line and the fixes page `<files>/greptile-review-fixes.html` (the
-     greptile reviewer has opened it). The user decides whether to fix. On their word: release and close the greptile
-     reviewer's terminal, dispatch a fix-round implementer with the Greptile report, on
-     `succeeded` release it and `mission_ops.py push <repo-basename> <id>` (same PR), then `attention=null
-     stage=ready stages.pr.status=done`. If the user declines: release and close the greptile
-     terminal, `attention=null stage=ready stages.pr.status=done`.
+     greptile reviewer has opened it). In the same step write the inbox item: `python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py
+     escalate <repo-basename> <id> --station greptile --question '<Greptile score: the one line>'
+     --option 'Fix' --option 'Accept as is' --option 'Abort mission' --detail
+     <files>/greptile-review-fixes.html`, then `events+="inbox item <item id>"` (the id it
+     prints). The user decides whether to fix. Their word closes the stop at once, before any fix
+     work: release and close the greptile reviewer's terminal, set `attention=null` and run
+     `state.py escalate-close <repo-basename> <id> --item <item id> --reason '<why>'` in the same
+     step (an Inbox answer skips the `escalate-close`). Then, on fix:
+     `stages.pr.status=active`, dispatch a fix-round implementer with the Greptile report, on
+     `succeeded` release it and `mission_ops.py push <repo-basename> <id>` (same PR), then
+     `stage=ready stages.pr.status=done`. If the user declines: `stage=ready
+     stages.pr.status=done`.
    - When the merge watcher wakes you with `MERGED`: run **Finish** (step 9) with `--reason
      "MERGED into <base>: PR #<n> (<sha>, <mergedAt>)"`, tell the user. `CLOSED` without merge: `note="PR #<n> closed
-     unmerged"`, `attention=null`, tell the user and wait for their word. Exit 2 (6 h without a
+     unmerged"`, `attention=null`, and in the same step `state.py escalate-close <repo-basename>
+     <id> --reason 'PR #<n> closed unmerged'` (a Greptile item may still be open), tell the user
+     and wait for their word. Exit 2 (6 h without a
      result): re-arm the watcher.
 9. **Close.** A `ready` mission stays on the board until its PR is merged. The merge watcher
    normally closes it; whenever the user says a mission is done or asks where missions stand,
@@ -228,11 +247,14 @@ released after its last task. `events+="released <role> <handle>"` each time.
       local branch when it can prove it merged; otherwise the branch stays. On failure (e.g.
       uncommitted files) keep the worktree, add `; worktree kept: <error.code>` to the reason
       (the code only, no message text) and tell the user the full error.
-   4. `state.py done <repo-basename> <id> --reason "<reason>"`. `done` hides the row.
+   4. `state.py escalate-close <repo-basename> <id> --reason '<reason>'`, so no stale item stays
+      in the factory inbox.
+   5. `state.py done <repo-basename> <id> --reason "<reason>"`. `done` hides the row.
 10. **Abort** (only when the user says stop). Release every worker of the mission: for each
    id in its `dispatches`, `worker-show --dispatch <id>`, then `worker-release`, or
    `worker-stop` then `worker-abandon` when stop fails (active workers too), stop its
-   watchers (`TaskStop`), then `state.py abort <repo-basename> <id> --reason "<one line>"`.
+   watchers (`TaskStop`), then `state.py escalate-close <repo-basename> <id> --reason '<one
+   line>'`, then `state.py abort <repo-basename> <id> --reason "<one line>"`.
    Tell the user what was left behind: untracked spec/plan files (if step 5 did not remove them), a worktree,
    a branch, an open PR. You delete nothing.
 
@@ -251,7 +273,18 @@ plus the ids and paths the receipt gave (`dispatches+=`, `settled+=`, `stages.sp
 set it in the same `state.py set`: `attention.terminal=<handle> attention.reason="<one line>"`.
 The board turns that into a switch button (hotkeys 1..9 down the switch rows) that runs `orca terminal
 switch`. Clear it with `attention=null` in the `set` that records the stage moving on or the
-user's answer.
+user's answer. For an implementer `failed`, reviewer or greptile `NEEDS_USER` or an
+`escalation`, that step also writes or closes its factory inbox item: `state.py escalate` when
+`attention` is set, `state.py escalate-close <repo-basename> <id> --item <item id> --reason '<why>'`
+when it is cleared (Outside asks, Inbox answers). `<item id>` is the id of the mission's latest
+`inbox item <id>` event: `--item` closes that one item only, so an answer for one stop leaves the
+items of other stations open. Finish, Abort, P2 and PR closed
+unmerged run it without `--item` (every open item of the mission). `escalate` keeps one item per
+mission and station: an open item with no answer is reused (it prints that id and writes
+nothing); a sending or failed one is closed ("replaced by a new stop") and a new item is
+written. Record the printed id in `events+=` as usual. `escalate-close` exit 4 prints the count, then `skipped <item id>` per item
+it could not lock (the inbox server is sending it): tell the user (and a notice); the Inbox
+answers guard covers the answer that may still arrive.
 
 **Every "tell the user" is also a notice.** The coordinator terminal may have nobody watching
 it, so each time this skill says "tell the user", also run `state.py notice add --kind <kind>
@@ -291,7 +324,8 @@ commit.
   exit 0 prints the sha the user committed: that is `<sha>`, go to P2. Exit 1 (not committed)
   → run P1 again.
 - **P2. Finish.** Release any worker the mission still holds (Finish step 1), then
-  `state.py set ... stages.plan.status=done attention=null` and
+  `state.py set ... stages.plan.status=done attention=null`, `state.py escalate-close
+  <repo-basename> <id> --reason 'planned: <sha>'` (Finish step 4) and
   `state.py done <repo-basename> <id> --reason "planned: <sha> <prep_dir>/"`. Skip Finish steps
   2 and 3.
 - **Switch.** When the user says "switch <id> to plan mode": `state.py show` it. Stage `worktree`
@@ -434,6 +468,18 @@ and do what it asks, as if the user typed it, then `orca orchestration reply --i
   or decline, implementer `failed`, `escalation`, an existing plan-mode folder, or Abort. Act on
   it exactly as on the user's chat reply. An ask is also the user's approval for a push, a PR
   and a Linear or GitHub call, the same way "run this mission" is.
+- **Inbox answers.** An ask whose subject starts with `Inbox ` comes from the factory inbox
+  page. Its body starts with the line `Inbox item: <item id>`, then names the mission, the
+  station and the user's decision. **Already decided guard**, before any action: `state.py show`
+  the mission. Act only when the mission still has `attention` set AND the latest `events`
+  entry of the form `inbox item <id>` names this same item id. Otherwise (attention cleared, a
+  newer item, the mission done or aborted, or no item id in the body) do nothing and reply
+  `already decided: <what was done>` (from `events` and `note`); a second tab, a retry after a
+  timeout or a chat answer that came first ends here. When the guard passes, act on it exactly as
+  on the user's chat reply (Decisions, above), clearing `attention` in that step, then reply. In
+  the Loop step that acts on it, skip its `state.py escalate-close`: the server has marked the
+  item answered. Run `escalate-close` only when the stop ends another way (chat reply, another
+  ask, Finish, Abort).
 - When an ask leads to a decision or a pending item, `state.py note add '<one line>'` before
   `handled answer`.
 - Never answer an outside ask with "Decide yourself…"; that is for mission workers only.
@@ -442,7 +488,11 @@ and do what it asks, as if the user typed it, then `orca orchestration reply --i
 
 A `question` from a reader, planner or implementer: reply `Decide yourself and record the
 assumption in your report.` An `escalation`: set `note` and `attention.terminal=<handle>`, tell
-the user the handle, wait (that mission only; Waiting); clear `attention` when they have answered. The
+the user the handle, wait (that mission only; Waiting). In the same step write the inbox item:
+`python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py escalate <repo-basename> <id> --station escalation --question '<the one-line
+reason>'` (no `--option`), then `events+="inbox item <item id>"` (the id it prints). Clear
+`attention` when they have answered, and in that step run `state.py escalate-close
+<repo-basename> <id> --item <item id> --reason '<why>'`. The
 senior never asks you; the user is in its terminal. A `question` from the senior that relays a
 user request (e.g. "spawn readers on the backend repo") is the user's word: do it, reply with
 the paths.
