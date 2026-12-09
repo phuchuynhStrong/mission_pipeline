@@ -481,7 +481,7 @@ class VerificationLoopTest(StateCase):
         m = self.load()
         self.assertEqual([k for k in m["stages"]],
                          ["read", "validate", "scope", "spec", "plan", "preflight", "worktree", "build", "review", "verify", "pr",
-                          "precheck", "handoff", "qa"])
+                          "precheck", "ui_review", "handoff", "qa"])
         self.assertEqual(m["stages"]["validate"]["status"], "pending")
         for name in ("scope", "preflight", "verify"):
             self.assertEqual(m["stages"][name]["status"], "skipped")
@@ -943,6 +943,11 @@ class MetricsTest(StateCase):
         self.write(p, json.dumps(m))
         self.add()
         self.assertIsNone(self.lines()[0]["risk"]["agent"])
+
+    def test_escalate_accepts_ui_review_and_qa_confirm_stations(self):
+        for station in ("ui_review", "qa_confirm"):
+            r = self.state("escalate", "repo", "m1", "--station", station, "--question", "q")
+            self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_escalate_accepts_precheck_station(self):
         r = self.state("escalate", "repo", "m1", "--station", "precheck", "--question", "q")

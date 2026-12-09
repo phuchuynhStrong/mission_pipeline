@@ -23,6 +23,10 @@ Words: ASD-STE100 (short sentences, one idea each, active voice, no "likely" or 
 2. Find the failures and disagreements with the same rules as the Health screen
    (inbox/lib/health.mjs `failuresOf`): agent and Phuc risk differ; reverted; validate verdict
    `wrong`; 2 or more review fix rounds; Greptile below 4/5. Group them by station and cause.
+   Also read the gate blocks with the Read tool: `~/.claude/pipeline/gate-blocks.jsonl` (one JSON line each
+   time a gate sent a mission back to build: `gate`, `line`, `report`, `fix_request`, `ticket`). Keep the
+   lines in the window. Group them by gate and by what the finding was about (read each `report`). A group of
+   2 or more is a build-step problem: name the plan, implementer or spec rule that let it through.
 
 3. For each group with 2 or more lines, or any revert, find the cause. Read the evidence of each
    line: `trace.mission_file` (events, lanes, review verdicts) and the files in `trace.files_dir`
@@ -88,7 +92,7 @@ Words: ASD-STE100 (short sentences, one idea each, active voice, no "likely" or 
    quotes on the command line.
 
 5. Report to the user in a short list: the window and the number of merges; each group (station,
-   cause, count); each proposal id and title; and which lines should become eval cases (each
+   cause, count); the gate blocks per gate; each proposal id and title; and which lines should become eval cases (each
    disagreement and each revert). Do not create eval cases; Phuc does that by hand. End with
    "Open the Improve screen to approve or reject."
 

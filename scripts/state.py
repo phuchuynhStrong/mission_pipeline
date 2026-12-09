@@ -53,7 +53,7 @@ import fcntl, json, os, sys, argparse, datetime, tempfile, secrets, time
 
 ROOT = os.environ.get("PIPELINE_HOME") or os.path.join(os.path.expanduser("~"), ".claude", "pipeline")
 STAGES = ["read", "validate", "scope", "spec", "plan", "preflight", "worktree", "build", "review", "verify", "pr",
-          "precheck", "handoff", "qa"]
+          "precheck", "ui_review", "handoff", "qa"]
 # Stage statuses: pending active waiting_user done failed skipped. `skipped` = not part of this mission's flow.
 # Mission counters and their limits (design 5.8). `gate:<stage>:<round>` uses the limit of `gate`.
 LIMITS = {"fix_review": 2, "fix_verify": 2, "spec_returns": 1, "preflight_reruns": 1, "tier_raises": 1, "gate": 1}
@@ -174,6 +174,7 @@ def cmd_new(a):
             "pr": {"status": "pending", "number": 0, "url": "", "greptile": "", "worker": ""},
             # after Greptile (SKILL.md 8b) and after the merge: dev precheck, owner page + risk gate, QA draft
             "precheck": {"status": "pending", "worker": "", "path": "", "gate": "", "post": ""},
+            "ui_review": {"status": "pending", "worker": "", "path": "", "verdict": ""},
             "handoff": {"status": "pending", "worker": "", "path": "", "risk": "", "score": ""},
             "qa": {"status": "pending", "worker": "", "path": ""},
         },
@@ -675,7 +676,7 @@ def cmd_file(a):
     print(p)
 
 
-STATIONS = ["review", "greptile", "implementer_failed", "escalation", "validate", "risk_gate", "question", "precheck"]
+STATIONS = ["review", "greptile", "implementer_failed", "escalation", "validate", "risk_gate", "question", "precheck", "ui_review", "qa_confirm"]
 CLOSABLE = ("open", "delivery_failed")
 PENDING = ("open", "sending", "delivery_failed")  # escalate reuses (open, no answer) or replaces these
 SENDING_STALE_S = 60  # escalate-close also closes a "sending" item not updated for this long
