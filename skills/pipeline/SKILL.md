@@ -41,6 +41,17 @@ released after its last task. `events+="released <role> <handle>"` each time.
 (also for a reused terminal: it is a new Dispatch). In the `set` that accepts a
 `worker_done`, add `settled+=<dispatchId>`. This is how one Run's mail serves every mission.
 
+**Every worker gets a lane.** Right after the `set` that records `dispatches+=<dispatchId>`, run
+`state.py lane <repo-basename> <id> start --dispatch <dispatchId> --role <role> --name '<name>'` (quote the name:
+it has spaces). Role and
+name follow the task title: `reader <angle>`, `senior spec`, `planner plan`, `build task <n>`, `review r<n>`,
+`greptile PR <n>`; any other worker: role = the first word of its task title, name = the rest without the
+mission id. `settled+=` ends the lane by itself. A worker that stops without `worker_done` (an
+`escalation` with `stopReason`): `state.py lane <repo-basename> <id> end --dispatch <dispatchId> --outcome failed`.
+A worker you stop or replace in any other way (closed in Recovery, a new Dispatch for the same
+round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane start` exit 3 = already recorded
+(Recovery): go on; any other non-zero exit is a failure. The factory inbox draws lanes as the mission timeline.
+
 ## Places
 
 | Thing | Where |

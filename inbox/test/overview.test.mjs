@@ -37,16 +37,16 @@ beforeEach(() => {
   resetWorkerCache();
 });
 
-test('done and aborted missions are skipped; stray dirs and bad files too', async () => {
+test('done and aborted missions older than 14 days are skipped; stray dirs and bad files too', async () => {
   put('APP', mission('m1'));
-  put('APP', mission('m2', { stage: 'done' }));
-  put('APP', mission('m3', { stage: 'aborted' }));
+  put('APP', mission('m2', { stage: 'done', updated: '2026-11-20T10:00:00+07:00' }));
+  put('APP', mission('m3', { stage: 'aborted', updated: 'not a date' }));
   put('APP', mission('m4', { stage: 'ready' }));
   writeFileSync(join(home, 'APP', 'bad.json'), '{not json');
   put('files', mission('f1'));
   put('escalations', mission('e1'));
   writeFileSync(join(home, 'coordinator.json'), JSON.stringify({ run_id: 'run_a' }));
-  const o = await overview({ workerList: noWorkers, listItems: noItems });
+  const o = await overview({ workerList: noWorkers, listItems: noItems, now: () => Date.parse('2026-12-09T12:00:00+07:00') });
   assert.deepEqual(o.missions.map((m) => m.id).sort(), ['m1', 'm4']);
   const m1 = o.missions.find((m) => m.id === 'm1');
   assert.equal(m1.repo_slug, 'APP');
@@ -185,4 +185,24 @@ test('empty PIPELINE_HOME gives an empty overview; items come from listItems', a
   assert.deepEqual(o.notices, []);
   assert.deepEqual(o.items, items);
   assert.ok(!Number.isNaN(Date.parse(o.generated)));
+});
+
+test('done and aborted missions of the last 14 days are listed with terminal true; their runs are not asked', async () => {
+  const now = () => Date.parse('2026-12-09T12:00:00+07:00');
+  put('APP', mission('d1', { stage: 'done', run_id: 'run_old', updated: '2026-12-06T10:00:00+07:00' }));
+  const pr = mission('a1', { stage: 'aborted', run_id: 'run_old', updated: '2026-11-26T12:00:00+07:00' });
+  put('APP', pr);
+  const g = mission('o1');
+  g.stages.pr = { status: 'done', number: 3, url: 'https://x/pull/3', greptile: '5/5', worker: '' };
+  put('APP', g);
+  const asked = [];
+  const o = await overview({ workerList: async (r) => { asked.push(r); return []; }, listItems: noItems, now });
+  const by = Object.fromEntries(o.missions.map((m) => [m.id, m]));
+  assert.deepEqual(Object.keys(by).sort(), ['a1', 'd1', 'o1']);
+  assert.equal(by.d1.terminal, true);
+  assert.equal(by.a1.terminal, true);
+  assert.equal(by.o1.terminal, false);
+  assert.equal(by.o1.greptile, '5/5');
+  assert.equal(by.d1.greptile, null);
+  assert.deepEqual(asked, ['run_a']);
 });

@@ -21,6 +21,8 @@
   state.py count <slug> <id> <name>                # counters[name] += 1 -> "<value> <limit|->"; exit 5 over the limit
   state.py escalate <slug> <id> --station S --question Q [--option O]... [--recommendation R] [--detail PATH]
                     [--msg-id M --from-handle H]    # one inbox item in ROOT/escalations/ -> prints its id
+  state.py lane <slug> <id> start --role R --name N [--dispatch D]   # one agent bar on the inbox timeline
+  state.py lane <slug> <id> end (--dispatch D | --role R --name N) [--outcome succeeded|failed]
   state.py escalate-close <slug> <id> [--reason R] [--item ITEM]  # open/delivery_failed items (and "sending" ones
                     # not updated for 60 s) of the mission -> closed; prints count; --item: that one item only
 
@@ -28,7 +30,11 @@
 no open mission lists the Dispatch, 4 when two do; any other non-zero exit is a failure.
 `escalate` prints the id of an open item with no answer of the same mission and station when
 one exists, and writes nothing; a sending/delivery_failed item (or an open one with an answer) of
-that station is closed ("replaced by a new stop") and a new item is written. `escalate-close` exits 4 when an item was locked:
+that station is closed ("replaced by a new stop") and a new item is written. `lane start` exits 3 when the same
+lane (same dispatch, else same role and name) is still open, 2 without --role/--name; `lane end` exits 4
+when no open lane matches.
+`set ... settled+=D` ends the open lane of Dispatch D (outcome succeeded); `done` and `abort` end every open
+lane (outcome closed). A lane event is {"at", "text", "lane": {"phase", "role", "name", "dispatch", "outcome"}}. `escalate-close` exits 4 when an item was locked:
 it prints the count, then one `skipped <item id>` line per locked item.
 
 ROOT is env PIPELINE_HOME when set (not empty), else ~/.claude/pipeline.
@@ -168,8 +174,73 @@ def cmd_new(a):
     print(path_of(a.slug, a.id))
 
 
+def lane_key(lane):
+    d = lane.get("dispatch")
+    return ("d", d) if d else ("rn", lane.get("role"), lane.get("name"))
+
+
+def open_lanes(data):
+    """Open lanes of a mission, oldest first: {key: lane dict of the start event}."""
+    found = {}
+    for e in data.get("events") or []:
+        lane = e.get("lane") if isinstance(e, dict) else None
+        if not isinstance(lane, dict):
+            continue
+        k = lane_key(lane)
+        if lane.get("phase") == "start":
+            found[k] = lane
+        elif lane.get("phase") == "end":
+            found.pop(k, None)
+    return found
+
+
+def lane_event(phase, role, name, dispatch, outcome=None):
+    text = f"lane {phase} {role} {name}" + (f" ({outcome})" if outcome else "")
+    return {"at": now(), "text": text,
+            "lane": {"phase": phase, "role": role, "name": name, "dispatch": dispatch or None, "outcome": outcome}}
+
+
+def end_open_lanes(data, outcome, dispatch=None):
+    """Append an end event for each open lane (only the one of `dispatch` when given). Returns the count."""
+    n = 0
+    for lane in list(open_lanes(data).values()):
+        if dispatch is not None and lane.get("dispatch") != dispatch:
+            continue
+        data.setdefault("events", []).append(lane_event("end", lane.get("role"), lane.get("name"), lane.get("dispatch"), outcome))
+        n += 1
+    return n
+
+
+def cmd_lane(a):
+    data = load(a.slug, a.id)
+    if a.action == "start":
+        if not a.role or not a.name:
+            print("refused: lane start needs --role and --name", file=sys.stderr)
+            sys.exit(2)
+        new = {"role": a.role, "name": a.name, "dispatch": a.dispatch or None}
+        if lane_key(new) in open_lanes(data):
+            print(f"refused: lane already open: {a.role} {a.name}", file=sys.stderr)
+            sys.exit(3)
+        data.setdefault("events", []).append(lane_event("start", a.role, a.name, a.dispatch))
+    else:
+        match = None
+        for lane in open_lanes(data).values():
+            if a.dispatch and lane.get("dispatch") == a.dispatch:
+                match = lane
+            elif not a.dispatch and lane.get("role") == a.role and lane.get("name") == a.name:
+                match = lane
+        if match is None:
+            print("no open lane matches", file=sys.stderr)
+            sys.exit(4)
+        data.setdefault("events", []).append(
+            lane_event("end", match.get("role"), match.get("name"), match.get("dispatch"), a.outcome or "succeeded"))
+    save(a.slug, a.id, data)
+    print(data["events"][-1]["text"])
+
+
 def cmd_set(a):
     data = load(a.slug, a.id)
+    settled_now = []
     for pair in a.pairs:
         if "+=" in pair:
             key, raw = pair.split("+=", 1)
@@ -180,6 +251,8 @@ def cmd_set(a):
                 val = {"at": now(), "text": raw}
             elif key in RAW_LISTS:
                 val = raw
+                if key == "settled":
+                    settled_now.append(raw)
             node[last].append(val)
         elif "=" in pair:
             key, raw = pair.split("=", 1)
@@ -187,6 +260,8 @@ def cmd_set(a):
             node[last] = parse_value(raw)
         else:
             sys.exit(f"bad pair: {pair}")
+    for d in settled_now:
+        end_open_lanes(data, "succeeded", dispatch=d)
     save(a.slug, a.id, data)
     print(f'{data["id"]} stage={data["stage"]} note={data["note"]}')
 
@@ -199,6 +274,7 @@ def cmd_abort(a):
         st = data["stages"].get(name, {})
         if st.get("status") in ("active", "waiting_user"):
             st["status"] = "failed"
+    end_open_lanes(data, "closed")
     data["stage"] = "aborted"
     data["note"] = f"ABORTED: {a.reason}" if a.reason else "ABORTED by user"
     data["events"].append({"at": now(), "text": data["note"]})
@@ -210,6 +286,7 @@ def cmd_done(a):
     data = load(a.slug, a.id)
     if data["stage"] in TERMINAL:
         sys.exit(f'{data["id"]} already {data["stage"]}')
+    end_open_lanes(data, "closed")
     data["stage"] = "done"
     data["note"] = f"DONE: {a.reason}" if a.reason else "DONE by user"
     data["events"].append({"at": now(), "text": data["note"]})
@@ -859,6 +936,9 @@ def main():
     es.add_argument("--msg-id"); es.add_argument("--from-handle"); es.set_defaults(fn=cmd_escalate)
     ec = sub.add_parser("escalate-close"); ec.add_argument("slug"); ec.add_argument("id"); ec.add_argument("--reason")
     ec.add_argument("--item"); ec.set_defaults(fn=cmd_escalate_close)
+    ln = sub.add_parser("lane"); ln.add_argument("slug"); ln.add_argument("id"); ln.add_argument("action", choices=["start", "end"])
+    ln.add_argument("--role"); ln.add_argument("--name"); ln.add_argument("--dispatch")
+    ln.add_argument("--outcome", choices=["succeeded", "failed"]); ln.set_defaults(fn=cmd_lane)
     a = p.parse_args()
     a.fn(a)
 
