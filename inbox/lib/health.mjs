@@ -112,6 +112,8 @@ export function failuresOf(l) {
     out.push({ station: 'validate', cause: r === 'paused' ? 'paused a clear ticket' : r === 'clear' ? 'missed an unclear ticket' : 'verdict wrong, no result recorded' });
   }
   if ((num(l.review_fix_rounds) ?? 0) >= 2) out.push({ station: 'review', cause: '2 or more fix rounds' });
+  const pg = typeof l.precheck_gate === 'string' ? l.precheck_gate : null;
+  if (pg && !['GREEN', 'skipped'].includes(pg)) out.push({ station: 'precheck', cause: 'gate ' + pg });
   const g = greptileScore(l.greptile);
   if (g !== null && g < 0.8) out.push({ station: 'greptile', cause: 'score below 4/5' });
   return out;

@@ -282,8 +282,8 @@ svg.tl .bn { font-size: 10px; fill: var(--text); }
 "use strict";
 (() => {
   // scripts/state.py STAGES, then "ready" (PR open, waiting for merge).
-  const STAGES = ["read", "validate", "scope", "spec", "plan", "preflight", "worktree", "build", "review", "verify", "pr", "ready"];
-  const STATION = { review: "Review", greptile: "Greptile", implementer_failed: "Implementer failed", escalation: "Escalation", validate: "Validate", risk_gate: "Risk gate", question: "Question" };
+  const STAGES = ["read", "validate", "scope", "spec", "plan", "preflight", "worktree", "build", "review", "verify", "pr", "ready", "merged"];
+  const STATION = { review: "Review", greptile: "Greptile", implementer_failed: "Implementer failed", escalation: "Escalation", validate: "Validate", risk_gate: "Risk gate", question: "Question", precheck: "Dev precheck" };
   const DONE_LIMIT = 10;
   // server.mjs RECOVERED_ERROR: the server stopped mid-send, so Orca may have delivered the answer.
   const MAYBE_DELIVERED = "server stopped during send; it may have been delivered";
@@ -616,7 +616,7 @@ svg.tl .bn { font-size: 10px; fill: var(--text); }
     const mt = (l) => { const v = Date.parse(l.merged_at || l.at); return Number.isFinite(v) ? v : 0; };
     const lines = [...(hdata.lines || [])].sort((a, b) => mt(b) - mt(a));
     $("loglines").replaceChildren(lines.length
-      ? h("div", { class: "tw lines" }, h("table", {}, h("thead", {}, h("tr", {}, ["Mission", "Merged", "Open→merge", "Fixes", "Greptile", "Agent risk", "Your risk", "Validate", "Reverted"].map((c) => h("th", {}, c)))),
+      ? h("div", { class: "tw lines" }, h("table", {}, h("thead", {}, h("tr", {}, ["Mission", "Merged", "Open→merge", "Fixes", "Greptile", "Precheck", "Page", "Agent risk", "Your risk", "Validate", "Reverted"].map((c) => h("th", {}, c)))),
           h("tbody", {}, lines.map((l) => {
             let rv;
             if (revertOpen.has(l.id)) {
@@ -637,6 +637,8 @@ svg.tl .bn { font-size: 10px; fill: var(--text); }
               h("td", {}, typeof l.pr_open_to_merge_min === "number" ? dur(l.pr_open_to_merge_min * 60000) : "—"),
               h("td", {}, String(l.review_fix_rounds ?? "—")),
               h("td", {}, str(l.greptile) || "—"),
+              h("td", {}, str(l.precheck_gate) || "—"),
+              h("td", { title: "owner page score (grade.mjs)" }, str(l.handoff_score) || "—"),
               h("td", {}, str(l.risk && l.risk.agent) || "—"),
               h("td", {}, selectFor(l, "risk.phuc", ["Low", "Medium", "High"])),
               h("td", {}, l.validate && l.validate.result ? [str(l.validate.result) + " ", selectFor(l, "validate.phuc_verdict", ["right", "wrong"])] : "—"),
