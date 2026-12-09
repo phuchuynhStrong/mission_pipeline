@@ -26,6 +26,9 @@
   state.py metrics set <line id> risk.phuc=Medium validate.phuc_verdict=right reverted='{"at":..}' | list
   state.py proposal add --title T --why W [--evidence E]... [--target PATH] [--diff PATH] | decide <id> approved|rejected [--note N] | list
   state.py lane <slug> <id> end (--dispatch D | --role R --name N) [--outcome succeeded|failed]
+  state.py epic new <slug> <eid> --run-id R --children a,b [--ticket T --title S --repo P --base-branch B]
+  state.py epic set <slug> <eid> k=v.. | show | path | list [--all] | status | ready | blocked <slug> <eid>
+  state.py epic apply-order <slug> <eid> (<order.json> | --serial)   # exit 3 + one reason line on a bad order
   state.py escalate-close <slug> <id> [--reason R] [--item ITEM]  # open/delivery_failed items (and "sending" ones
                     # not updated for 60 s) of the mission -> closed; prints count; --item: that one item only
 
@@ -52,8 +55,8 @@ attention.reason="<one line>"` when a mission waits on the user; `attention=null
 import fcntl, json, os, sys, argparse, datetime, tempfile, secrets, time
 
 ROOT = os.environ.get("PIPELINE_HOME") or os.path.join(os.path.expanduser("~"), ".claude", "pipeline")
-STAGES = ["read", "validate", "scope", "spec", "plan", "preflight", "worktree", "build", "review", "verify", "pr",
-          "precheck", "ui_review", "handoff", "qa"]
+STAGES = ["read", "validate", "scope", "spec", "plan", "queue", "preflight", "worktree", "recheck", "build", "review", "verify",
+          "pr", "precheck", "ui_review", "handoff", "qa"]  # queue, recheck: epic children only (design 2026-12-10)
 # Stage statuses: pending active waiting_user done failed skipped. `skipped` = not part of this mission's flow.
 # Mission counters and their limits (design 5.8). `gate:<stage>:<round>` uses the limit of `gate`.
 LIMITS = {"fix_review": 2, "fix_verify": 2, "spec_returns": 1, "preflight_reruns": 1, "tier_raises": 1, "gate": 1}
@@ -63,7 +66,8 @@ RAW_LISTS = ("dispatches", "settled")  # Orca ids: append as given, never parse_
 FILES = "files"  # ROOT/files/<slug>/<id>/: per-mission files, not missions
 ESCALATIONS = "escalations"  # ROOT/escalations/<item_id>.json: factory inbox items, not missions
 PROPOSALS = "proposals"  # ROOT/proposals/<id>.json: changes proposed by the weekly summary, not missions
-NOT_SLUGS = (FILES, ESCALATIONS, PROPOSALS)
+EPICS = "epics"  # ROOT/epics/<slug>/<epic id>.json: epic records, not missions
+NOT_SLUGS = (FILES, ESCALATIONS, PROPOSALS, EPICS)
 
 
 def now():
@@ -180,6 +184,13 @@ def cmd_new(a):
         },
         "events": [{"at": now(), "text": "mission created"}],
     }
+    if a.epic:
+        # an epic child: it waits at queue for the order, then for the merges in waits_for (design 6.2)
+        data["epic"] = a.epic
+        data["waits_for"] = []
+        data["merged"] = False
+        data["stages"]["queue"] = {"status": "pending"}
+        data["stages"]["recheck"] = {"status": "pending", "worker": "", "path": "", "verdict": ""}
     if os.path.exists(path_of(a.slug, a.id)):
         sys.exit(f"exists: {path_of(a.slug, a.id)}")
     save(a.slug, a.id, data)
@@ -676,7 +687,8 @@ def cmd_file(a):
     print(p)
 
 
-STATIONS = ["review", "greptile", "implementer_failed", "escalation", "validate", "risk_gate", "question", "precheck", "ui_review", "qa_confirm"]
+STATIONS = ["review", "greptile", "implementer_failed", "escalation", "validate", "risk_gate", "question", "precheck", "ui_review", "qa_confirm",
+            "recheck", "epic_wait"]
 CLOSABLE = ("open", "delivery_failed")
 PENDING = ("open", "sending", "delivery_failed")  # escalate reuses (open, no answer) or replaces these
 SENDING_STALE_S = 60  # escalate-close also closes a "sending" item not updated for this long
@@ -1100,12 +1112,232 @@ def cmd_proposal(a):
                     continue
 
 
+
+# ---------- epics (design docs/superpowers/specs/2026-12-10-epic-missions-design.md) ----------
+# ROOT/epics/<slug>/<epic id>.json. The coordinator reads only exit codes and printed lines.
+PLANNING = ("read", "validate", "scope", "spec", "plan")  # a child at one of these has no plan yet
+
+
+def epic_path(slug, eid):
+    return os.path.join(ROOT, EPICS, slug, f"{eid}.json")
+
+
+def load_epic(slug, eid):
+    try:
+        with open(epic_path(slug, eid)) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        sys.exit(f"no epic: {epic_path(slug, eid)}")
+
+
+def save_epic(slug, eid, data):
+    data["updated"] = now()
+    write_json(epic_path(slug, eid), data)
+
+
+def kid_of(slug, mid):
+    """The child's mission, or None when its file is missing or bad."""
+    try:
+        return load(slug, mid)
+    except (OSError, ValueError):
+        return None
+
+
+def is_merged(m):
+    return bool(m) and m.get("merged") is True
+
+
+def epic_fail(text):
+    print(text, file=sys.stderr)
+    sys.exit(3)
+
+
+def order_waits(epic, kids, raw):
+    """Check an order.json object; return {child: [waits]} or exit 3 with one reason line."""
+    children = epic["children"]
+    if not isinstance(raw, dict):
+        epic_fail("order: not an object")
+    unknown = sorted(k for k in raw if k not in children)
+    if unknown:
+        epic_fail(f"order: unknown child {', '.join(unknown)}")
+    missing = [c for c in children if c not in raw]
+    if missing:
+        epic_fail(f"order: missing child {', '.join(missing)}")
+    waits = {}
+    for c in children:
+        entry = raw[c]
+        w = entry.get("waits_for") if isinstance(entry, dict) else None
+        if not isinstance(w, list) or not all(isinstance(x, str) for x in w):
+            epic_fail(f"order: {c}: waits_for is not a list of ids")
+        w = list(dict.fromkeys(w))
+        for x in w:
+            if x == c:
+                epic_fail(f"order: {c}: self wait")
+            if x not in children:
+                epic_fail(f"order: {c}: unknown wait {x}")
+            if (kids.get(x) or {}).get("stage") == "aborted":
+                epic_fail(f"order: {c}: waits for aborted {x}")
+        m = kids.get(c)
+        if w and m is None:
+            epic_fail(f"order: {c}: no mission file")
+        if w and m["stage"] != "queue":
+            if m["stage"] in TERMINAL:
+                epic_fail(f"order: {c}: is {m['stage']}, cannot wait")
+            if m["stage"] in PLANNING:
+                epic_fail(f"order: {c}: not planned yet, cannot wait")
+            epic_fail(f"order: {c}: already running ({m['stage']}), cannot wait")
+        waits[c] = w
+    # loop check: depth-first over the waits
+    state = {}
+
+    def visit(n, path):
+        if state.get(n) == 1:
+            epic_fail(f"order: loop {' -> '.join(path + [n])}")
+        if state.get(n) == 2:
+            return
+        state[n] = 1
+        for x in waits.get(n, []):
+            visit(x, path + [n])
+        state[n] = 2
+
+    for c in children:
+        visit(c, [])
+    return waits
+
+
+def serial_waits(epic, kids):
+    """Each open child waits for the one before it, in children order. Running (joined) children never wait."""
+    waits, prev = {}, None
+    for c in epic["children"]:
+        m = kids.get(c)
+        if m is None or m.get("stage") == "aborted":
+            continue
+        waits[c] = [prev] if prev and m.get("stage") == "queue" else []
+        prev = c
+    return waits
+
+
+def cmd_epic(a):
+    act = a.action
+    if act == "new":
+        if os.path.exists(epic_path(a.slug, a.eid)):
+            sys.exit(f"exists: {epic_path(a.slug, a.eid)}")
+        children = [c.strip() for c in a.children.split(",") if c.strip()]
+        if not children:
+            sys.exit("no children")
+        data = {
+            "id": a.eid, "ticket": a.ticket or "", "title": a.title or "", "repo": a.repo or "",
+            "repo_slug": a.slug, "base_branch": a.base_branch or "", "run_id": a.run_id,
+            "children": children, "status": "planning",
+            "order": {"path": "", "json_path": "", "dispatch": "", "applied_at": ""},
+            "created": now(), "updated": "", "events": [{"at": now(), "text": "epic created"}],
+        }
+        save_epic(a.slug, a.eid, data)
+        print(epic_path(a.slug, a.eid))
+    elif act == "set":
+        data = load_epic(a.slug, a.eid)
+        for pair in a.pairs:
+            if "+=" in pair:
+                key, raw = pair.split("+=", 1)
+                node, last = walk(data, key)
+                node.setdefault(last, [])
+                node[last].append({"at": now(), "text": raw} if key == "events" else parse_value(raw))
+            elif "=" in pair:
+                key, raw = pair.split("=", 1)
+                node, last = walk(data, key)
+                node[last] = parse_value(raw)
+            else:
+                sys.exit(f"bad pair: {pair}")
+        save_epic(a.slug, a.eid, data)
+        print(f'{data["id"]} status={data["status"]}')
+    elif act == "show":
+        print(json.dumps(load_epic(a.slug, a.eid), indent=2))
+    elif act == "path":
+        print(epic_path(a.slug, a.eid))
+    elif act == "list":
+        base = os.path.join(ROOT, EPICS)
+        for s in sorted(os.listdir(base)) if os.path.isdir(base) else []:
+            d = os.path.join(base, s)
+            if not os.path.isdir(d):
+                continue
+            for name in sorted(os.listdir(d)):
+                if not name.endswith(".json"):
+                    continue
+                try:
+                    with open(os.path.join(d, name)) as f:
+                        e = json.load(f)
+                except (OSError, ValueError):
+                    continue
+                if e.get("status") in ("done", "aborted") and not a.all:
+                    continue
+                print(f'{s}/{e.get("id")}  status={e.get("status")}  children={len(e.get("children") or [])}')
+    elif act == "status":
+        epic = load_epic(a.slug, a.eid)
+        waiting = 0
+        for c in epic["children"]:
+            m = kid_of(a.slug, c)
+            if m is None or m.get("stage") in PLANNING:
+                waiting += 1
+        print("all-planned" if waiting == 0 else f"waiting {waiting}")
+    elif act == "apply-order":
+        epic = load_epic(a.slug, a.eid)
+        kids = {c: kid_of(a.slug, c) for c in epic["children"]}
+        if a.serial:
+            waits = serial_waits(epic, kids)
+        elif a.order:
+            try:
+                with open(a.order) as f:
+                    raw = json.load(f)
+            except (OSError, ValueError) as e:
+                epic_fail(f"order: cannot read {a.order}: {e}")
+            waits = order_waits(epic, kids, raw)
+        else:
+            print("apply-order needs <order.json> or --serial", file=sys.stderr)
+            sys.exit(2)
+        n = 0
+        for c, w in waits.items():
+            m = kids.get(c)
+            if m is None or m.get("stage") in TERMINAL:
+                continue
+            m["waits_for"] = w
+            n += len(w)
+            save(a.slug, c, m)
+        epic["status"] = "building"
+        epic["order"]["applied_at"] = now()
+        epic["order"]["json_path"] = "" if a.serial else os.path.abspath(a.order)
+        epic["events"].append({"at": now(), "text": f"order applied{' (serial)' if a.serial else ''}: {n} waits"})
+        save_epic(a.slug, a.eid, epic)
+        print(f"{n} waits")
+    elif act == "ready":
+        epic = load_epic(a.slug, a.eid)
+        if epic.get("status") != "building":
+            return
+        for c in epic["children"]:
+            m = kid_of(a.slug, c)
+            if not m or m.get("stage") != "queue" or (m.get("stages", {}).get("queue") or {}).get("status") != "active":
+                continue
+            if all(is_merged(kid_of(a.slug, w)) for w in m.get("waits_for") or []):
+                print(c)
+    elif act == "blocked":
+        epic = load_epic(a.slug, a.eid)
+        for c in epic["children"]:
+            m = kid_of(a.slug, c)
+            if not m or m.get("stage") in TERMINAL:
+                continue
+            for w in m.get("waits_for") or []:
+                t = kid_of(a.slug, w)
+                if t is None:
+                    print(f"{c} {w} missing")
+                elif t.get("stage") == "aborted" or (t.get("stage") == "done" and not is_merged(t)):
+                    print(f"{c} {w} {t['stage']}")
+
+
 def main():
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="cmd", required=True)
     n = sub.add_parser("new"); n.add_argument("slug"); n.add_argument("id")
     n.add_argument("--ticket"); n.add_argument("--title"); n.add_argument("--repo"); n.add_argument("--base-branch")
-    n.add_argument("--run-id", required=True); n.add_argument("--kind", choices=["bug", "feature"])
+    n.add_argument("--run-id", required=True); n.add_argument("--kind", choices=["bug", "feature"]); n.add_argument("--epic")
     n.set_defaults(fn=cmd_new)
     s = sub.add_parser("set"); s.add_argument("slug"); s.add_argument("id"); s.add_argument("pairs", nargs="+")
     s.set_defaults(fn=cmd_set)
@@ -1165,6 +1397,17 @@ def main():
     pd = ps.add_parser("decide"); pd.add_argument("pid"); pd.add_argument("decision", choices=["approved", "rejected"]); pd.add_argument("--note")
     ps.add_parser("list")
     pp.set_defaults(fn=cmd_proposal)
+    ep = sub.add_parser("epic"); eps = ep.add_subparsers(dest="action", required=True)
+    en = eps.add_parser("new"); en.add_argument("slug"); en.add_argument("eid"); en.add_argument("--run-id", required=True)
+    en.add_argument("--ticket"); en.add_argument("--title"); en.add_argument("--repo"); en.add_argument("--base-branch")
+    en.add_argument("--children", required=True)
+    es_ = eps.add_parser("set"); es_.add_argument("slug"); es_.add_argument("eid"); es_.add_argument("pairs", nargs="+")
+    for name in ("show", "path", "status", "ready", "blocked"):
+        x = eps.add_parser(name); x.add_argument("slug"); x.add_argument("eid")
+    eps.add_parser("list").add_argument("--all", action="store_true")
+    eo = eps.add_parser("apply-order"); eo.add_argument("slug"); eo.add_argument("eid"); eo.add_argument("order", nargs="?")
+    eo.add_argument("--serial", action="store_true")
+    ep.set_defaults(fn=cmd_epic)
     a = p.parse_args()
     a.fn(a)
 
