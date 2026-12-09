@@ -654,5 +654,38 @@ class GateTest(OpsCase):
         self.write(self.patterns, "not json\n")
         self.assertEqual(self.ops("patterns-repeat").returncode, 3)
 
+
+class FetchBaseTest(OpsCase):
+    def test_fetch_base_gets_a_merge_made_after_the_clone(self):
+        self.mission()
+        other = os.path.join(os.path.dirname(self.repo), "other")
+        git("clone", "-q", self.origin, other)
+        for k, v in (("user.email", "t@t"), ("user.name", "t"), ("commit.gpgsign", "false")):
+            git("-C", other, "config", k, v)
+        self.write(os.path.join(other, "merged.txt"), "x\n")
+        git("-C", other, "add", "merged.txt")
+        git("-C", other, "commit", "-q", "-m", "merged elsewhere")
+        git("-C", other, "push", "-q", "origin", "main")
+        sha = git("-C", other, "rev-parse", "HEAD").stdout.strip()
+        r = self.ops("fetch-base", "app", "m1")
+        self.assertEqual((r.returncode, r.stdout), (0, "origin/main\n"), r.stderr)
+        self.assertEqual(git("-C", self.repo, "merge-base", "--is-ancestor", sha, "origin/main", check=False).returncode, 0)
+
+    def test_fetch_base_missing_branch_fails(self):
+        self.mission()
+        m = json.loads(self.read(os.path.join(self.root, "app", "m1.json")))
+        m["base_branch"] = "no-such-branch"
+        self.write(os.path.join(self.root, "app", "m1.json"), json.dumps(m))
+        r = self.ops("fetch-base", "app", "m1")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(r.stdout, "")
+
+    def test_fetch_base_needs_repo_and_base(self):
+        self.mission()
+        m = json.loads(self.read(os.path.join(self.root, "app", "m1.json")))
+        m["base_branch"] = ""
+        self.write(os.path.join(self.root, "app", "m1.json"), json.dumps(m))
+        self.assertEqual(self.ops("fetch-base", "app", "m1").returncode, 3)
+
 if __name__ == "__main__":
     unittest.main()

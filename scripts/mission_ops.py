@@ -8,6 +8,7 @@
   mission_ops.py owner-repo <repo-path>              # intake: origin URL -> owner/repo
   mission_ops.py move-doc <slug> <id> --to <rel>     # Plan mode Switch: move the spec into <repo>/<rel>
   mission_ops.py push <slug> <id>                    # git push -u origin <branch>, mission branch only
+  mission_ops.py fetch-base <slug> <id>              # git fetch origin <base_branch> in <repo>; prints origin/<base>
   mission_ops.py pr-split <slug> <id> --scope S      # pr-body.md -> pr-title.txt + pr-body-rest.md
   mission_ops.py pr-create <slug> <id>               # gh pr create from those files -> {"number":N,"url":...}
   mission_ops.py pr-comments <slug> <id>             # read only: PR reviews + comments -> <files>/pr-comments.json
@@ -207,6 +208,15 @@ def cmd_push(a, m):
         raise Refused(f"current branch is {cur or '(detached)'}, not {branch}")
     r = git(wt, "push", "-u", "origin", branch)
     sys.stderr.write(r.stderr)
+
+
+def cmd_fetch_base(a, m):
+    """Epic release (design 6.4): the worktree of a child that waited must start from a base that holds the merges."""
+    repo, base = m.get("repo") or "", m.get("base_branch") or ""
+    if not repo or not base:
+        raise Refused("mission has no repo or base_branch")
+    git(repo, "fetch", "origin", base)
+    print(f"origin/{base}")
 
 
 def cmd_pr_split(a, m):
@@ -504,7 +514,7 @@ def main():
     cmds = {}
     for name, fn in (("docs-commit", cmd_docs_commit), ("prep-commit", cmd_prep_commit),
                      ("prep-status", cmd_prep_status), ("remove-old-plan", cmd_remove_old_plan),
-                     ("move-doc", cmd_move_doc), ("push", cmd_push), ("pr-split", cmd_pr_split),
+                     ("move-doc", cmd_move_doc), ("push", cmd_push), ("fetch-base", cmd_fetch_base), ("pr-split", cmd_pr_split),
                      ("pr-create", cmd_pr_create), ("pr-comments", cmd_pr_comments), ("comment-check", cmd_comment_check), ("gate-block", cmd_gate_block),
                      ("ui-changed", cmd_ui_changed), ("confirm-count", cmd_confirm_count), ("gate", cmd_gate), ("freeze-cases", cmd_freeze_cases),
                      ("patterns-add", cmd_patterns_add), ("patterns-escaped", cmd_patterns_escaped),
