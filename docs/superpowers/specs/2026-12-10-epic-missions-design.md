@@ -169,7 +169,7 @@ Body first word:
   `recheck`, options `Run spec again`, `Build as planned`, `Abort mission`). "Run spec again" =
   step 2 for that mission in its worktree path, then the normal flow; no new order run. Accepted
   risk: the new plan can share files with a sibling that is building at that time. The PR shows the
-  conflict and Phuc decides there. `recheck` joins `STATIONS` in state.py and in
+  conflict and Phuc decides there. `recheck` and `epic_wait` (6.6) join `STATIONS` in state.py and in
   `inbox/lib/items.mjs` (the inbox server keeps its own copy of the list).
 
 ### 6.6 Waits and failures
