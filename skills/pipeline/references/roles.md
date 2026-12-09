@@ -171,8 +171,11 @@ worker_done --outcome succeeded --files-modified <csv>.
 
 ## implementer (fix round)
 
-Dispatched by the coordinator after a reviewer `FIX:` verdict, or after the user decides a
-`NEEDS_USER:` finding. `{decisions}` is empty for a `FIX:` round.
+Dispatched by the coordinator when any gate says FIX (reviewer, Greptile, dev precheck, UI/UX
+reviewer, risk gate): the mission goes back to build (SKILL.md step 8c). {review_path} is the fix
+request `fix-request-<n>.md`: line 1 `FIX: <line>`, then `gate:`, `report:` (the gate's report;
+read it in full) and `user:` (Phuc's words, which win over the report). `{decisions}` repeats the
+user text, or is empty.
 
 ```
 Target: worktree {worktree_path}, branch {branch}. Spec: {spec_path}. Plan: {plan_path}.
@@ -301,6 +304,30 @@ Observable acceptance: {post_path} exists; worker_done --outcome succeeded, body
 error line.
 ```
 
+## ui reviewer
+
+The UI/UX gate, after the dev precheck, only when the diff changes UI files. It cares about the
+people who use the screen, not about the code.
+
+```
+Target: worktree {worktree_path}, branch {branch}, base {base_branch}, PR #{pr_number}. Ticket: {TICKET}.
+Spec: {spec_path}. Precheck report: {report_path} (its folder holds autogate.json and shots/marked/;
+empty when there was no precheck). UI files: {ui_files}. Previous UI reviews: {previous_reports}.
+Change: load the field-ux-review skill (~/brain/skills/field-ux-review/SKILL.md) and follow it on the
+changed screens: the marked screenshots, `git diff {base_branch}...HEAD` of the UI files, the ticket
+and its design link, and the sibling screens the skill names. On a later round, first confirm every
+earlier finding is closed. Write the review to {ui_review_path}; each finding has the screen, the user
+it hurts and how, the evidence (screenshot or path:line), and a severity: LOW, FIX (a defect against
+the ticket, the design, the design system or the skill's rules; no decision needed) or DECISION (a
+taste or product call the ticket does not settle). Make no code changes.
+Ownership: only {ui_review_path}. No code changes, no commit, no comment anywhere.
+Observable acceptance, one of:
+- no finding, or only LOW: worker_done --outcome succeeded, body starts `APPROVED`, --report-path {ui_review_path}.
+- FIX findings and no DECISION: worker_done --outcome failed, body starts `FIX: <n> findings — <one line>`,
+  --report-path {ui_review_path}.
+- any DECISION: worker_done --outcome failed, body starts `NEEDS_USER: <one line>`, --report-path {ui_review_path}.
+```
+
 ## owner page
 
 The agent-work-handoff page for Phuc. Its risk level is the risk gate.
@@ -321,16 +348,29 @@ Observable acceptance: {page_path} exists and render.mjs shows no ✗; worker_do
 
 ## qa draft
 
-The tester handoff, written after the merge as a draft. Never published.
+The tester handoff, written after the merge, published as a Claude artifact, with a comment on the
+ticket (Phuc, 2026-12-10: publish and comment need no yes). Open CONFIRM boxes stop it for Phuc.
 
 ```
 Target: worktree {worktree_path}, branch {branch} (merged), PR #{pr_number}. Ticket: {TICKET}.
-Change: load the make-handoff-document skill from this repo (.claude/skills/) and follow it for
-{TICKET}, with two changes: write the page to {qa_path} instead of docs/reports/, and stop
-before step 7 "Publish" (no Artifact call, no review round). Do not post, publish or send it
-anywhere; Phuc sends it.
-Ownership: only {qa_path}. No code changes, no commit.
-Observable acceptance: {qa_path} exists; worker_done --outcome succeeded, --report-path {qa_path}.
+Answers: {answers} (empty on the first run; Phuc's answers to the CONFIRM boxes in finish mode).
+Change: first run (no answers): load the make-handoff-document skill from this repo (.claude/skills/)
+and follow it for {TICKET}, with these changes: write the page to {qa_path} instead of docs/reports/,
+and no review round. Finish mode (answers given): edit only the CONFIRM boxes of {qa_path} with the
+answers; change nothing else.
+Then run `python3 -I {plugin_root}/scripts/mission_ops.py confirm-count {slug} {id}`. Not 0: do not
+publish; finish with body `CONFIRM: <n> — <the open boxes, one short line>`.
+0: publish {qa_path} as the skill's step 7 says (Artifact, action publish, capabilities downloads).
+Write {qa_comment_path} in tester words: one line that the test handoff for this change is ready,
+the artifact link, and one line on what it holds. No file paths, no code words. Run
+`python3 -I {plugin_root}/scripts/mission_ops.py comment-check {slug} {id} --name qa-comment.md` until
+it prints `pass`. Post it: `orca linear comment add {TICKET} --body-file {qa_comment_path} --json`.
+Never edit or delete a comment, never change any other ticket field, never share the artifact (Phuc
+shares it).
+Ownership: {qa_path}, {qa_comment_path}. No code changes, no commit.
+Observable acceptance: worker_done --outcome succeeded, --report-path {qa_path}, body starts
+`PUBLISHED: <artifact url>` or `CONFIRM: <n>`. A publish or post that fails: --outcome failed with the
+error line.
 ```
 
 ## greptile reviewer

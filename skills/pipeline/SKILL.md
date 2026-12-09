@@ -28,8 +28,9 @@ must be able to type into a brainstorm senior's terminal, and only Orca workers 
 | greptile reviewer | claude | opus | high | mission worktree | PR comments via `gh` + code | body `GREPTILE_OK: <score>` or `NEEDS_USER: <score> — <line>` |
 | precheck | claude | opus | medium | mission worktree | ticket + the app (/autogate --no-save-tests) | body `SKIPPED: no app code` or `GATE: <word> — <line>` (`--report-path` report.html) |
 | ticket post | claude | sonnet | medium | mission worktree | precheck autogate.json + marked shots | body `POSTED: <url>` (`--report-path` ticket-post.json) |
+| ui reviewer | claude | opus | medium | mission worktree | marked precheck screens + `git diff` + ticket design (skill field-ux-review) | body `APPROVED`, `FIX: <line>` or `NEEDS_USER: <line>` (`--report-path` ui-review-N.md) |
 | owner page | claude | opus | medium | mission worktree | PR, diff, spec, ticket, precheck report | body `RISK: <Low\|Medium\|High> — <line>`, `--report-path` the page |
-| qa draft | claude | opus | medium | mission worktree | ticket, PR, diff | `--report-path` the draft page (never published) |
+| qa draft | claude | opus | medium | mission worktree | ticket, PR, diff | body `PUBLISHED: <url>` (page published, ticket comment posted) or `CONFIRM: <n>` (not published); `--report-path` the page |
 
 Task-spec templates: `references/roles.md`. Fill every `{placeholder}`; a worker sees only
 its spec.
@@ -70,7 +71,7 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
 | mission text, readings | `<files>/mission.md`, `<files>/readings/<angle>.md` |
 | validate | `<files>/validate.md` (validator), `<files>/validate.html` (its questions page, UNCLEAR only), `<files>/validate-answers.md` (the user's answers, written by you with `state.py file write`) |
 | review reports | `<files>/review.md`, `<files>/review-2.md`, ... (one per round) |
-| precheck, owner page, QA draft | the report.html path the precheck worker gives; `<files>/ticket-comment.md` (`{comment_path}`) and `<files>/ticket-post.json` (`{post_path}`) of the ticket post; `<files>/owner-page.html` (`{page_path}`); `<files>/qa-handoff.html` (`{qa_path}`) |
+| precheck, owner page, QA draft | the report.html path the precheck worker gives; `<files>/ticket-comment.md` (`{comment_path}`) and `<files>/ticket-post.json` (`{post_path}`) of the ticket post; `<files>/owner-page.html` (`{page_path}`); `<files>/qa-handoff.html` (`{qa_path}`) and `<files>/qa-comment.md` (`{qa_comment_path}`), with `{plugin_root}` = `${CLAUDE_PLUGIN_ROOT}`, `{slug}` = `<repo-basename>`, `{id}` = the mission id; `<files>/ui-review-<n>.md` (`{ui_review_path}`); `<files>/fix-request-<n>.md` (step 8c) |
 | PR body, Greptile report | `<files>/pr-body.md` (written by the reviewer), its split `<files>/pr-title.txt` + `<files>/pr-body-rest.md` (`mission_ops.py pr-split`), `<files>/greptile-review.md` |
 | fixes pages | `<files>/review-fixes.html`, `<files>/review-N-fixes.html`, `<files>/greptile-review-fixes.html`: written and opened by the reviewer or greptile reviewer on `NEEDS_USER` (skill illustrating-fix-proposals); you pass the path on, you do not read it |
 | inbox | `<scratchpad>/pipeline/inbox.json`: one per session, shared by every mission, written by `coord.py take --out` on every wake |
@@ -224,14 +225,12 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
    escalate-close <repo-basename> <id> --item <item id> --reason '<why>'` (Waiting: `--item`).
 7. **Review.** When `done == tasks`, start the reviewer in the worktree (round 1; report
    `review.md`), `stages.review.rounds=1`, end the turn. Act on the first word of its body:
-   - `APPROVED` → release the reviewer, `stages.review.status=done`, go to step 8. The reviewer
+   - `APPROVED` → release the reviewer, `stages.review.status=done`, go to step 8 (a PR that is already
+     open: the return path of step 8c). The reviewer
      has written `pr-body.md`; you pass its path on, you do not read it.
-   - `FIX:` → release the reviewer; start a fresh fix-round implementer (roles.md "implementer (fix
-     round)", `--worktree name:<id> --agent claude --model opus --effort low`; the build
-     implementer's terminal is already released), end the turn. On
-     `succeeded` release it and start the reviewer again (round N+1, report `review-N+1.md`,
-     previous reports listed). At most **2 fix rounds**: a third `FIX:` is handled as
-     `NEEDS_USER` with `note="review: 2 fix rounds did not converge"`.
+   - `FIX:` → release the reviewer; **Back to build** (step 8c) with gate `review`, `--report` the
+     review report. After that build the reviewer runs again (round N+1, report `review-N+1.md`,
+     previous reports listed). No round limit: the mission goes back to build until every gate passes.
    - `NEEDS_USER:` → `stages.review.status=waiting_user attention.terminal=<handle>
      attention.reason="<reason>"`, keep the reviewer's terminal, tell the user its handle, the
      one-line reason and the fixes page (the report path with `.md` → `-fixes.html`; the
@@ -241,8 +240,8 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
      `events+="inbox item <item id>"` (the id it prints). The user decides; you do not dispatch a fix unasked. When
      the user gives their decisions (in chat, or relayed by the reviewer as a `status` message),
      release and close the reviewer, set `attention=null` and run `state.py escalate-close
-     <repo-basename> <id> --item <item id> --reason '<why>'`, start a fix-round implementer with the decisions, then
-     re-review as above (this round does not count toward the 2-round cap).
+     <repo-basename> <id> --item <item id> --reason '<why>'`, then **Back to build** (step 8c) with gate
+     `review`, `--report` the review report and `--user-text` their decisions.
 8. **PR.** `stage=pr stages.pr.status=active note="opening PR"`.
    `mission_ops.py push <repo-basename> <id>` (mission branch only); split the body without
    reading it: `mission_ops.py pr-split <repo-basename> <id> --scope <scope>` prints the title
@@ -272,9 +271,8 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
      work: release and close the greptile reviewer's terminal, set `attention=null` and run
      `state.py escalate-close <repo-basename> <id> --item <item id> --reason '<why>'` in the same
      step (an Inbox answer skips the `escalate-close`). Then, on fix:
-     `stages.pr.status=active`, dispatch a fix-round implementer with the Greptile report, on
-     `succeeded` release it and `mission_ops.py push <repo-basename> <id>` (same PR), then
-     `stage=ready stages.pr.status=done`, then step 8b. If the user declines: `stage=ready
+     **Back to build** (step 8c) with gate `greptile`, `--report` the Greptile report and
+     `--user-text` their word. If the user declines: `stage=ready
      stages.pr.status=done`, then step 8b.
    - When the merge watcher wakes you with `MERGED` (the **merged path**): `stage=merged
      note="merged; QA draft"`, `attention=null`, and `state.py escalate-close <repo-basename> <id>
@@ -282,18 +280,26 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
      let it finish (a precheck stopped mid-run leaves the simulator and its run worktree behind) and
      only release it on its `worker_done`. With a ticket, start the qa draft worker (roles.md "qa
      draft", `--worktree name:<id>`, `{qa_path}` = `<files>/qa-handoff.html`),
-     `stages.qa.status=active`; with no ticket, `stages.qa.status=skipped`. End the turn. Run
-     **Finish** (step 9) with `--reason "MERGED into <base>: PR #<n> (<sha>, <mergedAt>)"` once no
-     precheck, owner page or qa draft worker of this mission is active: the qa draft's `worker_done`
-     (any outcome; record `stages.qa.path` or `stages.qa.status=failed`) or an `escalation` from it
-     (`stages.qa.status=failed`) both count as ended. Tell the user the merge and the QA draft path (or
-     that it failed): the draft is never sent; the user sends it. `CLOSED` without merge: `note="PR #<n> closed
+     `stages.qa.status=active`; with no ticket, `stages.qa.status=skipped`. End the turn. On the qa draft's
+     `worker_done`, release it and record `stages.qa.path`:
+     - `PUBLISHED: <url>` → `stages.qa.status=done` `events+="QA handoff published, ticket comment posted"`.
+       Tell the user the url and "open the link → Share → your organization" (the tool cannot share it).
+     - `CONFIRM: <n>` → `stages.qa.status=waiting_user attention.reason="QA handoff: <n> CONFIRM boxes open"`
+       and the inbox item `state.py escalate <repo-basename> <id> --station qa_confirm --question 'QA handoff
+       has <n> open CONFIRM boxes. Answer them, then publish.' --option 'Publish' --option 'Skip publish'
+       --detail <page>`. Their answers (text) or "Publish" → start the qa draft worker again in finish mode
+       (`{answers}` = their text), handle its `worker_done` the same way; "Skip publish" →
+       `stages.qa.status=done`, nothing is published.
+     - `failed` or an `escalation` from it → `stages.qa.status=failed`, tell the user.
+     Run **Finish** (step 9) with `--reason "MERGED into <base>: PR #<n> (<sha>, <mergedAt>)"` once no
+     precheck, UI/UX review, owner page or qa draft worker of this mission is active and the QA stop (if
+     any) is answered. `CLOSED` without merge: `note="PR #<n> closed
      unmerged"`, `attention=null`, and in the same step `state.py escalate-close <repo-basename>
      <id> --reason 'PR #<n> closed unmerged'` (a Greptile item may still be open), tell the user
      and wait for their word. Exit 2 (6 h without a
      result): re-arm the watcher.
-8b. **Precheck, owner page, risk gate** (stage `ready`, one after the other; the merge watcher keeps
-   running). A mission with no ticket skips 1 (autogate needs a ticket) and starts at 2.
+8b. **Precheck, UI/UX review, owner page, risk gate** (stage `ready`, one after the other; the merge
+   watcher keeps running). A mission with no ticket skips 1 (autogate needs a ticket) and starts at 1c.
    1. Start the precheck worker (roles.md "precheck", `--worktree name:<id>`, `{fixes_path}` =
       `<files>/precheck-fixes.diff`), `stages.precheck.status=active note="ready: dev precheck running"`,
       end the turn. On its `worker_done`, release it, then:
@@ -305,7 +311,7 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
         `stages.precheck.post=<url>` `events+="results posted to the ticket"`; `failed` →
         `stages.precheck.post=failed`, a notice with its line; never retry on your own.
       - `SKIPPED` or `GATE: GREEN` → `stages.precheck.status=done stages.precheck.gate=<GREEN or skipped>
-        stages.precheck.path=<report path>`, go to 2.
+        stages.precheck.path=<report path>`, go to 1c.
       - any other gate word, `failed`, or no gate word (use `failed` as the word) →
         `stages.precheck.status=waiting_user stages.precheck.gate=<word> stages.precheck.path=<report path>
         attention.reason="precheck <word>: <line>"` (no `attention.terminal`), tell the user the line,
@@ -314,8 +320,24 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
         --option 'Fix' --option 'Abort mission' --detail <report path>`, then `events+="inbox item <item id>"`.
       - The user's word, in one step: `stages.precheck.status=done attention=null` and `state.py
         escalate-close <repo-basename> <id> --item <item id> --reason '<their word>'` (an Inbox answer
-        skips the `escalate-close`). Then: Continue → 2. Fix (with or without text) → **Late fix** below
-        with the report, the fixes diff and their text. Abort → Abort.
+        skips the `escalate-close`). Then: Continue → 1c. Fix (with or without text) → **Back to build** (step 8c)
+        with gate `precheck`, `--report` the report, `--line 'dev precheck <word>; fixes diff <files>/precheck-fixes.diff'`
+        and `--user-text` their text. Abort → Abort.
+   1c. **UI/UX review** (only when the diff changes UI files; Phuc, 2026-12-10). Run `mission_ops.py
+      ui-changed <repo-basename> <id>`. `no` → `stages.ui_review.status=skipped`, go to 2. `yes` → start
+      roles.md "ui reviewer" (`--worktree name:<id>`, `{report_path}` = the precheck report or empty,
+      `{ui_files}` = the files it printed, `{ui_review_path}` = `<files>/ui-review-<n>.md`, n = 1 + the
+      ui-review files that exist), `stages.ui_review.status=active note="ready: UI/UX review"`, end the turn.
+      On its `worker_done`, release it, record `stages.ui_review.path` and `stages.ui_review.verdict`, then:
+      - `APPROVED` → `stages.ui_review.status=done`, go to 2.
+      - `FIX:` → **Back to build** (step 8c) with gate `ui_review`, `--report` the review.
+      - `NEEDS_USER:` (a taste or product call) → `stages.ui_review.status=waiting_user
+        attention.reason="UI/UX: <line>"`, tell the user the line and the review, and write the inbox item
+        `state.py escalate <repo-basename> <id> --station ui_review --question 'UI/UX review: <line>' --option
+        'Fix' --option 'Accept as is' --detail <review path>`, then `events+="inbox item <item id>"`. Their
+        word: `stages.ui_review.status=done attention=null` and `escalate-close` (skipped for an Inbox
+        answer); "Accept as is" → 2; "Fix" or other text → **Back to build** with gate `ui_review` and
+        `--user-text` their text.
    2. Start the owner page worker (roles.md "owner page", `{page_path}` = `<files>/owner-page.html`,
       `{precheck_path}` = the report or empty), `stages.handoff.status=active note="ready: owner page"`, end
       the turn. On its `worker_done` release it, record `stages.handoff.path=<page>
@@ -330,16 +352,25 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
       owner page, then merge or ask for a fix.' --option 'I will merge' --option 'Fix first' --detail <page>`,
       then `events+="inbox item <item id>"`. The user's word, in one step: `stages.handoff.status=done
       attention=null` and `escalate-close --item` (skipped for an Inbox answer); then "I will merge" →
-      `note="ready: risk <level> reviewed; merge when you like"`; "Fix first" or other text → **Late fix**
-      with their text. You never merge.
-   **Late fix** (a fix after the PR is open): write the request with `state.py file write <repo-basename>
-   <id> fix-request-<n>.md` (`<n>` = `stages.review.rounds` + 1): a first line `FIX: <their text, or
-   "the dev precheck findings">`, then the report path and `<files>/precheck-fixes.diff` when they
-   exist. Then `stage=review stages.review.status=active note="late fix"` and step 7 from "start a fresh
-   fix-round implementer", with `{review_path}` = that file. After the reviewer's `APPROVED`:
-   `mission_ops.py push` (same PR; skip `pr-split` and `pr-create`, the PR exists), `stage=pr
-   stages.pr.status=active`, arm the Greptile delay again, and the flow returns to 8b through Greptile.
-   An implementer `failed` follows step 6's rule. The merge watcher stays armed throughout.
+      `note="ready: risk <level> reviewed; merge when you like"`; "Fix first" or other text → **Back to build**
+      (step 8c) with gate `risk_gate`, `--report` the owner page and `--user-text` their text. You never merge.
+8c. **Back to build** (any gate's FIX: reviewer, Greptile, precheck, UI/UX reviewer, risk gate; Phuc,
+   2026-12-10). In one step:
+   1. `mission_ops.py gate-block <repo-basename> <id> --gate <gate> --line '<the one line>' [--report <path>]
+      [--user-text '<their text>']` writes `<files>/fix-request-<n>.md` and logs the block to
+      `gate-blocks.jsonl` (it prints `{"round": n, "path": ...}`). The log shows which gate stops the build
+      most, so the build step can be improved (`/factory-weekly`).
+   2. `stage=build stages.build.status=active note="back to build: <gate> #<n>"`
+      `events+="back to build: <gate> #<n>"`, `attention=null`.
+   3. Start a fix-round implementer (roles.md "implementer (fix round)", `--worktree name:<id> --agent claude
+      --model opus --effort low`, `{review_path}` = the fix request, `{decisions}` = their text or empty,
+      `{round}` = n). End the turn.
+   On its `succeeded`: release it, `stages.build.status=done`, then step 7 (the reviewer runs again, all
+   earlier reports and fix requests listed as previous reports). After the reviewer's `APPROVED`: no PR yet
+   → step 8. PR open → `mission_ops.py push` (same PR; skip `pr-split` and `pr-create`), `stage=pr
+   stages.pr.status=active`, arm the Greptile delay again; the flow then runs every gate again: Greptile,
+   8b (precheck, ticket post, UI/UX review, owner page, risk gate). There is no round limit. An implementer
+   `failed` follows step 6's rule. The merge watcher stays armed throughout.
 9. **Close.** A `ready` mission stays on the board until its PR is merged. The merge watcher
    normally closes it; whenever the user says a mission is done or asks where missions stand,
    also run for every `pr`/`ready` mission:
@@ -620,7 +651,7 @@ the paths.
 
 - "I'll skim the spec so the implementer prompt is better." → The planner's body line is all you need.
 - "Readings are small, I'll paste them into the senior prompt." → Paths only.
-- "The reviewer found something small, I'll dispatch a fix." → Only a `FIX:` verdict dispatches a fix round. `NEEDS_USER` waits for the user.
+- "The reviewer found something small, I'll dispatch a fix." → Only a `FIX:` verdict sends the mission back to build (step 8c). `NEEDS_USER` waits for the user.
 - "I'll write the PR body myself from the commit list." → The reviewer wrote `pr-body.md`; split it, do not read it.
 - "Greptile flagged a real bug, I'll fix and push." → Notify; the user decides.
 - "Agent tool is quicker for the readers." → No terminal for the user; Orca only.

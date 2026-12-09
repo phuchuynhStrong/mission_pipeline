@@ -283,7 +283,7 @@ svg.tl .bn { font-size: 10px; fill: var(--text); }
 (() => {
   // scripts/state.py STAGES, then "ready" (PR open, waiting for merge).
   const STAGES = ["read", "validate", "scope", "spec", "plan", "preflight", "worktree", "build", "review", "verify", "pr", "ready", "merged"];
-  const STATION = { review: "Review", greptile: "Greptile", implementer_failed: "Implementer failed", escalation: "Escalation", validate: "Validate", risk_gate: "Risk gate", question: "Question", precheck: "Dev precheck" };
+  const STATION = { review: "Review", greptile: "Greptile", implementer_failed: "Implementer failed", escalation: "Escalation", validate: "Validate", risk_gate: "Risk gate", question: "Question", precheck: "Dev precheck", ui_review: "UI/UX review", qa_confirm: "QA handoff CONFIRM" };
   const DONE_LIMIT = 10;
   // server.mjs RECOVERED_ERROR: the server stopped mid-send, so Orca may have delivered the answer.
   const MAYBE_DELIVERED = "server stopped during send; it may have been delivered";

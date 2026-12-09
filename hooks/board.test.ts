@@ -92,10 +92,10 @@ const props = {
 
 test('trackOf returns one status per stage', () => {
   // read, scope, spec, plan, preflight, worktree, build, review, verify, pr; an old mission has no scope, preflight or verify
-  expect(trackOf(sample)).toEqual(['done', 'pending', 'pending', 'waiting_user', 'pending', 'pending', 'pending', 'pending', 'pending', 'pending', 'pending', 'pending', 'pending', 'pending'])
-  expect(trackOf({ ...sample, stages: {} })).toEqual(Array(14).fill('pending'))
-  expect(trackOf({ ...sample, stages: undefined as unknown as Mission['stages'] })).toEqual(Array(14).fill('pending'))
-  expect(trackOf({ ...sample, stages: { ...sample.stages, ready: { status: 'active' } } })).toHaveLength(14)
+  expect(trackOf(sample)).toEqual(['done', 'pending', 'pending', 'waiting_user', 'pending', 'pending', 'pending', 'pending', 'pending', 'pending', 'pending', 'pending', 'pending', 'pending', 'pending'])
+  expect(trackOf({ ...sample, stages: {} })).toEqual(Array(15).fill('pending'))
+  expect(trackOf({ ...sample, stages: undefined as unknown as Mission['stages'] })).toEqual(Array(15).fill('pending'))
+  expect(trackOf({ ...sample, stages: { ...sample.stages, ready: { status: 'active' } } })).toHaveLength(15)
   const skipped = trackOf({ ...sample, stages: { ...sample.stages, scope: { status: 'skipped' }, verify: { status: 'active' } } })
   expect([skipped[2], skipped[9]]).toEqual(['skipped', 'active'])
 })

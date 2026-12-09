@@ -318,7 +318,82 @@ echo '{list_out}'
         self.assertIn("Something went wrong", r.stderr)
 
 
-class CommentCheckTest(OpsCase):
+class GateBlockTest(OpsCase):
+    def test_writes_numbered_requests_and_logs_each_block(self):
+        self.mission()
+        r = self.ops("gate-block", "app", "m1", "--gate", "review", "--line", "2 findings: null check", "--report", "/x/review.md")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        first = json.loads(r.stdout)
+        self.assertEqual(first, {"round": 1, "path": os.path.join(self.files, "fix-request-1.md")})
+        self.assertEqual(self.read(first["path"]), "FIX: 2 findings: null check\ngate: review\nreport: /x/review.md\n")
+        r = self.ops("gate-block", "app", "m1", "--gate", "risk_gate", "--line", "Fix first", "--user-text", "Keep the old label")
+        second = json.loads(r.stdout)
+        self.assertEqual(second["round"], 2)
+        self.assertIn("user: Keep the old label\n", self.read(second["path"]))
+        rows = [json.loads(l) for l in self.read(os.path.join(self.root, "gate-blocks.jsonl")).splitlines()]
+        self.assertEqual([(x["gate"], x["round"], x["ticket"], x["slug"], x["id"]) for x in rows],
+                         [("review", 1, "WBS-1", "app", "m1"), ("risk_gate", 2, "WBS-1", "app", "m1")])
+        self.assertEqual(rows[0]["line"], "2 findings: null check")
+
+    def test_unknown_gate_refused(self):
+        self.mission()
+        r = self.ops("gate-block", "app", "m1", "--gate", "lint", "--line", "x")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse(os.path.exists(os.path.join(self.root, "gate-blocks.jsonl")))
+
+
+class UiChangedTest(OpsCase):
+    def commit(self, files, delete=()):
+        git("-C", self.wt, "checkout", "-q", "-b", "feature/m1-x")
+        for p, text in files.items():
+            self.write(os.path.join(self.wt, p), text)
+            git("-C", self.wt, "add", p)
+        for p in delete:
+            git("-C", self.wt, "rm", "-q", p)
+        git("-C", self.wt, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "x")
+        self.mission()
+
+    def test_widget_folder_import_and_web_files_count(self):
+        self.commit({"lib/a/widgets/row.dart": "class R {}\n", "lib/svc/x.dart": "import 'package:flutter/material.dart';\n",
+                     "web/app.tsx": "x\n", "lib/svc/sync.dart": "import 'dart:io';\n", "docs/n.md": "x\n"})
+        r = self.ops("ui-changed", "app", "m1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), ["yes", "lib/a/widgets/row.dart", "lib/svc/x.dart", "web/app.tsx"])
+
+    def test_no_ui_file(self):
+        self.commit({"lib/svc/sync.dart": "import 'package:flutter/foundation.dart';\n"})
+        self.assertEqual(self.ops("ui-changed", "app", "m1").stdout, "no\n")
+
+    def test_deleted_screen_counts_by_path(self):
+        self.write(os.path.join(self.repo, "lib/screens/old.dart"), "x\n")
+        git("-C", self.repo, "add", "lib/screens/old.dart")
+        git("-C", self.repo, "commit", "-q", "-m", "add")
+        git("-C", self.wt, "checkout", "-q", "--detach", "main")
+        self.commit({}, delete=["lib/screens/old.dart"])
+        self.assertEqual(self.ops("ui-changed", "app", "m1").stdout.splitlines(), ["yes", "lib/screens/old.dart"])
+
+
+class ConfirmCountTest(OpsCase):
+    def test_counts_cf_spans(self):
+        self.mission()
+        self.write(os.path.join(self.files, "qa-handoff.html"),
+                   '<p>a <span class="cf">CONFIRM: tab name</span></p><span class="x cf">CONFIRM: b</span><i class="cfx">no</i>')
+        r = self.ops("confirm-count", "app", "m1")
+        self.assertEqual((r.returncode, r.stdout), (0, "2\n"))
+
+    def test_missing_page_exit3(self):
+        self.mission()
+        self.assertEqual(self.ops("confirm-count", "app", "m1").returncode, 3)
+
+
+class CommentCheckNameTest(OpsCase):
+    def test_other_file_by_name(self):
+        self.mission()
+        self.write(os.path.join(self.files, "qa-comment.md"), "Ready from the pipeline.\n")
+        r = self.ops("comment-check", "app", "m1", "--name", "qa-comment.md")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(self.ops("comment-check", "app", "m1", "--name", "../x.md").returncode, 3)
+
     def check(self, text):
         self.mission()
         if text is not None:

@@ -11,7 +11,10 @@
   mission_ops.py pr-split <slug> <id> --scope S      # pr-body.md -> pr-title.txt + pr-body-rest.md
   mission_ops.py pr-create <slug> <id>               # gh pr create from those files -> {"number":N,"url":...}
   mission_ops.py pr-comments <slug> <id>             # read only: PR reviews + comments -> <files>/pr-comments.json
-  mission_ops.py comment-check <slug> <id>           # <files>/ticket-comment.md: `pass`, or exit 1 with `banned <line>: <word>`
+  mission_ops.py comment-check <slug> <id> [--name F] # <files>/<F> (default ticket-comment.md): `pass`, or exit 1 with `banned <line>: <word>`
+  mission_ops.py gate-block <slug> <id> --gate G --line L [--report P] [--user-text T]  # log the block, write fix-request-<n>.md
+  mission_ops.py ui-changed <slug> <id>              # `yes` + the UI files of the diff, or `no`
+  mission_ops.py confirm-count <slug> <id>           # open CONFIRM boxes in <files>/qa-handoff.html
   mission_ops.py greptile-delay <slug> <id> [--seconds 300]
   mission_ops.py merge-watch <slug> <id> [--interval 300] [--deadline 21600]
   mission_ops.py gate <slug> <id> <read|spec|plan|verify> [--repo key=path ...]
@@ -284,7 +287,9 @@ BANNED = re.compile(r"(?i)(?<![\w-])(orca|pipeline|coordinator|claude|agents?|di
 
 
 def cmd_comment_check(a, m):
-    p = os.path.join(files_dir(a), "ticket-comment.md")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*\.md", a.name):
+        raise Refused(f"bad comment file name {a.name!r}")
+    p = os.path.join(files_dir(a), a.name)
     try:
         with open(p) as f:
             lines = f.read().splitlines()
@@ -293,6 +298,59 @@ def cmd_comment_check(a, m):
     hits = [f"banned {i}: {hit.group(0)}" for i, line in enumerate(lines, 1) for hit in BANNED.finditer(line)]
     print("\n".join(hits) if hits else "pass")
     return 1 if hits else 0
+
+
+GATES = ("review", "greptile", "precheck", "ui_review", "risk_gate")
+GATE_BLOCKS = "gate-blocks.jsonl"  # ROOT/gate-blocks.jsonl: one row per gate FIX, across missions
+
+
+def cmd_gate_block(a, m):
+    """A gate said FIX: write the next fix request for the build and log the block (to improve the build step)."""
+    if a.gate not in GATES:
+        raise Refused(f"gate {a.gate!r} is not one of {list(GATES)}")
+    d = files_dir(a)
+    os.makedirs(d, exist_ok=True)
+    n = 1 + sum(1 for f in os.listdir(d) if re.fullmatch(r"fix-request-\d+\.md", f))
+    p = os.path.join(d, f"fix-request-{n}.md")
+    text = f"FIX: {a.line}\ngate: {a.gate}\n" + (f"report: {a.report}\n" if a.report else "") + \
+        (f"user: {a.user_text}\n" if a.user_text else "")
+    state.write_text(p, text)
+    row = {"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "slug": a.slug, "id": a.id, "ticket": m.get("ticket") or "",
+           "gate": a.gate, "round": n, "line": a.line, "report": a.report or "", "fix_request": p}
+    with open(os.path.join(state.ROOT, GATE_BLOCKS), "a") as f:
+        f.write(json.dumps(row) + "\n")
+    print(json.dumps({"round": n, "path": p}))
+
+
+UI_DIR = re.compile(r"(^|/)(widgets?|screens?|pages?)/")
+UI_IMPORT = re.compile(r"""^\s*import\s+['"]package:flutter/(material|widgets|cupertino)\.dart['"]""", re.M)
+WEB_UI = (".tsx", ".jsx", ".css", ".scss")
+
+
+def cmd_ui_changed(a, m):
+    wt = stage(m, "worktree", "path")
+    if not wt or not m.get("base_branch"):
+        raise Refused("mission has no worktree path or base_branch")
+    names = git(wt, "diff", "--name-only", f"{m['base_branch']}...HEAD").stdout.split()
+    hits = []
+    for p in names:
+        if p.endswith(WEB_UI) or (p.endswith(".dart") and UI_DIR.search(p)):
+            hits.append(p)
+        elif p.endswith(".dart"):
+            r = git(wt, "show", f"HEAD:{p}", check=False)  # a deleted file has no HEAD copy: path rule only
+            if r.returncode == 0 and UI_IMPORT.search(r.stdout):
+                hits.append(p)
+    print("\n".join(["yes", *hits]) if hits else "no")
+
+
+def cmd_confirm_count(a, m):
+    p = os.path.join(files_dir(a), "qa-handoff.html")
+    try:
+        with open(p) as f:
+            html = f.read()
+    except OSError:
+        raise Refused(f"{p}: cannot be read")
+    print(len(re.findall(r"""<span\b[^>]*\bclass=["'](?:[^"']*\s)?cf(?:\s[^"']*)?["']""", html)))
 
 
 def cmd_greptile_delay(a, m):
@@ -447,7 +505,8 @@ def main():
     for name, fn in (("docs-commit", cmd_docs_commit), ("prep-commit", cmd_prep_commit),
                      ("prep-status", cmd_prep_status), ("remove-old-plan", cmd_remove_old_plan),
                      ("move-doc", cmd_move_doc), ("push", cmd_push), ("pr-split", cmd_pr_split),
-                     ("pr-create", cmd_pr_create), ("pr-comments", cmd_pr_comments), ("comment-check", cmd_comment_check), ("gate", cmd_gate), ("freeze-cases", cmd_freeze_cases),
+                     ("pr-create", cmd_pr_create), ("pr-comments", cmd_pr_comments), ("comment-check", cmd_comment_check), ("gate-block", cmd_gate_block),
+                     ("ui-changed", cmd_ui_changed), ("confirm-count", cmd_confirm_count), ("gate", cmd_gate), ("freeze-cases", cmd_freeze_cases),
                      ("patterns-add", cmd_patterns_add), ("patterns-escaped", cmd_patterns_escaped),
                      ("greptile-delay", cmd_greptile_delay), ("merge-watch", cmd_merge_watch)):
         s = sub.add_parser(name)
@@ -457,6 +516,9 @@ def main():
     for name in ("docs-commit", "prep-commit", "pr-split"):
         cmds[name][1].add_argument("--scope", required=True)
     cmds["move-doc"][1].add_argument("--to", required=True)
+    cmds["comment-check"][1].add_argument("--name", default="ticket-comment.md")
+    for flag, req in (("--gate", True), ("--line", True), ("--report", False), ("--user-text", False)):
+        cmds["gate-block"][1].add_argument(flag, required=req)
     cmds["gate"][1].add_argument("stage")
     cmds["gate"][1].add_argument("--repo", action="append")
     cmds["patterns-add"][1].add_argument("--stage", required=True)

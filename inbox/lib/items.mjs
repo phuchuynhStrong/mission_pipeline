@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
-export const STATIONS = ['review', 'greptile', 'implementer_failed', 'escalation', 'validate', 'risk_gate', 'question', 'precheck'];
+export const STATIONS = ['review', 'greptile', 'implementer_failed', 'escalation', 'validate', 'risk_gate', 'question', 'precheck', 'ui_review', 'qa_confirm'];
 const CLAIMABLE = new Set(['open', 'delivery_failed']);
 const STALE_LOCK_MS = 30_000;
 const STUCK_SENDING_MS = 60_000; // a "sending" item older than this is closable (server stopped mid-send)
