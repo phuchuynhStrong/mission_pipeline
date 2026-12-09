@@ -12,6 +12,7 @@ import { getItem, listItems, claimAnswer, recordDelivery, closeItem } from './li
 import { deliver } from './lib/deliver.mjs';
 import { overview, defaultWorkerList } from './lib/overview.mjs';
 import { missionDetail } from './lib/mission.mjs';
+import { health, setMetric, listProposals, decideProposal, evalsDir } from './lib/health.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const INDEX_HTML = path.join(HERE, 'public', 'index.html');
@@ -169,7 +170,7 @@ export async function recoverStuck({ now = Date.now() } = {}) {
 
 // senderHandle: the Orca terminal outside_ask sends go out from; empty means those sends fail at once.
 export async function createServer({ home = defaultHome(), deliverRun, workerList = defaultWorkerList,
-  senderHandle = process.env.ORCA_TERMINAL_HANDLE } = {}) {
+  senderHandle = process.env.ORCA_TERMINAL_HANDLE, evals = evalsDir() } = {}) {
   const hasSender = typeof senderHandle === 'string' && senderHandle.trim() !== '';
   home = path.resolve(home);
   // lib/items.mjs reads PIPELINE_HOME from the environment on every call.
@@ -306,6 +307,36 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
       return sendJson(res, 200, await overview({ workerList, listItems, home }));
     }
     if (method === 'GET' && p === '/api/events') return handleEvents(req, res);
+
+    if (method === 'GET' && p === '/api/health') return sendJson(res, 200, await health({ home, evals }));
+    if (method === 'GET' && p === '/api/proposals') return sendJson(res, 200, { proposals: await listProposals(home) });
+    const ph = /^\/api\/(metrics|proposals)\/([^/]+)\/(set|decide)$/.exec(p);
+    if (ph) {
+      if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+      let pid;
+      try {
+        pid = decodeURIComponent(ph[2]);
+      } catch {
+        return sendJson(res, 404, { error: 'not_found' });
+      }
+      const body = await readBody(req);
+      try {
+        if (ph[1] === 'metrics' && ph[3] === 'set') {
+          if (typeof body.field !== 'string' || !('value' in body)) return sendJson(res, 400, { error: 'field_and_value_required' });
+          return sendJson(res, 200, { line: await setMetric(home, pid, body.field, body.value) });
+        }
+        if (ph[1] === 'proposals' && ph[3] === 'decide') {
+          return sendJson(res, 200, { proposal: await decideProposal(home, pid, body.decision, body.note) });
+        }
+      } catch (err) {
+        if (err?.code === 'NOT_FOUND') return sendJson(res, 404, { error: 'not_found' });
+        if (err?.code === 'BAD_VALUE') return sendJson(res, 400, { error: String(err.message) });
+        if (err?.code === 'NOT_DECIDABLE') return sendJson(res, 409, { reason: 'not_decidable', proposal: err.proposal });
+        if (err?.code === 'LOCKED') return sendJson(res, 409, { reason: 'locked' });
+        throw err;
+      }
+      return sendJson(res, 404, { error: 'not_found' });
+    }
 
     const mm = /^\/api\/missions\/([^/]+)\/([^/]+)$/.exec(p);
     if (mm) {

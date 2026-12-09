@@ -64,3 +64,26 @@ A lane event is a mission event with a `lane` key:
 
 ## Route
 - `GET /api/missions/<slug>/<id>` (token like the other GETs) → 200 missionDetail | 404 | 405 for other methods. No local file is served; artifact paths are text.
+
+## Metrics log (phase 2) — plan: inbox/PLAN-phase2.md
+- File: `<PIPELINE_HOME>/metrics.jsonl`, append-only. Writers: `state.py metrics add|set` and the server (`set` rows only).
+- Line row (written by `state.py metrics add <slug> <id> --merged-at --merge-sha [--pr-created-at]` in Finish step 5):
+  `{"kind":"line","id":"<YYYYMMDDTHHMMSS>-<mission id>","at",mission:{repo_slug,id,ticket,title},pr:{number,url},merged_at,merge_sha,pr_created_at,pr_open_to_merge_min,wall_minutes,agent_minutes (closed lanes),review_fix_rounds (counters.fix_review),greptile,validate:{result,phuc_verdict},risk:{agent,phuc},reverted,tokens,trace:{mission_file,files_dir}}`.
+  The same mission and merge_sha again prints the existing id and writes nothing.
+- Set row: `{"kind":"set","id":<line id>,"at","field","value"}`. Fields and values (both writers check them):
+  `risk.agent`, `risk.phuc`: Low|Medium|High|null · `validate.result`: clear|paused|null · `validate.phuc_verdict`: right|wrong|null ·
+  `reverted`: {at, sha, note} or null · `tokens`: integer ≥ 0 or null. Readers fold rows in file order and skip bad rows.
+
+## Proposals
+- `<PIPELINE_HOME>/proposals/<id>.json`: `{id, created, updated, title, why, evidence:[line ids], target, diff_path, status: needs_review|approved|rejected, decision:{at, note}|null}`.
+- Written by `state.py proposal add` (from `/factory-weekly`, started by hand). Decided once: `state.py proposal decide` or the page. Approving records the decision only.
+
+## inbox/lib/health.mjs
+- `readMetrics(home) → lines` (oldest first), `setMetric(home, id, field, value) → line` (NOT_FOUND / BAD_VALUE), `failuresOf(line) → [{station, cause}]`,
+  `summarize(lines, nowMs) → {n, total, enough (n ≥ 20), window_days: 30, strip:[{key,label,value|null,unit,detail,series}], failures:[{station,cause,count,line_ids,last}]}`,
+  `readEvals(dir = EVALS_DIR or ~/brain/evals) → [{name, runs:[{run,passed,total,pct}]}]` (newest run first; a run's score is its last "X/Y = N%"),
+  `listProposals(home)`, `decideProposal(home, id, decision, note)` (NOT_FOUND / NOT_DECIDABLE / BAD_VALUE), `health({home, evals, now}) → {lines (newest first), summary, evals}`.
+
+## Routes (phase 2)
+- `GET /api/health`, `GET /api/proposals` (token like other GETs).
+- `POST /api/metrics/<id>/set {field, value}` → 200 {line} | 400 | 404. `POST /api/proposals/<id>/decide {decision, note}` → 200 {proposal} | 400 | 404 | 409.

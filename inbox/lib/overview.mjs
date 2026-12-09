@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 const TERMINAL = ['done', 'aborted']; // scripts/state.py TERMINAL
-const NOT_MISSION_DIRS = new Set(['files', 'escalations']); // state.py FILES; inbox items folder
+const NOT_MISSION_DIRS = new Set(['files', 'escalations', 'proposals']); // state.py NOT_SLUGS
 const CACHE_MS = 5000;
 export const RECENT_MS = 14 * 24 * 60 * 60 * 1000; // done/aborted missions stay listed this long after their last update
 

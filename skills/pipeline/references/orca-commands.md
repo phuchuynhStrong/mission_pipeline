@@ -21,6 +21,7 @@ python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py note show                 # pe
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py handled open              # started, not answered -> Recovery
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py heartbeat --terminal $ORCA_TERMINAL_HANDLE   # Binding step 8, then one wake (below)
 # every worker-start below also carries --run <shared>; record result.dispatchId with dispatches+=
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py metrics add <slug> <id> --merged-at <mergedAt> --merge-sha <oid> --pr-created-at <createdAt>   # Finish step 5, merged PRs only; same merge again = same id
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py lane <slug> <id> start --dispatch <dispatchId> --role <role> --name '<name>'   # after every dispatches+= (SKILL.md "Every worker gets a lane"); exit 3 = already recorded
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py lane <slug> <id> end --dispatch <dispatchId> --outcome failed   # worker stopped without worker_done, or stopped/replaced by you; settled+= ends the others
 

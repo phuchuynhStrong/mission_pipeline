@@ -862,5 +862,140 @@ class LaneTest(StateCase):
         r = self.state("lane", "repo", "old", "start", "--role", "reader", "--name", "x")
         self.assertEqual(r.returncode, 0, r.stderr)
 
+
+class MetricsTest(StateCase):
+    def setUp(self):
+        super().setUp()
+        self.state("new", "repo", "m1", "--run-id", "run_a", "--ticket", "WBS-1", "--title", "t")
+        p = os.path.join(self.root, "repo", "m1.json")
+        m = json.loads(self.read(p))
+        m["created"] = "2026-12-08T10:00:00+07:00"
+        m["counters"] = {"fix_review": 2}
+        m["stages"]["pr"].update({"number": 7, "url": "https://x/pull/7", "greptile": "4/5"})
+        m["events"] += [
+            {"at": "2026-12-08T10:10:00+07:00", "text": "s", "lane": {"phase": "start", "role": "build", "name": "task 1", "dispatch": "c1"}},
+            {"at": "2026-12-08T10:40:00+07:00", "text": "e", "lane": {"phase": "end", "role": "build", "name": "task 1", "dispatch": "c1", "outcome": "succeeded"}},
+            {"at": "2026-12-08T10:20:00+07:00", "text": "s", "lane": {"phase": "start", "role": "review", "name": "r1", "dispatch": None}},
+            {"at": "2026-12-08T10:30:00+07:00", "text": "e", "lane": {"phase": "end", "role": "review", "name": "r1", "dispatch": None, "outcome": "succeeded"}},
+        ]
+        self.write(p, json.dumps(m))
+        self.metrics = os.path.join(self.root, "metrics.jsonl")
+
+    def add(self, sha="abc"):
+        return self.state("metrics", "add", "repo", "m1", "--merged-at", "2026-12-08T14:00:00+07:00",
+                          "--merge-sha", sha, "--pr-created-at", "2026-12-08T12:30:00+07:00")
+
+    def lines(self):
+        r = self.state("metrics", "list")
+        return [json.loads(x) for x in r.stdout.splitlines()]
+
+    def test_add_computes_fields(self):
+        r = self.add()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        [line] = self.lines()
+        self.assertEqual(line["id"], r.stdout.strip())
+        self.assertEqual(line["mission"], {"repo_slug": "repo", "id": "m1", "ticket": "WBS-1", "title": "t"})
+        self.assertEqual(line["pr"], {"number": 7, "url": "https://x/pull/7"})
+        self.assertEqual(line["pr_open_to_merge_min"], 90.0)
+        self.assertEqual(line["wall_minutes"], 240.0)
+        self.assertEqual(line["agent_minutes"], 40.0)
+        self.assertEqual(line["review_fix_rounds"], 2)
+        self.assertEqual(line["greptile"], "4/5")
+        self.assertEqual(line["risk"], {"agent": None, "phuc": None})
+        self.assertIsNone(line["reverted"])
+
+    def test_add_twice_same_merge_writes_once(self):
+        first = self.add().stdout
+        second = self.add().stdout
+        self.assertEqual(first, second)
+        self.assertEqual(len(self.read(self.metrics).splitlines()), 1)
+
+    def test_add_without_pr_created_at(self):
+        r = self.state("metrics", "add", "repo", "m1", "--merged-at", "2026-12-08T14:00:00+07:00", "--merge-sha", "s")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIsNone(self.lines()[0]["pr_open_to_merge_min"])
+
+    def test_add_unknown_mission_exit3(self):
+        r = self.state("metrics", "add", "repo", "nope", "--merged-at", "x", "--merge-sha", "s")
+        self.assertEqual(r.returncode, 3)
+
+    def test_set_hand_fields_and_fold(self):
+        lid = self.add().stdout.strip()
+        r = self.state("metrics", "set", lid, "risk.phuc=Medium", "validate.phuc_verdict=right",
+                       'reverted={"at": "2026-12-09", "sha": "def"}', "tokens=1200")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        line = self.lines()[0]
+        self.assertEqual(line["risk"]["phuc"], "Medium")
+        self.assertEqual(line["validate"]["phuc_verdict"], "right")
+        self.assertEqual(line["reverted"], {"at": "2026-12-09", "sha": "def"})
+        self.assertEqual(line["tokens"], 1200)
+        self.state("metrics", "set", lid, "risk.phuc=null")
+        self.assertIsNone(self.lines()[0]["risk"]["phuc"])
+
+    def test_set_refuses_bad_field_value_or_line(self):
+        lid = self.add().stdout.strip()
+        self.assertEqual(self.state("metrics", "set", lid, "risk.phuc=Huge").returncode, 3)
+        self.assertEqual(self.state("metrics", "set", lid, "greptile=5/5").returncode, 3)
+        self.assertEqual(self.state("metrics", "set", lid, "tokens=-1").returncode, 3)
+        self.assertEqual(self.state("metrics", "set", "nope", "risk.phuc=Low").returncode, 3)
+        self.assertEqual(len(self.read(self.metrics).splitlines()), 1)
+
+    def test_bad_rows_are_skipped(self):
+        lid = self.add().stdout.strip()
+        with open(self.metrics, "a") as f:
+            f.write("{not json\n[1]\n" + json.dumps({"kind": "set", "id": lid, "field": "greptile", "value": "x"}) + "\n")
+            f.write(json.dumps({"kind": "set", "id": [lid], "field": "risk.phuc", "value": "Low"}) + "\n")
+            f.write(json.dumps({"kind": "set", "id": lid, "field": ["risk.phuc"], "value": "Low"}) + "\n")
+        r = self.state("metrics", "list")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        line = json.loads(r.stdout)
+        self.assertEqual((line["greptile"], line["risk"]["phuc"]), ("4/5", None))
+
+    def test_line_id_has_slug_and_bare_greptile_number_becomes_n_of_5(self):
+        p = os.path.join(self.root, "repo", "m1.json")
+        m = json.loads(self.read(p))
+        m["stages"]["pr"]["greptile"] = 4
+        self.write(p, json.dumps(m))
+        lid = self.add().stdout.strip()
+        self.assertTrue(lid.endswith("-repo-m1"), lid)
+        self.assertEqual(self.lines()[0]["greptile"], "4/5")
+
+    def test_reverted_needs_at(self):
+        lid = self.add().stdout.strip()
+        self.assertEqual(self.state("metrics", "set", lid, "reverted={}").returncode, 3)
+
+    def test_metrics_and_proposals_are_not_missions(self):
+        self.add()
+        self.state("proposal", "add", "--title", "t", "--why", "w")
+        r = self.state("list", "--all")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("proposals", r.stdout)
+
+
+class ProposalTest(StateCase):
+    def test_add_list_decide(self):
+        r = self.state("proposal", "add", "--title", "Risk agent: shared widget", "--why", "3 disagreements",
+                       "--evidence", "line-1", "--evidence", "line-2", "--target", "/x/SKILL.md")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        pid = r.stdout.strip()
+        [p] = [json.loads(x) for x in self.state("proposal", "list").stdout.splitlines()]
+        self.assertEqual((p["id"], p["status"], p["evidence"], p["target"]), (pid, "needs_review", ["line-1", "line-2"], "/x/SKILL.md"))
+        d = self.state("proposal", "decide", pid, "approved", "--note", "ok")
+        self.assertEqual((d.returncode, d.stdout.strip()), (0, "approved"))
+        p = json.loads(self.state("proposal", "list").stdout)
+        self.assertEqual(p["decision"]["note"], "ok")
+        self.assertEqual(self.state("proposal", "decide", pid, "rejected").returncode, 4)
+        self.assertEqual(self.state("proposal", "decide", "../x", "rejected").returncode, 3)
+
+    def test_decide_locked_or_null_file(self):
+        pid = self.state("proposal", "add", "--title", "t", "--why", "w").stdout.strip()
+        lock = os.path.join(self.root, "proposals", pid + ".lock")
+        self.write(lock, "")
+        self.assertEqual(self.state("proposal", "decide", pid, "approved").returncode, 4)
+        os.remove(lock)
+        self.write(os.path.join(self.root, "proposals", "nul.json"), "null")
+        self.assertEqual(self.state("proposal", "decide", "nul", "approved").returncode, 3)
+        self.assertFalse(os.path.exists(os.path.join(self.root, "proposals", "nul.lock")))
+
 if __name__ == "__main__":
     unittest.main()

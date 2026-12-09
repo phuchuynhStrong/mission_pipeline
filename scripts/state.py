@@ -22,6 +22,9 @@
   state.py escalate <slug> <id> --station S --question Q [--option O]... [--recommendation R] [--detail PATH]
                     [--msg-id M --from-handle H]    # one inbox item in ROOT/escalations/ -> prints its id
   state.py lane <slug> <id> start --role R --name N [--dispatch D]   # one agent bar on the inbox timeline
+  state.py metrics add <slug> <id> --merged-at ISO --merge-sha SHA [--pr-created-at ISO]   # one line in metrics.jsonl
+  state.py metrics set <line id> risk.phuc=Medium validate.phuc_verdict=right reverted='{"at":..}' | list
+  state.py proposal add --title T --why W [--evidence E]... [--target PATH] [--diff PATH] | decide <id> approved|rejected [--note N] | list
   state.py lane <slug> <id> end (--dispatch D | --role R --name N) [--outcome succeeded|failed]
   state.py escalate-close <slug> <id> [--reason R] [--item ITEM]  # open/delivery_failed items (and "sending" ones
                     # not updated for 60 s) of the mission -> closed; prints count; --item: that one item only
@@ -58,7 +61,8 @@ COORD = os.path.join(ROOT, "coordinator.json")  # the coordinator's saved Run, s
 RAW_LISTS = ("dispatches", "settled")  # Orca ids: append as given, never parse_value
 FILES = "files"  # ROOT/files/<slug>/<id>/: per-mission files, not missions
 ESCALATIONS = "escalations"  # ROOT/escalations/<item_id>.json: factory inbox items, not missions
-NOT_SLUGS = (FILES, ESCALATIONS)
+PROPOSALS = "proposals"  # ROOT/proposals/<id>.json: changes proposed by the weekly summary, not missions
+NOT_SLUGS = (FILES, ESCALATIONS, PROPOSALS)
 
 
 def now():
@@ -886,6 +890,204 @@ def cmd_list(a):
                 print(f'{s}/{m["id"]}  stage={m["stage"]}  {m.get("note","")}')
 
 
+
+# ---------- metrics log (phase 2): ROOT/metrics.jsonl, append-only, folded on read ----------
+METRICS = os.path.join(ROOT, "metrics.jsonl")
+# Fields Phuc (or a later station) fills in after the line is written, and their allowed values.
+METRIC_FIELDS = {
+    "risk.agent": ("Low", "Medium", "High", None),
+    "risk.phuc": ("Low", "Medium", "High", None),
+    "validate.result": ("clear", "paused", None),
+    "validate.phuc_verdict": ("right", "wrong", None),
+    "reverted": "object",   # {"at", "sha", "note"} or null
+    "tokens": "int",
+}
+
+
+def ms_of(iso):
+    try:
+        return datetime.datetime.fromisoformat(str(iso).replace("Z", "+00:00")).timestamp() * 1000
+    except ValueError:
+        return None
+
+
+def lane_minutes(events):
+    """Sum of closed lane durations in minutes (same pairing as inbox/lib/mission.mjs lanesFrom)."""
+    open_, total = {}, 0.0
+    for e in events or []:
+        lane = e.get("lane") if isinstance(e, dict) else None
+        if not isinstance(lane, dict):
+            continue
+        k = lane_key(lane)
+        if lane.get("phase") == "start":
+            open_[k] = ms_of(e.get("at"))
+        elif lane.get("phase") == "end" and k in open_:
+            s, t = open_.pop(k), ms_of(e.get("at"))
+            if s is not None and t is not None and t > s:
+                total += (t - s) / 60000
+    return round(total, 1)
+
+
+def greptile_text(g):
+    """Greptile score as "N/5" text: a bare number (set= parses "4" as 4) becomes "4/5"; empty -> None."""
+    if isinstance(g, bool) or g in (None, ""):
+        return None
+    if isinstance(g, (int, float)):
+        return f"{int(g)}/5"
+    return str(g)
+
+
+def read_metrics():
+    """Folded metric lines, oldest first: {id: line}. 'set' rows change one field of a line."""
+    lines = {}
+    if not os.path.exists(METRICS):
+        return lines
+    with open(METRICS) as f:
+        for raw in f:
+            raw = raw.strip()
+            if not raw:
+                continue
+            try:
+                e = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(e, dict):
+                continue
+            lid, field = e.get("id"), e.get("field")
+            if not isinstance(lid, str) or not lid:
+                continue  # same rule as inbox/lib/health.mjs readMetrics
+            if e.get("kind") == "line":
+                lines[lid] = e
+            elif e.get("kind") == "set" and lid in lines and isinstance(field, str) and field in METRIC_FIELDS:
+                node, last = walk(lines[lid], field)
+                node[last] = e.get("value")
+    return lines
+
+
+def check_metric_value(field, value):
+    rule = METRIC_FIELDS.get(field)
+    if rule is None:
+        return False
+    if rule == "object":
+        return value is None or (isinstance(value, dict) and "at" in value and all(k in ("at", "sha", "note") for k in value))
+    if rule == "int":
+        return value is None or (isinstance(value, int) and not isinstance(value, bool) and value >= 0)
+    return value in rule
+
+
+def cmd_metrics(a):
+    if a.action == "add":
+        try:
+            m = load(a.slug, a.id)
+        except (OSError, ValueError):
+            print(f"refused: no readable mission {path_of(a.slug, a.id)}", file=sys.stderr)
+            sys.exit(3)
+        for lid, line in read_metrics().items():
+            mm = line.get("mission") or {}
+            if mm.get("repo_slug") == a.slug and mm.get("id") == a.id and line.get("merge_sha") == a.merge_sha:
+                print(lid)  # already written (Recovery): same id, nothing new
+                return
+        st = m.get("stages") or {}
+        pr = st.get("pr") or {}
+        counters = m.get("counters") or {}
+        merged, opened, created = ms_of(a.merged_at), ms_of(a.pr_created_at) if a.pr_created_at else None, ms_of(m.get("created"))
+        stamp = datetime.datetime.now().strftime("%Y%m%dT%H%M%S")
+        files_dir = os.path.join(ROOT, FILES, a.slug, a.id)
+        line = {
+            "kind": "line", "id": f"{stamp}-{a.slug}-{a.id}", "at": now(),
+            "mission": {"repo_slug": a.slug, "id": a.id, "ticket": m.get("ticket") or None, "title": m.get("title") or ""},
+            "pr": {"number": pr.get("number") or None, "url": pr.get("url") or None},
+            "merged_at": a.merged_at, "merge_sha": a.merge_sha, "pr_created_at": a.pr_created_at or None,
+            "pr_open_to_merge_min": round((merged - opened) / 60000, 1) if merged and opened and merged >= opened else None,
+            "wall_minutes": round((merged - created) / 60000, 1) if merged and created and merged >= created else None,
+            "agent_minutes": lane_minutes(m.get("events")),
+            "review_fix_rounds": int(counters.get("fix_review") or 0),
+            "greptile": greptile_text(pr.get("greptile")),
+            "validate": {"result": None, "phuc_verdict": None},
+            "risk": {"agent": None, "phuc": None},
+            "reverted": None, "tokens": None,
+            "trace": {"mission_file": path_of(a.slug, a.id), "files_dir": files_dir if os.path.isdir(files_dir) else None},
+        }
+        append_text(METRICS, json.dumps(line))
+        print(line["id"])
+    elif a.action == "set":
+        lines = read_metrics()
+        if a.line not in lines:
+            print(f"refused: no metric line {a.line}", file=sys.stderr)
+            sys.exit(3)
+        rows = []
+        for pair in a.pairs:
+            if "=" not in pair:
+                print(f"refused: bad pair {pair}", file=sys.stderr)
+                sys.exit(3)
+            field, raw = pair.split("=", 1)
+            value = parse_value(raw)
+            if not check_metric_value(field, value):
+                print(f"refused: {field} cannot be {raw}", file=sys.stderr)
+                sys.exit(3)
+            rows.append({"kind": "set", "id": a.line, "at": now(), "field": field, "value": value})
+        for r in rows:
+            append_text(METRICS, json.dumps(r))
+        print(len(rows))
+    else:
+        for line in read_metrics().values():
+            print(json.dumps(line))
+
+
+def proposal_path(pid):
+    return os.path.join(ROOT, PROPOSALS, f"{pid}.json")
+
+
+def cmd_proposal(a):
+    if a.action == "add":
+        stamp = datetime.datetime.now().strftime("%Y%m%dT%H%M%S")
+        pid = f"{stamp}-{secrets.token_hex(2)}"
+        p = {"id": pid, "created": now(), "updated": now(), "title": a.title, "why": a.why,
+             "evidence": a.evidence or [], "target": a.target or None, "diff_path": a.diff or None,
+             "status": "needs_review", "decision": None}
+        write_item(proposal_path(pid), p)
+        print(pid)
+    elif a.action == "decide":
+        path = proposal_path(a.pid) if safe_part(a.pid) else None
+        if not path or not os.path.exists(path):
+            print(f"refused: no proposal {a.pid}", file=sys.stderr)
+            sys.exit(3)
+        lock = lock_item(path)  # same <id>.lock as inbox/lib/health.mjs decideProposal
+        if lock is None:
+            print(f"refused: proposal {a.pid} is locked", file=sys.stderr)
+            sys.exit(4)
+        try:
+            try:
+                with open(path) as f:
+                    p = json.load(f)
+            except (OSError, ValueError):
+                p = None
+            if not isinstance(p, dict):
+                print(f"refused: no proposal {a.pid}", file=sys.stderr)
+                sys.exit(3)
+            if p.get("status") != "needs_review":
+                print(f"refused: proposal {a.pid} is {p.get('status')}", file=sys.stderr)
+                sys.exit(4)
+            p["status"], p["updated"] = a.decision, now()
+            p["decision"] = {"at": now(), "note": a.note or None}
+            write_item(path, p)
+        finally:
+            try:
+                os.remove(lock)
+            except OSError:
+                pass
+        print(p["status"])
+    else:
+        d = os.path.join(ROOT, PROPOSALS)
+        for name in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+            if name.endswith(".json"):
+                try:
+                    with open(os.path.join(d, name)) as f:
+                        print(json.dumps(json.load(f)))
+                except (OSError, ValueError):
+                    continue
+
+
 def main():
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -939,6 +1141,18 @@ def main():
     ln = sub.add_parser("lane"); ln.add_argument("slug"); ln.add_argument("id"); ln.add_argument("action", choices=["start", "end"])
     ln.add_argument("--role"); ln.add_argument("--name"); ln.add_argument("--dispatch")
     ln.add_argument("--outcome", choices=["succeeded", "failed"]); ln.set_defaults(fn=cmd_lane)
+    mt = sub.add_parser("metrics"); ms_ = mt.add_subparsers(dest="action", required=True)
+    mad = ms_.add_parser("add"); mad.add_argument("slug"); mad.add_argument("id")
+    mad.add_argument("--merged-at", required=True); mad.add_argument("--merge-sha", required=True); mad.add_argument("--pr-created-at")
+    mse = ms_.add_parser("set"); mse.add_argument("line"); mse.add_argument("pairs", nargs="+")
+    ms_.add_parser("list")
+    mt.set_defaults(fn=cmd_metrics)
+    pp = sub.add_parser("proposal"); ps = pp.add_subparsers(dest="action", required=True)
+    pa = ps.add_parser("add"); pa.add_argument("--title", required=True); pa.add_argument("--why", required=True)
+    pa.add_argument("--evidence", action="append"); pa.add_argument("--target"); pa.add_argument("--diff")
+    pd = ps.add_parser("decide"); pd.add_argument("pid"); pd.add_argument("decision", choices=["approved", "rejected"]); pd.add_argument("--note")
+    ps.add_parser("list")
+    pp.set_defaults(fn=cmd_proposal)
     a = p.parse_args()
     a.fn(a)
 
