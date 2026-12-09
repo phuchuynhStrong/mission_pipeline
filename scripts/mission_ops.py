@@ -11,6 +11,7 @@
   mission_ops.py pr-split <slug> <id> --scope S      # pr-body.md -> pr-title.txt + pr-body-rest.md
   mission_ops.py pr-create <slug> <id>               # gh pr create from those files -> {"number":N,"url":...}
   mission_ops.py pr-comments <slug> <id>             # read only: PR reviews + comments -> <files>/pr-comments.json
+  mission_ops.py comment-check <slug> <id>           # <files>/ticket-comment.md: `pass`, or exit 1 with `banned <line>: <word>`
   mission_ops.py greptile-delay <slug> <id> [--seconds 300]
   mission_ops.py merge-watch <slug> <id> [--interval 300] [--deadline 21600]
   mission_ops.py gate <slug> <id> <read|spec|plan|verify> [--repo key=path ...]
@@ -22,7 +23,7 @@
 
 Each one reads the mission with state.load and touches only its repo, worktree,
 branch and files folder (ROOT/files/<slug>/<id>/). Exit codes: 0 ok, 3 refused or
-bad mission, 2 merge-watch timeout, 1 prep-status not committed or a gate that failed; a failing git/gh step
+bad mission, 2 merge-watch timeout, 1 prep-status not committed, a gate that failed or a comment-check hit; a failing git/gh step
 passes its exit code through with its output on stderr. A gate reads only and writes only its own error file
 `gate-<stage>.md` and the pattern log; `freeze-cases` is the one command here that writes mission state. Never --force, --no-verify or --amend.
 """
@@ -277,6 +278,23 @@ def cmd_pr_comments(a, m):
     print(p + "".join(f" {k}={len(out[k])}" for k, _ in COMMENT_LISTS))
 
 
+# Words of this framework that never go in a ticket comment (memory: no pipeline details in public docs).
+BANNED = re.compile(r"(?i)(?<![\w-])(orca|pipeline|coordinator|claude|agents?|dispatch|autogate|marionette|missions?)(?![\w-])"
+                    r"|~/\.claude|\b(?:run|ctx|term)_[0-9a-f]{6,}|\bag-\d+-[0-9a-f]{4}\b")
+
+
+def cmd_comment_check(a, m):
+    p = os.path.join(files_dir(a), "ticket-comment.md")
+    try:
+        with open(p) as f:
+            lines = f.read().splitlines()
+    except OSError:
+        raise Refused(f"{p}: cannot be read")
+    hits = [f"banned {i}: {hit.group(0)}" for i, line in enumerate(lines, 1) for hit in BANNED.finditer(line)]
+    print("\n".join(hits) if hits else "pass")
+    return 1 if hits else 0
+
+
 def cmd_greptile_delay(a, m):
     n = pr_number(m)
     time.sleep(a.seconds)
@@ -429,7 +447,7 @@ def main():
     for name, fn in (("docs-commit", cmd_docs_commit), ("prep-commit", cmd_prep_commit),
                      ("prep-status", cmd_prep_status), ("remove-old-plan", cmd_remove_old_plan),
                      ("move-doc", cmd_move_doc), ("push", cmd_push), ("pr-split", cmd_pr_split),
-                     ("pr-create", cmd_pr_create), ("pr-comments", cmd_pr_comments), ("gate", cmd_gate), ("freeze-cases", cmd_freeze_cases),
+                     ("pr-create", cmd_pr_create), ("pr-comments", cmd_pr_comments), ("comment-check", cmd_comment_check), ("gate", cmd_gate), ("freeze-cases", cmd_freeze_cases),
                      ("patterns-add", cmd_patterns_add), ("patterns-escaped", cmd_patterns_escaped),
                      ("greptile-delay", cmd_greptile_delay), ("merge-watch", cmd_merge_watch)):
         s = sub.add_parser(name)

@@ -318,6 +318,37 @@ echo '{list_out}'
         self.assertIn("Something went wrong", r.stderr)
 
 
+class CommentCheckTest(OpsCase):
+    def check(self, text):
+        self.mission()
+        if text is not None:
+            self.write(os.path.join(self.files, "ticket-comment.md"), text)
+        return self.ops("comment-check", "app", "m1")
+
+    def test_clean_comment_passes(self):
+        r = self.check("## Dev check results\nThe technician adds an item. Agentic words inside other words are fine.\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, "pass\n")
+
+    def test_each_banned_word_or_id_is_a_hit(self):
+        for bad in ("Orca", "the pipeline", "Claude", "an agent", "agents", "coordinator", "dispatch", "autogate",
+                    "Marionette", "mission", "~/.claude/x", "run_0478ae1b8737", "ctx_f032e69ced96",
+                    "term_032ae455", "ag-15443-54ba"):
+            r = self.check(f"Checked by {bad} today.\n")
+            self.assertEqual(r.returncode, 1, bad)
+            self.assertIn("banned", r.stdout)
+
+    def test_one_line_per_hit_with_the_line_number(self):
+        r = self.check("ok\nOrca and Claude\n")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.stdout.splitlines(), ["banned 2: Orca", "banned 2: Claude"])
+
+    def test_missing_file_exit3(self):
+        r = self.check(None)
+        self.assertEqual(r.returncode, 3)
+        self.assertIn("ticket-comment.md", r.stderr)
+
+
 class PrCommentsTest(OpsCase):
     PAGES = {"reviews": '[[{"id":1}],[{"id":2}]]', "pulls": '[[{"id":3}]]', "issues": '[[]]'}
 

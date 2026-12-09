@@ -173,7 +173,7 @@ def cmd_new(a):
             "verify": {"status": "skipped", "worker": "", "path": "", "verdict": "", "rounds": 0},
             "pr": {"status": "pending", "number": 0, "url": "", "greptile": "", "worker": ""},
             # after Greptile (SKILL.md 8b) and after the merge: dev precheck, owner page + risk gate, QA draft
-            "precheck": {"status": "pending", "worker": "", "path": "", "gate": ""},
+            "precheck": {"status": "pending", "worker": "", "path": "", "gate": "", "post": ""},
             "handoff": {"status": "pending", "worker": "", "path": "", "risk": "", "score": ""},
             "qa": {"status": "pending", "worker": "", "path": ""},
         },

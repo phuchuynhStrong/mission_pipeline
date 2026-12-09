@@ -27,6 +27,7 @@ must be able to type into a brainstorm senior's terminal, and only Orca workers 
 | reviewer | claude | opus | high | mission worktree | spec + plan + `git diff` | body `APPROVED` (+ writes pr-body.md), `FIX: <line>` or `NEEDS_USER: <line>` |
 | greptile reviewer | claude | opus | high | mission worktree | PR comments via `gh` + code | body `GREPTILE_OK: <score>` or `NEEDS_USER: <score> — <line>` |
 | precheck | claude | opus | medium | mission worktree | ticket + the app (/autogate --no-save-tests) | body `SKIPPED: no app code` or `GATE: <word> — <line>` (`--report-path` report.html) |
+| ticket post | claude | sonnet | medium | mission worktree | precheck autogate.json + marked shots | body `POSTED: <url>` (`--report-path` ticket-post.json) |
 | owner page | claude | opus | medium | mission worktree | PR, diff, spec, ticket, precheck report | body `RISK: <Low\|Medium\|High> — <line>`, `--report-path` the page |
 | qa draft | claude | opus | medium | mission worktree | ticket, PR, diff | `--report-path` the draft page (never published) |
 
@@ -69,7 +70,7 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
 | mission text, readings | `<files>/mission.md`, `<files>/readings/<angle>.md` |
 | validate | `<files>/validate.md` (validator), `<files>/validate.html` (its questions page, UNCLEAR only), `<files>/validate-answers.md` (the user's answers, written by you with `state.py file write`) |
 | review reports | `<files>/review.md`, `<files>/review-2.md`, ... (one per round) |
-| precheck, owner page, QA draft | the report.html path the precheck worker gives; `<files>/owner-page.html` (`{page_path}`); `<files>/qa-handoff.html` (`{qa_path}`) |
+| precheck, owner page, QA draft | the report.html path the precheck worker gives; `<files>/ticket-comment.md` (`{comment_path}`) and `<files>/ticket-post.json` (`{post_path}`) of the ticket post; `<files>/owner-page.html` (`{page_path}`); `<files>/qa-handoff.html` (`{qa_path}`) |
 | PR body, Greptile report | `<files>/pr-body.md` (written by the reviewer), its split `<files>/pr-title.txt` + `<files>/pr-body-rest.md` (`mission_ops.py pr-split`), `<files>/greptile-review.md` |
 | fixes pages | `<files>/review-fixes.html`, `<files>/review-N-fixes.html`, `<files>/greptile-review-fixes.html`: written and opened by the reviewer or greptile reviewer on `NEEDS_USER` (skill illustrating-fix-proposals); you pass the path on, you do not read it |
 | inbox | `<scratchpad>/pipeline/inbox.json`: one per session, shared by every mission, written by `coord.py take --out` on every wake |
@@ -296,6 +297,13 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
    1. Start the precheck worker (roles.md "precheck", `--worktree name:<id>`, `{fixes_path}` =
       `<files>/precheck-fixes.diff`), `stages.precheck.status=active note="ready: dev precheck running"`,
       end the turn. On its `worker_done`, release it, then:
+      - **Ticket post (1b)**, in the same step as the gate branch below, for every gate word except `SKIPPED`
+        and only when a report path came back: start roles.md "ticket post" (`{report_path}` = that report,
+        `{comment_path}`, `{post_path}` from Places, `{plugin_root}` = `${CLAUDE_PLUGIN_ROOT}`, `{slug}` =
+        `<repo-basename>`, `{id}` = the mission id) and set `stages.precheck.post=active`. It never blocks:
+        the gate branch goes on at once. On its `worker_done`: release it; `POSTED: <url>` →
+        `stages.precheck.post=<url>` `events+="results posted to the ticket"`; `failed` →
+        `stages.precheck.post=failed`, a notice with its line; never retry on your own.
       - `SKIPPED` or `GATE: GREEN` → `stages.precheck.status=done stages.precheck.gate=<GREEN or skipped>
         stages.precheck.path=<report path>`, go to 2.
       - any other gate word, `failed`, or no gate word (use `failed` as the word) →
