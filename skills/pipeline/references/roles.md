@@ -16,6 +16,12 @@ first and trust its results without re-reading every file (load it with ToolSear
 `select:LSP` if it is not loaded). Use Grep for strings, comments, config, generated code, and
 non-Dart files. Before deleting a symbol or changing a signature, also run Grep to catch string
 and codegen uses.
+Public documents: in anything other people see (PR title and body, commit messages, Linear
+text, specs and plans committed to the repo) write no details of this workflow: no mission ids
+(e.g. wbs-12345; ticket ids like WBS-12345 are fine), no "pipeline", "Orca", "coordinator",
+"worker", "senior", "planner", "reviewer round", "fix round", "Claude", "agent", "dispatch",
+terminal handles or ~/.claude paths. Write as a developer on the team would. Include such
+details only when the user explicitly asks.
 ```
 
 ## reader
@@ -32,12 +38,71 @@ Observable acceptance: the file exists, every section cites file:line, and your 
 carries --report-path {readings_path} --outcome succeeded.
 ```
 
+## validator
+
+Reads the ticket before any design work. Two verdicts, nothing else:
+
+| First word of the body | Meaning | Coordinator does |
+|---|---|---|
+| `CLEAR` | the ticket and the readings answer the 4 questions | starts "senior (auto)" |
+| `UNCLEAR:` | at least one question has no answer in the ticket or the readings | stops; one factory inbox item with the questions page |
+
+```
+Target: {repo}, current worktree. Mission text: {mission_path}. Readings: {readings_paths}.
+Change: decide if the ticket is clear enough to design without the user. Answer 4 questions,
+each from the mission text or a reading (cite the file and line), never from a guess:
+  Q1 What changes: what the user sees or what the code does differently after the work.
+  Q2 Expected result: a worked example, a rule, or a check that says when the work is right.
+  Q3 Scope: which app (Field App 1.0 technicians, Field App 2.0, web, backend) and which area.
+  Q4 Agreement: the ticket and the current code or design do not contradict each other.
+Write {validate_path}: one section per question with "Answered: <answer> (source)" or
+"Missing: <what is missing>". A question the readings answer counts as answered.
+Verdict UNCLEAR only when a question is Missing; a small gap that a reasonable default fills
+is not Missing (name the default in the section instead).
+When UNCLEAR, also write {validate_page}: an HTML page that lists only the Missing questions,
+each with what the readings show and 2 or 3 possible answers with their effect, then your
+recommendation. Follow the CLAUDE.md HTML page checklist. Do not open it.
+Ownership: only {validate_path} and {validate_page}. No code changes.
+Observable acceptance, one of:
+- worker_done --outcome succeeded, body starts `CLEAR`, --report-path {validate_path}.
+- worker_done --outcome succeeded, body starts `UNCLEAR: <n> questions — <one line>`,
+  --report-path {validate_page}.
+```
+
+## senior (auto)
+
+The default spec writer. Nobody types in this terminal.
+
+```
+Target: {repo}, current worktree. Mission text: {mission_path}. Readings: {readings_paths}.
+Validation: {validate_path}. User answers: {answers_path} (empty when the ticket was clear).
+Change: design the solution alone and write the spec to {spec_path} (sections: Goal, Scope and
+non-goals, Current behaviour with citations, Design, Data contract, UI, Edge cases, Test list,
+Assumptions). Where the ticket, the readings and the user answers leave a choice open, pick the
+option a technician using the app would expect, then the smaller code change, and record it
+under Assumptions as one numbered line: "A<n>. <choice> — why: <reason> — source: <ticket,
+reading path:line, user answer, or INFERRED>". Every behaviour the user sees that the ticket
+does not state is an assumption. A default named in {validate_path} is the validator's choice,
+not the user's: cite it as "source: validate.md default", never as a user answer. Only
+{answers_path} holds the user's words. Do not ask anyone; there is no user in this terminal.
+Ownership: only {spec_path}. No code changes.
+Observable acceptance: {spec_path} exists with an Assumptions section (write "none" when
+there are none), worker_done carries --report-path {spec_path} --outcome succeeded.
+```
+
 ## senior
+
+The brainstorm senior: only when the user asks to design with it, or answers a Validate
+stop with "brainstorm".
 
 ```
 Target: {repo}, current worktree. Mission text: {mission_path}. Readings: {readings_paths}.
 Change: design the solution together with the user, who will type in THIS terminal. Open
-with a short summary of what the readings say and the 2 to 3 design options you see. Ask the
+with a short summary of what the readings say and the 2 to 3 design options you see. Draw the
+options as an HTML page with the illustrating-fix-proposals skill, section "Design options
+page" (options first; each with What the user sees / What breaks / Trade-off, its own
+before-after wireframe and flow; recommendation last). Where the skill and the CLAUDE.md
+HTML page checklist differ, the checklist wins. Give the page path in your opening message. Ask the
 user one question at a time. When the user says the design is settled, write the spec to
 {spec_path} (sections: Goal, Scope and non-goals, Current behaviour with citations, Design,
 Data contract, UI, Edge cases, Test list, Open questions). Then ask the user to confirm the
@@ -136,10 +201,16 @@ The verdict word is the contract the coordinator acts on. Three verdicts, nothin
 
 ```
 Target: worktree {worktree_path}, branch {branch}, base {base_branch}. Spec: {spec_path}.
-Plan: {plan_path}. Previous review reports: {previous_reports} (empty on round 1).
+Plan: {plan_path}. Mission text: {mission_path}. Previous review reports: {previous_reports}
+(empty on round 1).
 Change: review `git diff {base_branch}...HEAD` against the spec and the plan. Look for logic
 holes: wiring and ordering bugs, guard mismatches, stale state, edge cases outside the main
-path, spec items not implemented, tests that do not test the decision. On a later round, first
+path, spec items not implemented, tests that do not test the decision. Assumptions check (round 1, and
+again when the spec changed): for each line of the spec's Assumptions section, compare it with
+the mission text and mark it "asked for" (the ticket states it), "not mentioned" (the ticket is
+silent) or "against the ticket" (the ticket says otherwise). Put the table in {review_path}.
+"against the ticket" is a DECISION finding. "not mentioned" is LOW, unless it changes what the
+user sees in a way the ticket's own example contradicts (then DECISION). On a later round, first
 confirm every earlier finding is closed. Run `flutter analyze` and the plan's unit tests
 yourself (generated *.g.dart files are gitignored; run build_runner in a package only when
 analyze reports missing generated code). Write findings to {review_path}; each finding has
@@ -150,7 +221,9 @@ Make no code changes.
 When the verdict is APPROVED, also write {pr_body_path}: line 1 is the PR title
 `#{TICKET} {type}({scope}): <what>` (under 70 characters); then a blank line; then the body
 with sections Summary (plain language, what a technician sees), What changed (per package),
-Review (rounds, LOW items left), Testing (analyze, tests, what was not run). No links to
+Choices made without the ticket (each "not mentioned" assumption, one plain line each; omit the
+section when there are none), Review (rounds, LOW items left), Testing (analyze, tests, what
+was not run). No links to
 Claude sessions.
 Observable acceptance, one of:
 - no finding, or only LOW: worker_done --outcome succeeded, body starts `APPROVED`,

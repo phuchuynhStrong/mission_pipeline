@@ -2,7 +2,10 @@
 
 A Claude Code plugin. It ships the `pipeline` skill, the `/pboard` pane, and the
 mission state script. One mission (a Linear ticket, a feature, a bug) runs through supervised
-Orca workers: read > spec > plan > tree > build > review.
+Orca workers: read > validate > spec > plan > tree > build > review. Validate checks the ticket:
+a clear ticket gets a spec written by the senior alone (its choices listed as Assumptions, which
+the reviewer checks against the ticket); an unclear one stops with one factory inbox item.
+Say "brainstorm" to design the spec with the senior in its terminal instead.
 
 ## Install
 

@@ -52,7 +52,7 @@ attention.reason="<one line>"` when a mission waits on the user; `attention=null
 import fcntl, json, os, sys, argparse, datetime, tempfile, secrets, time
 
 ROOT = os.environ.get("PIPELINE_HOME") or os.path.join(os.path.expanduser("~"), ".claude", "pipeline")
-STAGES = ["read", "scope", "spec", "plan", "preflight", "worktree", "build", "review", "verify", "pr"]
+STAGES = ["read", "validate", "scope", "spec", "plan", "preflight", "worktree", "build", "review", "verify", "pr"]
 # Stage statuses: pending active waiting_user done failed skipped. `skipped` = not part of this mission's flow.
 # Mission counters and their limits (design 5.8). `gate:<stage>:<round>` uses the limit of `gate`.
 LIMITS = {"fix_review": 2, "fix_verify": 2, "spec_returns": 1, "preflight_reruns": 1, "tier_raises": 1, "gate": 1}
@@ -159,6 +159,8 @@ def cmd_new(a):
         "stage": "read", "note": "created", "attention": None,
         "stages": {
             "read": {"status": "pending", "workers": [], "paths": []},
+            # validate: verdict clear | unclear; path = validate.md (SKILL.md step 2b)
+            "validate": {"status": "pending", "worker": "", "path": "", "verdict": ""},
             # scope, preflight and verify stay skipped until the coordinator skill drives them
             "scope": {"status": "skipped", "worker": "", "path": "", "verdict": ""},
             "spec": {"status": "pending", "worker": "", "path": ""},
@@ -1003,7 +1005,8 @@ def cmd_metrics(a):
             "agent_minutes": lane_minutes(m.get("events")),
             "review_fix_rounds": int(counters.get("fix_review") or 0),
             "greptile": greptile_text(pr.get("greptile")),
-            "validate": {"result": None, "phuc_verdict": None},
+            "validate": {"result": {"clear": "clear", "unclear": "paused"}.get((st.get("validate") or {}).get("verdict")),
+                         "phuc_verdict": None},
             "risk": {"agent": None, "phuc": None},
             "reverted": None, "tokens": None,
             "trace": {"mission_file": path_of(a.slug, a.id), "files_dir": files_dir if os.path.isdir(files_dir) else None},

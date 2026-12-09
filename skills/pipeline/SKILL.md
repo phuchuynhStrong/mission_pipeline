@@ -12,14 +12,16 @@ grep or summarise a reading, spec, plan, diff, review report or PR body.** A pat
 
 **REQUIRED SUB-SKILL:** load `orchestration` first and run every Orca command exactly as
 `references/orca-commands.md` spells it. **No Agent-tool subagents in this flow:** the user
-must be able to type into the senior's terminal, and only Orca workers have one.
+must be able to type into a brainstorm senior's terminal, and only Orca workers have one.
 
 ## Roles
 
 | Role | Agent | `--model` | `--effort` | Worktree | Reads | Reports (`worker_done`) |
 |---|---|---|---|---|---|---|
 | reader (1..N) | claude | claude-haiku-5-5 | high | `path:<repo>` (or another exact registered repo) | mission.md | `--report-path` readings file |
-| senior | claude | opus | high | `path:<repo>` | mission.md + readings | `--report-path` spec path |
+| validator | claude | opus | medium | `path:<repo>` | mission.md + readings | body `CLEAR` (`--report-path` validate.md) or `UNCLEAR: <n> questions — <line>` (`--report-path` validate.html) |
+| senior (auto) | claude | opus | high | `path:<repo>` | mission.md + readings + validate.md (+ answers) | `--report-path` spec path (spec has an Assumptions section) |
+| senior (brainstorm) | claude | opus | high | `path:<repo>` | mission.md + readings | `--report-path` spec path, after the user confirms it in its terminal |
 | planner (also plan only) | claude | opus | medium | `path:<repo>` | spec | `--report-path` plan path, body `tasks: N; parallel: yes/no; spec-is-plan: yes/no` |
 | implementer | claude | opus | low | mission worktree | plan (one task) or review report (fix round) | `--outcome`, `--files-modified` |
 | reviewer | claude | opus | high | mission worktree | spec + plan + `git diff` | body `APPROVED` (+ writes pr-body.md), `FIX: <line>` or `NEEDS_USER: <line>` |
@@ -44,7 +46,7 @@ released after its last task. `events+="released <role> <handle>"` each time.
 **Every worker gets a lane.** Right after the `set` that records `dispatches+=<dispatchId>`, run
 `state.py lane <repo-basename> <id> start --dispatch <dispatchId> --role <role> --name '<name>'` (quote the name:
 it has spaces). Role and
-name follow the task title: `reader <angle>`, `senior spec`, `planner plan`, `build task <n>`, `review r<n>`,
+name follow the task title: `reader <angle>`, `validator ticket`, `senior spec`, `planner plan`, `build task <n>`, `review r<n>`,
 `greptile PR <n>`; any other worker: role = the first word of its task title, name = the rest without the
 mission id. `settled+=` ends the lane by itself. A worker that stops without `worker_done` (an
 `escalation` with `stopReason`): `state.py lane <repo-basename> <id> end --dispatch <dispatchId> --outcome failed`.
@@ -62,6 +64,7 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
 | owner/repo | from `mission_ops.py owner-repo <repo>` at intake, stored as `owner_repo`; every `gh` call carries `--repo <owner_repo>` so the cwd never matters |
 | mission files | `~/.claude/pipeline/files/<repo-basename>/<id>/` (`state.py file dir <repo-basename> <id>` prints it; below `<files>`). Every file you write there goes through `state.py file write <repo-basename> <id> <name>` (text on stdin), never the Write or Edit tool |
 | mission text, readings | `<files>/mission.md`, `<files>/readings/<angle>.md` |
+| validate | `<files>/validate.md` (validator), `<files>/validate.html` (its questions page, UNCLEAR only), `<files>/validate-answers.md` (the user's answers, written by you with `state.py file write`) |
 | review reports | `<files>/review.md`, `<files>/review-2.md`, ... (one per round) |
 | PR body, Greptile report | `<files>/pr-body.md` (written by the reviewer), its split `<files>/pr-title.txt` + `<files>/pr-body-rest.md` (`mission_ops.py pr-split`), `<files>/greptile-review.md` |
 | fixes pages | `<files>/review-fixes.html`, `<files>/review-N-fixes.html`, `<files>/greptile-review-fixes.html`: written and opened by the reviewer or greptile reviewer on `NEEDS_USER` (skill illustrating-fix-proposals); you pass the path on, you do not read it |
@@ -141,10 +144,40 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
    all readers in one wave, `--worktree path:<repo>`, and end the turn (Waiting). On
    each `worker_done` record the path and release that reader. Continue when every reader is
    released.
-3. **Spec.** Start the senior with mission + readings paths and the spec destination (`mode=plan`:
-   `<repo>/<prep_dir>/spec.md`). Rename its
-   terminal `senior <id>`. Set `stages.spec.status=waiting_user`, `note="brainstorm with senior"`, `attention.terminal=<h>`, `attention.reason="brainstorm with senior"`, and tell the user `orca terminal switch --terminal <h>`, and end the turn. On `worker_done` record the spec path, set `attention=null`, and close the senior's terminal (release, then `terminal close` on `retained`). `mode=plan` and the
-   spec is outside `<prep_dir>` → Plan mode, Switch.
+2b. **Validate.** `stage=validate stages.validate.status=active note="validating the ticket"`.
+   Start the validator (roles.md "validator", `--worktree path:<repo>`, `{validate_path}` =
+   `<files>/validate.md`, `{validate_page}` = `<files>/validate.html`) and end the turn. On its
+   `worker_done`, release it and act on the first word of its body:
+   - `CLEAR` → `stages.validate.status=done stages.validate.verdict=clear
+     stages.validate.path=<files>/validate.md`, step 3 (auto).
+   - `UNCLEAR:` → `stages.validate.status=waiting_user stages.validate.verdict=unclear
+     note="validate: <n> questions" attention.reason="Ticket unclear: <one line>"` (no
+     `attention.terminal`: no terminal waits), tell the user the one line and the page
+     `<files>/validate.html`, and in the same step write the inbox item: `state.py escalate
+     <repo-basename> <id> --station validate --question 'Ticket unclear: <one line>. Answer the
+     questions on the page, or reply brainstorm to design it with the senior.' --detail
+     <files>/validate.html`, then `events+="inbox item <item id>"`. End the turn.
+   - The user's answer (chat, an ask, or the inbox): `brainstorm` (that word alone) → step 3
+     (brainstorm). Any other text → `state.py file write <repo-basename> <id>
+     validate-answers.md` with the answer text as it is, then step 3 (auto) with `{answers_path}`
+     = that file. Either way set `stages.validate.status=done attention=null` in that step (and
+     `escalate-close --item` when the answer did not come from the inbox).
+   - Any other outcome (failed, no verdict word): `stages.validate.status=failed`, tell the user,
+     wait for their word; "go on" → step 3 (auto) with no answers.
+3. **Spec.** Two ways; **auto is the default**. The spec destination is the same for both
+   (`mode=plan`: `<repo>/<prep_dir>/spec.md`).
+   - **Auto** (after `CLEAR`, after the user's answers, or "go on"): start "senior (auto)" with
+     mission, readings, `{validate_path}` and `{answers_path}` (empty when none),
+     `stage=spec stages.spec.status=active note="spec (auto)"`, end the turn. No attention, no
+     terminal for the user. On `worker_done` record the spec path and release the senior.
+   - **Brainstorm** (only when the user asks for it, at intake or in a Validate answer): start
+     roles.md "senior" (brainstorm). Rename its terminal `senior <id>`. Set
+     `stages.spec.status=waiting_user`, `note="brainstorm with senior"`,
+     `attention.terminal=<h>`, `attention.reason="brainstorm with senior"`, and tell the user
+     `orca terminal switch --terminal <h>`, and end the turn. On `worker_done` record the spec
+     path, set `attention=null`, and close the senior's terminal (release, then `terminal close`
+     on `retained`).
+   Either way: `mode=plan` and the spec is outside `<prep_dir>` → Plan mode, Switch.
 4. **Plan.** Start the planner with the spec path and plan destination (`mode=plan`: roles.md
    "planner (plan only)", destination `<repo>/<prep_dir>/plan.html`, and `stages.plan.plan_only_ran=true` in the `set` that records the receipt), and end the turn. On `worker_done` parse
    the body line into `stages.plan.tasks`, `stages.plan.parallel`; if `spec-is-plan: yes`, the plan
@@ -276,7 +309,7 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
    Tell the user what was left behind: untracked spec/plan files (if step 5 did not remove them), a worktree,
    a branch, an open PR. You delete nothing.
 
-State vocabulary: `stage` is one of `read spec plan worktree build review pr ready done aborted`
+State vocabulary: `stage` is one of `read validate spec plan worktree build review pr ready done aborted`
 (`pr` = PR open, Greptile check running or waiting on the user; `ready` = Greptile done,
 waiting for the merge; `done` and `aborted` are terminal: the board hides them and stops
 auto-opening); every

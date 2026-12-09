@@ -34,6 +34,8 @@ python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py file write <slug> <id> mission
 # readers, senior, planner: the mission's repo, never `current` (the coordinator's own folder)
 orca orchestration worker-start --spec "<spec text>" --task-title "<role> <id>" \
   --worktree path:<repo> --agent claude --model claude-haiku-5-5 --effort high --run <shared> --json   # reader
+orca orchestration worker-start --spec "..." --task-title "validator <id>" \
+  --worktree path:<repo> --agent claude --model opus --effort medium --run <shared> --json
 orca orchestration worker-start --spec "..." --task-title "senior <id>" \
   --worktree path:<repo> --agent claude --model opus --effort high --run <shared> --json
 orca orchestration worker-start --spec "..." --task-title "planner <id>" \
