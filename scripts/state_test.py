@@ -1071,7 +1071,7 @@ class EpicTest(StateCase):
         e = json.loads(self.read(self.epic_path()))
         self.assertEqual(e["children"], ["a", "b", "c"])
         self.assertEqual((e["status"], e["ticket"], e["base_branch"], e["run_id"]), ("planning", "WBS-1", "main", "run_x"))
-        self.assertEqual(e["order"], {"path": "", "json_path": "", "dispatch": "", "applied_at": ""})
+        self.assertEqual(e["order"], {"path": "", "json_path": "", "dispatches": [], "settled": [], "waits": 0, "applied_at": ""})
         r = self.state("epic", "new", "R", "wbs-1", "--run-id", "run_x", "--children", "a")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("exists", r.stderr)
@@ -1114,13 +1114,22 @@ class EpicTest(StateCase):
         self.new_epic()
         self.kid("a")
         self.kid("b", stage="spec")
-        self.assertEqual(self.state("epic", "status", "R", "wbs-1").stdout, "waiting 2\n")  # b planning, c missing
+        self.assertEqual(self.state("epic", "status", "R", "wbs-1").stdout, "missing c\n")
+        self.kid("c", stage="read")
+        self.assertEqual(self.state("epic", "status", "R", "wbs-1").stdout, "waiting 2\n")  # b, c planning
         self.kid("b", stage="aborted")
         self.kid("c", stage="build")  # joined: already running
         self.assertEqual(self.state("epic", "status", "R", "wbs-1").stdout, "all-planned\n")
         self.kid("a", stage="done")
         self.kid("c", stage="aborted")
-        self.assertEqual(self.state("epic", "status", "R", "wbs-1").stdout, "all-closed\n")
+        self.assertEqual(self.state("epic", "status", "R", "wbs-1").stdout, "all-closed merged=0\n")
+        self.kid("a", stage="done", merged=True)
+        self.assertEqual(self.state("epic", "status", "R", "wbs-1").stdout, "all-closed merged=1\n")
+
+    def test_status_missing_child_file(self):
+        self.new_epic("a,b")
+        self.kid("a")
+        self.assertEqual(self.state("epic", "status", "R", "wbs-1").stdout, "missing b\n")
 
     # apply-order
     def test_apply_order_writes_waits(self):
@@ -1165,15 +1174,18 @@ class EpicTest(StateCase):
         self.assert_rejected(o, "loop")
         self.assert_rejected("not an object", "object")
 
-    def test_apply_order_rejects_wait_on_aborted_and_waits_for_joined(self):
+    def test_apply_order_drops_closed_children_and_rejects_waits_for_joined(self):
         self.new_epic()
         self.kid("a", stage="aborted")
         self.kid("b")
         self.kid("c", stage="build")
-        p = self.order({"a": {"waits_for": []}, "b": {"waits_for": ["a"]}, "c": {"waits_for": []}})
+        # a closed child may be missing from the order; a wait on it is dropped with a note
+        p = self.order({"b": {"waits_for": ["a"]}, "c": {"waits_for": []}})
         r = self.state("epic", "apply-order", "R", "wbs-1", p)
-        self.assertEqual(r.returncode, 3)
-        self.assertIn("aborted", r.stderr)
+        self.assertEqual((r.returncode, r.stdout), (0, "0 waits\n"), r.stderr)
+        self.assertIn("dropped wait on closed a", r.stderr)
+        self.assertEqual(self.load_m("b")["waits_for"], [])
+        self.state("epic", "set", "R", "wbs-1", "status=planning")
         p = self.order({"a": {"waits_for": []}, "b": {"waits_for": []}, "c": {"waits_for": ["b"]}})
         r = self.state("epic", "apply-order", "R", "wbs-1", p)
         self.assertEqual(r.returncode, 3)
@@ -1181,6 +1193,28 @@ class EpicTest(StateCase):
         # a joined child may be waited on
         p = self.order({"a": {"waits_for": []}, "b": {"waits_for": ["c"]}, "c": {"waits_for": []}})
         self.assertEqual(self.state("epic", "apply-order", "R", "wbs-1", p).returncode, 0)
+
+    def test_apply_order_again_after_building_changes_nothing(self):
+        self.new_epic()
+        for k in "abc":
+            self.kid(k)
+        p = self.order({"a": {"waits_for": []}, "b": {"waits_for": ["a"]}, "c": {"waits_for": []}})
+        self.state("epic", "apply-order", "R", "wbs-1", p)
+        self.kid("b", stage="build", waits=["a"], queue="done")  # released, building
+        before = self.read(os.path.join(self.root, "R", "b.json"))
+        r = self.state("epic", "apply-order", "R", "wbs-1", p)
+        self.assertEqual((r.returncode, r.stdout), (0, "1 waits\n"), r.stderr)
+        self.assertEqual(self.read(os.path.join(self.root, "R", "b.json")), before)
+
+    def test_owner_finds_the_orderer_on_its_epic(self):
+        self.new_epic()
+        self.state("epic", "set", "R", "wbs-1", "order.dispatches+=dsp_1")
+        r = self.state("owner", "dsp_1")
+        self.assertEqual((r.returncode, r.stdout), (0, "R wbs-1 epic-live\n"))
+        self.state("epic", "set", "R", "wbs-1", "order.settled+=dsp_1")
+        self.assertEqual(self.state("owner", "dsp_1").stdout, "R wbs-1 epic-settled\n")
+        self.state("epic", "set", "R", "wbs-1", "status=done")
+        self.assertEqual(self.state("owner", "dsp_1").returncode, 3)
 
     def test_apply_order_serial(self):
         self.new_epic("a,b,c,d")
@@ -1207,6 +1241,8 @@ class EpicTest(StateCase):
         self.assertEqual(self.state("epic", "ready", "R", "wbs-1").stdout, "b\n")
         self.kid("a", stage="done", merged=False, queue="done")
         self.assertEqual(self.state("epic", "ready", "R", "wbs-1").stdout, "")
+        self.kid("a", stage="merged", merged=False, queue="done")  # joined at merged: still a merge
+        self.assertEqual(self.state("epic", "ready", "R", "wbs-1").stdout, "b\n")
 
     def test_ready_skips_kids_already_released(self):
         self.new_epic("a,b")
@@ -1224,6 +1260,18 @@ class EpicTest(StateCase):
         self.assertEqual(self.state("epic", "blocked", "R", "wbs-1").stdout, "c a aborted\nc b done\n")
         self.kid("b", stage="done", merged=True)
         self.assertEqual(self.state("epic", "blocked", "R", "wbs-1").stdout, "c a aborted\n")
+
+    def test_blocked_skips_merged_and_released_and_reports_closed_pr(self):
+        self.new_epic()
+        self.kid("a", stage="aborted", merged=True)  # merged, then aborted at QA: still a merge
+        self.kid("b", stage="build", waits=["x"], queue="done")  # released: never blocked
+        self.kid("c", waits=["a"])
+        self.set_building()
+        self.assertEqual(self.state("epic", "blocked", "R", "wbs-1").stdout, "")
+        self.kid("a", stage="ready")
+        m = self.load_m("a"); m["pr_closed"] = True
+        self.write(os.path.join(self.root, "R", "a.json"), json.dumps(m))
+        self.assertEqual(self.state("epic", "blocked", "R", "wbs-1").stdout, "c a pr-closed\n")
 
 if __name__ == "__main__":
     unittest.main()

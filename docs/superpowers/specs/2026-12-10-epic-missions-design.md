@@ -264,3 +264,20 @@ Wireframes: projects/software-factory/epic-dashboard-options.html (option B).
 - UNKNOWN: whether `orca worktree create --base-branch` fetches the remote first. If it does not,
   step 5 for a released child must fetch first, or the worktree misses the merge (anti-goal 2).
   Check before building 6.4.
+
+## 10. Changes after the branch review (2026-12-10)
+
+- The orderer's Dispatch belongs to the epic (`order.dispatches`, `order.settled`); `state.py owner`
+  prints `<slug> <eid> epic-live|epic-settled`. Finish or Abort of a child never stops it.
+- A child closed while the order runs is left out of the orderer's list; `apply-order` drops waits
+  on it (stderr note) instead of failing. `apply-order` on a `building` epic changes nothing.
+- A wait is met by `merged: true` or by stage `merged` (a child joined late). `epic blocked` checks
+  only children at `queue`, skips merged ones, and reports `pr-closed` (new field `pr_closed` on
+  the CLOSED path).
+- `epic status` prints `missing <ids>` (intake stopped early) and `all-closed merged=<n>`; an epic
+  ends `done` (ticket Dev Complete) only when n ≥ 1, else `aborted`. "Stop epic" sets `aborted` first.
+- A spec run again in E5 returns to E5, not to the queue. A kept child whose id a closed mission holds
+  gets `<id>-r<n>`.
+- `mission_ops.py fetch-base` (spec 9 UNKNOWN): no step fetched before; a child that waited gets its
+  worktree from `origin/<base>`. Still UNKNOWN: whether `orca worktree create --base-branch` takes a
+  remote-tracking ref.

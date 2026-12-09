@@ -34,7 +34,7 @@
                     # not updated for 60 s) of the mission -> closed; prints count; --item: that one item only
 
 `run` exits 3 when coordinator.json is corrupt or has no run_id. `owner` exits 3 when
-no open mission lists the Dispatch, 4 when two do; any other non-zero exit is a failure.
+no open mission (or open epic's order.dispatches, printed `<slug> <eid> epic-live|epic-settled`) lists the Dispatch, 4 when two do; any other non-zero exit is a failure.
 `escalate` prints the id of an open item with no answer of the same mission and station when
 one exists, and writes nothing; a sending/delivery_failed item (or an open one with an answer) of
 that station is closed ("replaced by a new stop") and a new item is written. `lane start` exits 3 when the same
@@ -888,6 +888,11 @@ def cmd_owner(a):
         for s, m in open_missions()
         if a.dispatch in m.get("dispatches", [])
     ]
+    # the orderer of an epic belongs to the epic, not to a child (SKILL.md Epics, E3)
+    for s, e in open_epics():
+        order = e.get("order") or {}
+        if a.dispatch in (order.get("dispatches") or []):
+            hits.append(f'{s} {e["id"]} {"epic-settled" if a.dispatch in (order.get("settled") or []) else "epic-live"}')
     for h in hits:
         print(h)
     if not hits:
@@ -1145,7 +1150,26 @@ def kid_of(slug, mid):
 
 
 def is_merged(m):
-    return bool(m) and m.get("merged") is True
+    """A wait is met by a merge: the merged field, or a mission still at the merged stage (joined late)."""
+    return bool(m) and (m.get("merged") is True or m.get("stage") == "merged")
+
+
+def open_epics():
+    base = os.path.join(ROOT, EPICS)
+    for s in sorted(os.listdir(base)) if os.path.isdir(base) else []:
+        d = os.path.join(base, s)
+        if not os.path.isdir(d):
+            continue
+        for name in sorted(os.listdir(d)):
+            if not name.endswith(".json"):
+                continue
+            try:
+                with open(os.path.join(d, name)) as f:
+                    e = json.load(f)
+            except (OSError, ValueError):
+                continue
+            if isinstance(e, dict) and e.get("status") not in ("done", "aborted"):
+                yield s, e
 
 
 def epic_fail(text):
@@ -1156,16 +1180,20 @@ def epic_fail(text):
 def order_waits(epic, kids, raw):
     """Check an order.json object; return {child: [waits]} or exit 3 with one reason line."""
     children = epic["children"]
+    closed = {c for c in children if (kids.get(c) or {}).get("stage") in TERMINAL}
     if not isinstance(raw, dict):
         epic_fail("order: not an object")
     unknown = sorted(k for k in raw if k not in children)
     if unknown:
         epic_fail(f"order: unknown child {', '.join(unknown)}")
-    missing = [c for c in children if c not in raw]
+    missing = [c for c in children if c not in raw and c not in closed]
     if missing:
         epic_fail(f"order: missing child {', '.join(missing)}")
     waits = {}
     for c in children:
+        if c in closed:
+            # a child closed while the order ran: no waits from it, and waits on it are dropped below
+            continue
         entry = raw[c]
         w = entry.get("waits_for") if isinstance(entry, dict) else None
         if not isinstance(w, list) or not all(isinstance(x, str) for x in w):
@@ -1176,8 +1204,10 @@ def order_waits(epic, kids, raw):
                 epic_fail(f"order: {c}: self wait")
             if x not in children:
                 epic_fail(f"order: {c}: unknown wait {x}")
-            if (kids.get(x) or {}).get("stage") == "aborted":
-                epic_fail(f"order: {c}: waits for aborted {x}")
+        dropped = [x for x in w if x in closed and not is_merged(kids.get(x))]
+        for x in dropped:
+            print(f"order: {c}: dropped wait on closed {x}", file=sys.stderr)
+        w = [x for x in w if x not in dropped]
         m = kids.get(c)
         if w and m is None:
             epic_fail(f"order: {c}: no mission file")
@@ -1230,7 +1260,7 @@ def cmd_epic(a):
             "id": a.eid, "ticket": a.ticket or "", "title": a.title or "", "repo": a.repo or "",
             "repo_slug": a.slug, "base_branch": a.base_branch or "", "run_id": a.run_id,
             "children": children, "status": "planning",
-            "order": {"path": "", "json_path": "", "dispatch": "", "applied_at": ""},
+            "order": {"path": "", "json_path": "", "dispatches": [], "settled": [], "waits": 0, "applied_at": ""},
             "created": now(), "updated": "", "events": [{"at": now(), "text": "epic created"}],
         }
         save_epic(a.slug, a.eid, data)
@@ -1242,7 +1272,8 @@ def cmd_epic(a):
                 key, raw = pair.split("+=", 1)
                 node, last = walk(data, key)
                 node.setdefault(last, [])
-                node[last].append({"at": now(), "text": raw} if key == "events" else parse_value(raw))
+                raw_list = key in ("order.dispatches", "order.settled")  # Orca ids: keep as given
+                node[last].append({"at": now(), "text": raw} if key == "events" else raw if raw_list else parse_value(raw))
             elif "=" in pair:
                 key, raw = pair.split("=", 1)
                 node, last = walk(data, key)
@@ -1274,19 +1305,29 @@ def cmd_epic(a):
                 print(f'{s}/{e.get("id")}  status={e.get("status")}  children={len(e.get("children") or [])}')
     elif act == "status":
         epic = load_epic(a.slug, a.eid)
-        waiting = closed = 0
+        waiting = closed = merged = 0
+        missing = []
         for c in epic["children"]:
             m = kid_of(a.slug, c)
-            if m is None or m.get("stage") in PLANNING:
+            if m is None:
+                missing.append(c)
+            elif m.get("stage") in PLANNING:
                 waiting += 1
             elif m.get("stage") in TERMINAL:
                 closed += 1
-        if closed == len(epic["children"]):
-            print("all-closed")  # every child done or aborted: the epic can finish
+                merged += 1 if m.get("merged") is True else 0
+        if missing:
+            print(f"missing {','.join(missing)}")  # intake stopped before these missions existed
+        elif closed == len(epic["children"]):
+            print(f"all-closed merged={merged}")  # every child done or aborted: the epic can end
         else:
             print("all-planned" if waiting == 0 else f"waiting {waiting}")
     elif act == "apply-order":
         epic = load_epic(a.slug, a.eid)
+        if epic.get("status") in ("building", "done", "aborted"):
+            # run again after a restart: the order is already applied; never move a released child
+            print(f'{epic["order"].get("waits", 0)} waits')
+            return
         kids = {c: kid_of(a.slug, c) for c in epic["children"]}
         if a.serial:
             waits = serial_waits(epic, kids)
@@ -1309,6 +1350,7 @@ def cmd_epic(a):
             n += len(w)
             save(a.slug, c, m)
         epic["status"] = "building"
+        epic["order"]["waits"] = n
         epic["order"]["applied_at"] = now()
         epic["order"]["json_path"] = "" if a.serial else os.path.abspath(a.order)
         epic["events"].append({"at": now(), "text": f"order applied{' (serial)' if a.serial else ''}: {n} waits"})
@@ -1328,14 +1370,18 @@ def cmd_epic(a):
         epic = load_epic(a.slug, a.eid)
         for c in epic["children"]:
             m = kid_of(a.slug, c)
-            if not m or m.get("stage") in TERMINAL:
-                continue
+            if not m or m.get("stage") != "queue":
+                continue  # only a child still waiting can be stuck; a released one already builds
             for w in m.get("waits_for") or []:
                 t = kid_of(a.slug, w)
                 if t is None:
                     print(f"{c} {w} missing")
-                elif t.get("stage") == "aborted" or (t.get("stage") == "done" and not is_merged(t)):
+                elif is_merged(t):
+                    continue
+                elif t.get("stage") in TERMINAL:
                     print(f"{c} {w} {t['stage']}")
+                elif t.get("pr_closed") is True:
+                    print(f"{c} {w} pr-closed")
 
 
 def main():

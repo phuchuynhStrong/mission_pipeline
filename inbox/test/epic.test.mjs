@@ -95,6 +95,16 @@ test('overview: epics with their children; the epics folder is not a repo; missi
   assert.equal(o.epics[0].children[2].stage, null);
 });
 
+test('overview: an open epic counts a child merged more than 14 days ago', async () => {
+  put('epics/APP/wbs-1.json', epic({ children: ['a', 'b'] }));
+  put('APP/a.json', kid('a', { stage: 'done', merged: true, updated: '2026-11-01T10:00:00+07:00' }));
+  put('APP/b.json', kid('b', { waits_for: ['a'] }));
+  const o = await overview({ workerList: async () => [], listItems: async () => [], home, now: at('2026-12-10T12:00:00+07:00') });
+  assert.deepEqual(o.missions.map((m) => m.id), ['b']);
+  assert.equal(o.epics[0].merged, 1);
+  assert.equal(o.epics[0].children[0].stage, 'done');
+});
+
 test('overview: a mission with no epic has epic null and empty waits', async () => {
   put('APP/m1.json', { id: 'm1', repo_slug: 'APP', stage: 'build', stages: {}, updated: '2026-12-10T10:00:00+07:00' });
   const o = await overview({ workerList: async () => [], listItems: async () => [], home, now: at('2026-12-10T12:00:00+07:00') });

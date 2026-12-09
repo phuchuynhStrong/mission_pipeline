@@ -183,7 +183,19 @@ export async function overview({ workerList = defaultWorkerList, listItems, home
   const items = await li();
 
   const { readEpics, epicView } = await import('./epic.mjs');
-  const epics = (await readEpics(home, now())).map((e) => epicView(e, missions));
+  const rawEpics = await readEpics(home, now());
+  // a child closed more than 14 days ago is not in `missions`; read it so the epic counts it right
+  const extra = [];
+  for (const e of rawEpics) {
+    const slug = e.repo_slug || e.__slug;
+    for (const id of e.children) {
+      if (typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(id) || id.includes('..')) continue;
+      if (missions.some((m) => m.repo_slug === slug && m.id === id)) continue;
+      const m = await readJson(join(home, slug, id + '.json'));
+      if (m && typeof m === 'object' && !Array.isArray(m)) extra.push(missionView({ ...m, __slug: slug }));
+    }
+  }
+  const epics = rawEpics.map((e) => epicView(e, [...missions, ...extra]));
 
   return { generated: new Date(now()).toISOString(), missions, workers, workers_error, notices, items, epics };
 }

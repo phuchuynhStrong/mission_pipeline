@@ -577,7 +577,7 @@ test('boardLinesOf: no header when every child is closed; a child whose epic fil
 
 test('the pane draws the epic header from epics/<repo>/<id>.json and indents its children', async ($, on) => {
   fakeFs(on, [kid('k1', { stage: 'queue', note: 'waits WBS-9', waits_for: ['k9'] }), kid('k2')], undefined, {},
-    { 'JMS.FIELD.VNEXT/wbs-1.json': JSON.stringify(epic), 'JMS.FIELD.VNEXT/bad.json': '{not json' })
+    { 'JMS.FIELD.VNEXT/wbs-1.json': JSON.stringify(epic), 'JMS.FIELD.VNEXT/bad.json': '{not json', 'JMS.FIELD.VNEXT/null.json': 'null', 'JMS.FIELD.VNEXT/arr.json': '[]' })
   await $.command.run(open)
   const ui = await $.ui.mount({ plugin: 'pipeline', surface: 'terminal', component: 'Pane', requestId: PANE, props })
   expect(await ui.find({ text: /▸ WBS-1 epic {2}0\/3 merged · 1 waits · order ready/ })).toBeDefined()

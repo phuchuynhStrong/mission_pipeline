@@ -440,7 +440,8 @@ async function load($: EngineInterface, option: string) {
         for (const file of await $.fs.list(`${root}/epics/${slug.name}`)) {
           if (file.kind !== 'file' || !file.name.endsWith('.json')) continue
           try {
-            foundEpics.push(JSON.parse(await $.fs.read(`${root}/epics/${slug.name}/${file.name}`)) as Epic)
+            const e = JSON.parse(await $.fs.read(`${root}/epics/${slug.name}/${file.name}`)) as Epic | null
+            if (e && typeof e === 'object' && Array.isArray(e.children)) foundEpics.push(e)
           } catch {
             // a half-written file; the next poll reads it whole
           }
