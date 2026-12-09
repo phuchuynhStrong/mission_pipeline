@@ -10,6 +10,7 @@
   mission_ops.py push <slug> <id>                    # git push -u origin <branch>, mission branch only
   mission_ops.py pr-split <slug> <id> --scope S      # pr-body.md -> pr-title.txt + pr-body-rest.md
   mission_ops.py pr-create <slug> <id>               # gh pr create from those files -> {"number":N,"url":...}
+  mission_ops.py pr-comments <slug> <id>             # read only: PR reviews + comments -> <files>/pr-comments.json
   mission_ops.py greptile-delay <slug> <id> [--seconds 300]
   mission_ops.py merge-watch <slug> <id> [--interval 300] [--deadline 21600]
   mission_ops.py gate <slug> <id> <read|spec|plan|verify> [--repo key=path ...]
@@ -250,6 +251,32 @@ def pr_number(m):
     return str(n)
 
 
+OWNER_REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+COMMENT_LISTS = (("reviews", "pulls/{n}/reviews"), ("review_comments", "pulls/{n}/comments"),
+                 ("issue_comments", "issues/{n}/comments"))
+
+
+def cmd_pr_comments(a, m):
+    """Read only: fixed GET calls, so the coordinator never needs `gh api` (denied in its settings)."""
+    n, repo = pr_number(m), m.get("owner_repo") or ""
+    if not OWNER_REPO.fullmatch(repo) or ".." in repo or not n.isdigit():
+        raise Refused(f"bad owner_repo {repo!r} or PR number {n!r}")
+    out = {"pr": int(n), "repo": repo}
+    for key, path in COMMENT_LISTS:
+        r = subprocess.run(["gh", "api", "-X", "GET", "--paginate", "--slurp", f"repos/{repo}/{path.format(n=n)}"],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            raise Failed(r.returncode, (r.stderr + r.stdout).strip())
+        try:
+            pages = json.loads(r.stdout)
+            out[key] = [row for page in pages for row in page]
+        except (ValueError, TypeError):
+            raise Failed(1, f"{key}: gh did not return a list of pages")
+    p = os.path.join(files_dir(a), "pr-comments.json")
+    state.write_text(p, json.dumps(out, indent=1) + "\n")
+    print(p + "".join(f" {k}={len(out[k])}" for k, _ in COMMENT_LISTS))
+
+
 def cmd_greptile_delay(a, m):
     n = pr_number(m)
     time.sleep(a.seconds)
@@ -402,7 +429,7 @@ def main():
     for name, fn in (("docs-commit", cmd_docs_commit), ("prep-commit", cmd_prep_commit),
                      ("prep-status", cmd_prep_status), ("remove-old-plan", cmd_remove_old_plan),
                      ("move-doc", cmd_move_doc), ("push", cmd_push), ("pr-split", cmd_pr_split),
-                     ("pr-create", cmd_pr_create), ("gate", cmd_gate), ("freeze-cases", cmd_freeze_cases),
+                     ("pr-create", cmd_pr_create), ("pr-comments", cmd_pr_comments), ("gate", cmd_gate), ("freeze-cases", cmd_freeze_cases),
                      ("patterns-add", cmd_patterns_add), ("patterns-escaped", cmd_patterns_escaped),
                      ("greptile-delay", cmd_greptile_delay), ("merge-watch", cmd_merge_watch)):
         s = sub.add_parser(name)
