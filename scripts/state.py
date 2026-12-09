@@ -52,7 +52,8 @@ attention.reason="<one line>"` when a mission waits on the user; `attention=null
 import fcntl, json, os, sys, argparse, datetime, tempfile, secrets, time
 
 ROOT = os.environ.get("PIPELINE_HOME") or os.path.join(os.path.expanduser("~"), ".claude", "pipeline")
-STAGES = ["read", "validate", "scope", "spec", "plan", "preflight", "worktree", "build", "review", "verify", "pr"]
+STAGES = ["read", "validate", "scope", "spec", "plan", "preflight", "worktree", "build", "review", "verify", "pr",
+          "precheck", "handoff", "qa"]
 # Stage statuses: pending active waiting_user done failed skipped. `skipped` = not part of this mission's flow.
 # Mission counters and their limits (design 5.8). `gate:<stage>:<round>` uses the limit of `gate`.
 LIMITS = {"fix_review": 2, "fix_verify": 2, "spec_returns": 1, "preflight_reruns": 1, "tier_raises": 1, "gate": 1}
@@ -171,6 +172,10 @@ def cmd_new(a):
             "review": {"status": "pending", "worker": "", "verdict": "", "rounds": 0},
             "verify": {"status": "skipped", "worker": "", "path": "", "verdict": "", "rounds": 0},
             "pr": {"status": "pending", "number": 0, "url": "", "greptile": "", "worker": ""},
+            # after Greptile (SKILL.md 8b) and after the merge: dev precheck, owner page + risk gate, QA draft
+            "precheck": {"status": "pending", "worker": "", "path": "", "gate": ""},
+            "handoff": {"status": "pending", "worker": "", "path": "", "risk": "", "score": ""},
+            "qa": {"status": "pending", "worker": "", "path": ""},
         },
         "events": [{"at": now(), "text": "mission created"}],
     }
@@ -670,7 +675,7 @@ def cmd_file(a):
     print(p)
 
 
-STATIONS = ["review", "greptile", "implementer_failed", "escalation", "validate", "risk_gate", "question"]
+STATIONS = ["review", "greptile", "implementer_failed", "escalation", "validate", "risk_gate", "question", "precheck"]
 CLOSABLE = ("open", "delivery_failed")
 PENDING = ("open", "sending", "delivery_failed")  # escalate reuses (open, no answer) or replaces these
 SENDING_STALE_S = 60  # escalate-close also closes a "sending" item not updated for this long
@@ -1007,7 +1012,10 @@ def cmd_metrics(a):
             "greptile": greptile_text(pr.get("greptile")),
             "validate": {"result": {"clear": "clear", "unclear": "paused"}.get((st.get("validate") or {}).get("verdict")),
                          "phuc_verdict": None},
-            "risk": {"agent": None, "phuc": None},
+            "risk": {"agent": (st.get("handoff") or {}).get("risk") if (st.get("handoff") or {}).get("risk") in ("Low", "Medium", "High") else None,
+                     "phuc": None},
+            "handoff_score": (st.get("handoff") or {}).get("score") or None,
+            "precheck_gate": (st.get("precheck") or {}).get("gate") or None,
             "reverted": None, "tokens": None,
             "trace": {"mission_file": path_of(a.slug, a.id), "files_dir": files_dir if os.path.isdir(files_dir) else None},
         }

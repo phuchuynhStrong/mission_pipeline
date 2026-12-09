@@ -237,6 +237,68 @@ Observable acceptance, one of:
   apply, and stay idle in this terminal so the user can read and discuss the findings here.
 ```
 
+## precheck
+
+Dev precheck with /autogate, after the PR is open and Greptile is done. This role may run unit
+tests and `flutter run` through the autogate skill: the common tail's `flutter run` ban does not
+apply to it.
+
+```
+Target: worktree {worktree_path}, branch {branch}, PR #{pr_number}. Ticket: {TICKET}.
+Change: first look at `git diff {base_branch}...HEAD --stat`. When it changes no app code (only
+docs, specs, plans, tests, scripts or CI files), do nothing else and finish with body
+`SKIPPED: no app code`. Otherwise load the autogate skill and run
+`/autogate {TICKET} --app {worktree_path} --no-save-tests` (env local). Your role for the skill's
+first question: "I am a developer" (do not ask it). Nobody answers questions in this terminal:
+- a failed case gets the class `unclassified` (do not ask for one);
+- skip every step that asks to push or open a pull request (a-tester or app); commit nothing
+  to the app branch;
+- when the skill would stop to ask the owner anything else, record the question in your summary
+  and finish with the gate the report shows (or `BLOCKED` when there is no report).
+Run the skill's cleanup at the end (simulator, app process, base worktree).
+App fixes: before you finish, save `git -C {worktree_path} diff` plus every untracked file you
+created to {fixes_path} (empty file when none), then restore {worktree_path} to HEAD (`git
+restore .` and remove only the untracked files you created). Tests you wrote go in the a-tester
+run worktree as the skill says, never in {worktree_path}.
+Ownership: what the autogate skill allows; {fixes_path}; nothing else.
+Observable acceptance, one of:
+- worker_done --outcome succeeded, body `SKIPPED: no app code`.
+- worker_done --outcome succeeded, body starts `GATE: <GREEN or the other gate word> — <one line>`,
+  --report-path <the report.html the skill wrote>.
+```
+
+## owner page
+
+The agent-work-handoff page for Phuc. Its risk level is the risk gate.
+
+```
+Target: worktree {worktree_path}, branch {branch}, PR #{pr_number}. Ticket: {TICKET}.
+Spec: {spec_path}. Precheck report: {precheck_path} (empty when skipped).
+Change: load the agent-work-handoff skill (~/brain/skills/agent-work-handoff/SKILL.md) and
+follow it for PR #{pr_number}. Save the page to {page_path} (not the scratchpad). The level is
+the skill's: the higher of the size rule and the content rule in ~/brain/facts.md. When you are
+unsure between two levels, take the higher one.
+Ownership: only {page_path} and its render files next to it. No code changes, no push, no
+comment anywhere.
+Observable acceptance: {page_path} exists and render.mjs shows no ✗; worker_done
+--outcome succeeded, body starts `RISK: <Low|Medium|High> — <one line: the top risk>`,
+--report-path {page_path}.
+```
+
+## qa draft
+
+The tester handoff, written after the merge as a draft. Never published.
+
+```
+Target: worktree {worktree_path}, branch {branch} (merged), PR #{pr_number}. Ticket: {TICKET}.
+Change: load the make-handoff-document skill from this repo (.claude/skills/) and follow it for
+{TICKET}, with two changes: write the page to {qa_path} instead of docs/reports/, and stop
+before step 7 "Publish" (no Artifact call, no review round). Do not post, publish or send it
+anywhere; Phuc sends it.
+Ownership: only {qa_path}. No code changes, no commit.
+Observable acceptance: {qa_path} exists; worker_done --outcome succeeded, --report-path {qa_path}.
+```
+
 ## greptile reviewer
 
 Started 5 minutes after the PR opens. Read-only on GitHub.

@@ -67,6 +67,12 @@ orca orchestration worker-start --spec "..." --task-title "build <id> task <n>" 
   --worktree name:<id> --terminal <handle> --run <shared> --json                         # reuse (serial build only; a fix round is a fresh worker)
 orca orchestration worker-start --spec "..." --task-title "review <id> r<n>" \
   --worktree name:<id> --agent claude --model opus --effort high --run <shared> --json
+orca orchestration worker-start --spec "..." --task-title "precheck <id>" \
+  --worktree name:<id> --agent claude --model opus --effort medium --run <shared> --json
+orca orchestration worker-start --spec "..." --task-title "owner page <id>" \
+  --worktree name:<id> --agent claude --model opus --effort medium --run <shared> --json
+orca orchestration worker-start --spec "..." --task-title "qa draft <id>" \
+  --worktree name:<id> --agent claude --model opus --effort medium --run <shared> --json
 orca orchestration worker-start --spec "..." --task-title "greptile <id> PR <n>" \
   --worktree name:<id> --agent claude --model opus --effort high --run <shared> --json
 

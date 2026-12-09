@@ -480,7 +480,8 @@ class VerificationLoopTest(StateCase):
         self.assertEqual(self.new().returncode, 0)
         m = self.load()
         self.assertEqual([k for k in m["stages"]],
-                         ["read", "validate", "scope", "spec", "plan", "preflight", "worktree", "build", "review", "verify", "pr"])
+                         ["read", "validate", "scope", "spec", "plan", "preflight", "worktree", "build", "review", "verify", "pr",
+                          "precheck", "handoff", "qa"])
         self.assertEqual(m["stages"]["validate"]["status"], "pending")
         for name in ("scope", "preflight", "verify"):
             self.assertEqual(m["stages"][name]["status"], "skipped")
@@ -924,6 +925,28 @@ class MetricsTest(StateCase):
         self.write(p, json.dumps(m))
         self.add()
         self.assertEqual(self.lines()[0]["validate"], {"result": "paused", "phuc_verdict": None})
+
+    def test_handoff_risk_score_and_precheck_gate_reach_the_line(self):
+        p = os.path.join(self.root, "repo", "m1.json")
+        m = json.loads(self.read(p))
+        m["stages"]["handoff"].update({"risk": "Medium", "score": "5/5"})
+        m["stages"]["precheck"]["gate"] = "GREEN"
+        self.write(p, json.dumps(m))
+        self.add()
+        line = self.lines()[0]
+        self.assertEqual((line["risk"]["agent"], line["handoff_score"], line["precheck_gate"]), ("Medium", "5/5", "GREEN"))
+
+    def test_bad_handoff_risk_is_dropped(self):
+        p = os.path.join(self.root, "repo", "m1.json")
+        m = json.loads(self.read(p))
+        m["stages"]["handoff"]["risk"] = "Huge"
+        self.write(p, json.dumps(m))
+        self.add()
+        self.assertIsNone(self.lines()[0]["risk"]["agent"])
+
+    def test_escalate_accepts_precheck_station(self):
+        r = self.state("escalate", "repo", "m1", "--station", "precheck", "--question", "q")
+        self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_add_unknown_mission_exit3(self):
         r = self.state("metrics", "add", "repo", "nope", "--merged-at", "x", "--merge-sha", "s")

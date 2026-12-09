@@ -64,6 +64,9 @@ test('failuresOf: risk disagreement, revert, validate wrong, 2 fix rounds, low G
   assert.equal(failuresOf(line('5', { risk: { agent: 'High', phuc: 'Low' } }))[0].cause, 'agent level higher than Phuc');
   assert.equal(failuresOf(line('6', { greptile: '3' }))[0].cause, 'score below 4/5');
   assert.deepEqual(failuresOf(line('7', { greptile: '4' })), []);
+  assert.deepEqual(failuresOf(line('8', { precheck_gate: 'RED' })).map((f) => f.station + ': ' + f.cause), ['precheck: gate RED']);
+  assert.deepEqual(failuresOf(line('9', { precheck_gate: 'GREEN' })), []);
+  assert.deepEqual(failuresOf(line('10', { precheck_gate: 'skipped' })), []);
 });
 
 test('summarize: 30-day window, medians, agreement, groups sorted by count', () => {

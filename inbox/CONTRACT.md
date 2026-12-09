@@ -12,7 +12,7 @@ Read inbox/PLAN.md first. This file fixes the exact interfaces. Do not change th
 {
   "id": "<YYYYMMDDTHHMMSS>-<mission_id>-<station>-<4 hex>",
   "created": "<ISO 8601 with offset>", "updated": "<ISO>",
-  "station": "review" | "greptile" | "implementer_failed" | "escalation" | "validate" | "risk_gate" | "question",
+  "station": "review" | "greptile" | "implementer_failed" | "escalation" | "validate" | "risk_gate" | "question" | "precheck",
   "mission": { "repo_slug": "...", "id": "...", "ticket": "..." | null, "title": "..." },
   "question": "...", "options": ["..."], "recommendation": "..." | null, "detail_path": "<abs path>" | null,
   "route": { "kind": "outside_ask", "run_id": "run_..." }
@@ -68,7 +68,7 @@ A lane event is a mission event with a `lane` key:
 ## Metrics log (phase 2) — plan: inbox/PLAN-phase2.md
 - File: `<PIPELINE_HOME>/metrics.jsonl`, append-only. Writers: `state.py metrics add|set` and the server (`set` rows only).
 - Line row (written by `state.py metrics add <slug> <id> --merged-at --merge-sha [--pr-created-at]` in Finish step 5):
-  `{"kind":"line","id":"<YYYYMMDDTHHMMSS>-<mission id>","at",mission:{repo_slug,id,ticket,title},pr:{number,url},merged_at,merge_sha,pr_created_at,pr_open_to_merge_min,wall_minutes,agent_minutes (closed lanes),review_fix_rounds (counters.fix_review),greptile,validate:{result,phuc_verdict},risk:{agent,phuc},reverted,tokens,trace:{mission_file,files_dir}}`.
+  `{"kind":"line","id":"<YYYYMMDDTHHMMSS>-<mission id>","at",mission:{repo_slug,id,ticket,title},pr:{number,url},merged_at,merge_sha,pr_created_at,pr_open_to_merge_min,wall_minutes,agent_minutes (closed lanes),review_fix_rounds (counters.fix_review),greptile,validate:{result (from stages.validate.verdict),phuc_verdict},risk:{agent (from stages.handoff.risk),phuc},handoff_score (stages.handoff.score),precheck_gate (stages.precheck.gate),reverted,tokens,trace:{mission_file,files_dir}}`.
   The same mission and merge_sha again prints the existing id and writes nothing.
 - Set row: `{"kind":"set","id":<line id>,"at","field","value"}`. Fields and values (both writers check them):
   `risk.agent`, `risk.phuc`: Low|Medium|High|null · `validate.result`: clear|paused|null · `validate.phuc_verdict`: right|wrong|null ·

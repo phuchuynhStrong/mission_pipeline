@@ -26,6 +26,9 @@ must be able to type into a brainstorm senior's terminal, and only Orca workers 
 | implementer | claude | opus | low | mission worktree | plan (one task) or review report (fix round) | `--outcome`, `--files-modified` |
 | reviewer | claude | opus | high | mission worktree | spec + plan + `git diff` | body `APPROVED` (+ writes pr-body.md), `FIX: <line>` or `NEEDS_USER: <line>` |
 | greptile reviewer | claude | opus | high | mission worktree | PR comments via `gh` + code | body `GREPTILE_OK: <score>` or `NEEDS_USER: <score> — <line>` |
+| precheck | claude | opus | medium | mission worktree | ticket + the app (/autogate --no-save-tests) | body `SKIPPED: no app code` or `GATE: <word> — <line>` (`--report-path` report.html) |
+| owner page | claude | opus | medium | mission worktree | PR, diff, spec, ticket, precheck report | body `RISK: <Low\|Medium\|High> — <line>`, `--report-path` the page |
+| qa draft | claude | opus | medium | mission worktree | ticket, PR, diff | `--report-path` the draft page (never published) |
 
 Task-spec templates: `references/roles.md`. Fill every `{placeholder}`; a worker sees only
 its spec.
@@ -47,7 +50,7 @@ released after its last task. `events+="released <role> <handle>"` each time.
 `state.py lane <repo-basename> <id> start --dispatch <dispatchId> --role <role> --name '<name>'` (quote the name:
 it has spaces). Role and
 name follow the task title: `reader <angle>`, `validator ticket`, `senior spec`, `planner plan`, `build task <n>`, `review r<n>`,
-`greptile PR <n>`; any other worker: role = the first word of its task title, name = the rest without the
+`greptile PR <n>`, `precheck gate`, `owner page`, `qa draft`; any other worker: role = the first word of its task title, name = the rest without the
 mission id. `settled+=` ends the lane by itself. A worker that stops without `worker_done` (an
 `escalation` with `stopReason`): `state.py lane <repo-basename> <id> end --dispatch <dispatchId> --outcome failed`.
 A worker you stop or replace in any other way (closed in Recovery, a new Dispatch for the same
@@ -66,6 +69,7 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
 | mission text, readings | `<files>/mission.md`, `<files>/readings/<angle>.md` |
 | validate | `<files>/validate.md` (validator), `<files>/validate.html` (its questions page, UNCLEAR only), `<files>/validate-answers.md` (the user's answers, written by you with `state.py file write`) |
 | review reports | `<files>/review.md`, `<files>/review-2.md`, ... (one per round) |
+| precheck, owner page, QA draft | the report.html path the precheck worker gives; `<files>/owner-page.html` (`{page_path}`); `<files>/qa-handoff.html` (`{qa_path}`) |
 | PR body, Greptile report | `<files>/pr-body.md` (written by the reviewer), its split `<files>/pr-title.txt` + `<files>/pr-body-rest.md` (`mission_ops.py pr-split`), `<files>/greptile-review.md` |
 | fixes pages | `<files>/review-fixes.html`, `<files>/review-N-fixes.html`, `<files>/greptile-review-fixes.html`: written and opened by the reviewer or greptile reviewer on `NEEDS_USER` (skill illustrating-fix-proposals); you pass the path on, you do not read it |
 | inbox | `<scratchpad>/pipeline/inbox.json`: one per session, shared by every mission, written by `coord.py take --out` on every wake |
@@ -135,7 +139,8 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
       `pr` with no greptile reviewer started yet → PR age from `createdAt` in `gh pr view <n>
       --repo <owner_repo> --json number,url,state,createdAt`; older than 5 min: start the greptile
       reviewer now; else arm `mission_ops.py greptile-delay` with `--seconds` = the time left.
-      Stage `pr` or `ready` → arm `mission_ops.py merge-watch`.
+      Stage `pr` or `ready` → arm `mission_ops.py merge-watch`. Stage `merged` → no watcher: a qa draft,
+      precheck or owner page worker still active → wait for it (Waiting); none active → run Finish.
    8. `state.py heartbeat --terminal $ORCA_TERMINAL_HANDLE`, then one wake (Waiting, steps 1 to
       3): mail that came while no coordinator ran is taken now, because no Orca notice comes
       for it.
@@ -144,7 +149,10 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
    all readers in one wave, `--worktree path:<repo>`, and end the turn (Waiting). On
    each `worker_done` record the path and release that reader. Continue when every reader is
    released.
-2b. **Validate.** `stage=validate stages.validate.status=active note="validating the ticket"`.
+2b. **Validate.** When the user asked to design the spec with the senior (at intake: "brainstorm"), record
+   `spec_mode=brainstorm` at `state.py new` time with a `set`, skip this step
+   (`stages.validate.status=skipped`) and go to step 3 (brainstorm). Otherwise
+   `stage=validate stages.validate.status=active note="validating the ticket"`.
    Start the validator (roles.md "validator", `--worktree path:<repo>`, `{validate_path}` =
    `<files>/validate.md`, `{validate_page}` = `<files>/validate.html`) and end the turn. On its
    `worker_done`, release it and act on the first word of its body:
@@ -170,7 +178,7 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
      mission, readings, `{validate_path}` and `{answers_path}` (empty when none),
      `stage=spec stages.spec.status=active note="spec (auto)"`, end the turn. No attention, no
      terminal for the user. On `worker_done` record the spec path and release the senior.
-   - **Brainstorm** (only when the user asks for it, at intake or in a Validate answer): start
+   - **Brainstorm** (only when the user asks for it: `spec_mode=brainstorm`, or a Validate answer `brainstorm`): start
      roles.md "senior" (brainstorm). Rename its terminal `senior <id>`. Set
      `stages.spec.status=waiting_user`, `note="brainstorm with senior"`,
      `attention.terminal=<h>`, `attention.reason="brainstorm with senior"`, and tell the user
@@ -251,7 +259,7 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
    ever pushed.
    - When the delay wakes you: start the greptile reviewer (roles.md), end the turn.
      `GREPTILE_OK` → release it, `stages.pr.greptile=<score>` (`<score>` as `N/5`; none → leave it empty), `stage=ready
-     stages.pr.status=done note="ready: PR #<n> open, Greptile <score>; closes on merge"`.
+     stages.pr.status=done note="ready: PR #<n> open, Greptile <score>; closes on merge"`, then step 8b.
      `NEEDS_USER:` → `stages.pr.greptile=<score> stages.pr.status=waiting_user attention.terminal=<handle>
      attention.reason="Greptile <score>: <line>"`, keep its terminal, tell the user the handle,
      the score, the one line and the fixes page `<files>/greptile-review-fixes.html` (the
@@ -265,19 +273,71 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
      step (an Inbox answer skips the `escalate-close`). Then, on fix:
      `stages.pr.status=active`, dispatch a fix-round implementer with the Greptile report, on
      `succeeded` release it and `mission_ops.py push <repo-basename> <id>` (same PR), then
-     `stage=ready stages.pr.status=done`. If the user declines: `stage=ready
-     stages.pr.status=done`.
-   - When the merge watcher wakes you with `MERGED`: run **Finish** (step 9) with `--reason
-     "MERGED into <base>: PR #<n> (<sha>, <mergedAt>)"`, tell the user. `CLOSED` without merge: `note="PR #<n> closed
+     `stage=ready stages.pr.status=done`, then step 8b. If the user declines: `stage=ready
+     stages.pr.status=done`, then step 8b.
+   - When the merge watcher wakes you with `MERGED` (the **merged path**): `stage=merged
+     note="merged; QA draft"`, `attention=null`, and `state.py escalate-close <repo-basename> <id>
+     --reason 'merged'` in that step. A precheck or owner page worker still running is not released:
+     let it finish (a precheck stopped mid-run leaves the simulator and its run worktree behind) and
+     only release it on its `worker_done`. With a ticket, start the qa draft worker (roles.md "qa
+     draft", `--worktree name:<id>`, `{qa_path}` = `<files>/qa-handoff.html`),
+     `stages.qa.status=active`; with no ticket, `stages.qa.status=skipped`. End the turn. Run
+     **Finish** (step 9) with `--reason "MERGED into <base>: PR #<n> (<sha>, <mergedAt>)"` once no
+     precheck, owner page or qa draft worker of this mission is active: the qa draft's `worker_done`
+     (any outcome; record `stages.qa.path` or `stages.qa.status=failed`) or an `escalation` from it
+     (`stages.qa.status=failed`) both count as ended. Tell the user the merge and the QA draft path (or
+     that it failed): the draft is never sent; the user sends it. `CLOSED` without merge: `note="PR #<n> closed
      unmerged"`, `attention=null`, and in the same step `state.py escalate-close <repo-basename>
      <id> --reason 'PR #<n> closed unmerged'` (a Greptile item may still be open), tell the user
      and wait for their word. Exit 2 (6 h without a
      result): re-arm the watcher.
+8b. **Precheck, owner page, risk gate** (stage `ready`, one after the other; the merge watcher keeps
+   running). A mission with no ticket skips 1 (autogate needs a ticket) and starts at 2.
+   1. Start the precheck worker (roles.md "precheck", `--worktree name:<id>`, `{fixes_path}` =
+      `<files>/precheck-fixes.diff`), `stages.precheck.status=active note="ready: dev precheck running"`,
+      end the turn. On its `worker_done`, release it, then:
+      - `SKIPPED` or `GATE: GREEN` → `stages.precheck.status=done stages.precheck.gate=<GREEN or skipped>
+        stages.precheck.path=<report path>`, go to 2.
+      - any other gate word, `failed`, or no gate word (use `failed` as the word) →
+        `stages.precheck.status=waiting_user stages.precheck.gate=<word> stages.precheck.path=<report path>
+        attention.reason="precheck <word>: <line>"` (no `attention.terminal`), tell the user the line,
+        the report and `<files>/precheck-fixes.diff`, and write the inbox item `state.py escalate
+        <repo-basename> <id> --station precheck --question 'Dev precheck <word>: <line>' --option 'Continue'
+        --option 'Fix' --option 'Abort mission' --detail <report path>`, then `events+="inbox item <item id>"`.
+      - The user's word, in one step: `stages.precheck.status=done attention=null` and `state.py
+        escalate-close <repo-basename> <id> --item <item id> --reason '<their word>'` (an Inbox answer
+        skips the `escalate-close`). Then: Continue → 2. Fix (with or without text) → **Late fix** below
+        with the report, the fixes diff and their text. Abort → Abort.
+   2. Start the owner page worker (roles.md "owner page", `{page_path}` = `<files>/owner-page.html`,
+      `{precheck_path}` = the report or empty), `stages.handoff.status=active note="ready: owner page"`, end
+      the turn. On its `worker_done` release it, record `stages.handoff.path=<page>
+      stages.handoff.risk=<Low|Medium|High>`; no `RISK:` word or `failed` → `stages.handoff.risk=High`
+      and tell the user the page failed. Score the page (a script, no model): `node
+      ~/brain/evals/agent-work-handoff/grade.mjs <page> - -` prints JSON; record
+      `stages.handoff.score=<its score>` (no `score` key or a failure: leave it empty).
+   3. **Risk gate.** Low → `stages.handoff.status=done note="ready: risk Low; merge when you like"`.
+      Medium or High → `stages.handoff.status=waiting_user attention.reason="risk <level>: <line>"` (no
+      `attention.terminal`), tell the user the level, the line and the page, and write the inbox item
+      `state.py escalate <repo-basename> <id> --station risk_gate --question 'Risk <level>: <line>. Read the
+      owner page, then merge or ask for a fix.' --option 'I will merge' --option 'Fix first' --detail <page>`,
+      then `events+="inbox item <item id>"`. The user's word, in one step: `stages.handoff.status=done
+      attention=null` and `escalate-close --item` (skipped for an Inbox answer); then "I will merge" →
+      `note="ready: risk <level> reviewed; merge when you like"`; "Fix first" or other text → **Late fix**
+      with their text. You never merge.
+   **Late fix** (a fix after the PR is open): write the request with `state.py file write <repo-basename>
+   <id> fix-request-<n>.md` (`<n>` = `stages.review.rounds` + 1): a first line `FIX: <their text, or
+   "the dev precheck findings">`, then the report path and `<files>/precheck-fixes.diff` when they
+   exist. Then `stage=review stages.review.status=active note="late fix"` and step 7 from "start a fresh
+   fix-round implementer", with `{review_path}` = that file. After the reviewer's `APPROVED`:
+   `mission_ops.py push` (same PR; skip `pr-split` and `pr-create`, the PR exists), `stage=pr
+   stages.pr.status=active`, arm the Greptile delay again, and the flow returns to 8b through Greptile.
+   An implementer `failed` follows step 6's rule. The merge watcher stays armed throughout.
 9. **Close.** A `ready` mission stays on the board until its PR is merged. The merge watcher
    normally closes it; whenever the user says a mission is done or asks where missions stand,
    also run for every `pr`/`ready` mission:
-   `gh pr list --repo <owner_repo> --head <branch> --state merged --json number,mergeCommit,mergedAt`. A merged PR, or the user's word, → **Finish** with
-   `--reason "MERGED into <base>: PR #<n> (<sha>, <mergedAt>)"` (or `--reason "user: <their words>"`).
+   `gh pr list --repo <owner_repo> --head <branch> --state merged --json number,mergeCommit,mergedAt`. A merged PR →
+   the merged path in step 8 (QA draft, then Finish). The user's word without a merged PR → **Finish** with
+   `--reason "user: <their words>"`.
    **Finish**, in this order:
    1. Release any worker the mission still holds: `worker-show --dispatch <id>` for each id in
       its `dispatches`, release what is still reclaimable (`terminal close` on `retained`); stop
@@ -309,9 +369,9 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
    Tell the user what was left behind: untracked spec/plan files (if step 5 did not remove them), a worktree,
    a branch, an open PR. You delete nothing.
 
-State vocabulary: `stage` is one of `read validate spec plan worktree build review pr ready done aborted`
+State vocabulary: `stage` is one of `read validate spec plan worktree build review pr ready merged done aborted`
 (`pr` = PR open, Greptile check running or waiting on the user; `ready` = Greptile done,
-waiting for the merge; `done` and `aborted` are terminal: the board hides them and stops
+waiting for the merge; `merged` = PR merged, QA draft and Finish still to run; `done` and `aborted` are terminal: the board hides them and stops
 auto-opening); every
 `stages.<name>.status` is one of `pending active waiting_user done failed`. Create with
 `state.py new <repo-basename> <id> --ticket <TICKET> --title "<title>" --repo <repo> --base-branch <base> --run-id <shared>`.
@@ -380,7 +440,7 @@ commit.
   `state.py done <repo-basename> <id> --reason "planned: <sha> <prep_dir>/"`. Skip Finish steps
   2 and 3.
 - **Switch.** When the user says "switch <id> to plan mode": `state.py show` it. Stage `worktree`
-  or later → refuse, tell the user Abort is the way out. Stage `read`, `spec` or `plan` → pick
+  or later → refuse, tell the user Abort is the way out. Stage `read`, `validate`, `spec` or `plan` → pick
   `prep_dir` as in Folder, then `state.py set ... mode=plan prep_dir=<rel>
   events+="switched to plan mode"` (when step 3 or 4 routes back here, `mode` and `prep_dir`
   are already stored: skip this). Apply these in order:

@@ -5,7 +5,7 @@ import type { Mission, Notice, StageStatus } from '../types'
 export const PANE = 'pipeline-board'
 let cache: Mission[] = []
 
-const STAGES = ['read', 'scope', 'spec', 'plan', 'preflight', 'worktree', 'build', 'review', 'verify', 'pr'] as const
+const STAGES = ['read', 'validate', 'scope', 'spec', 'plan', 'preflight', 'worktree', 'build', 'review', 'verify', 'pr', 'precheck', 'handoff', 'qa'] as const
 
 /** How a mission reads as a whole: blocked (red) > asking (yellow) > running (green). */
 export type MissionTone = 'running' | 'asking' | 'blocked'
