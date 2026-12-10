@@ -103,20 +103,19 @@ class _PairScreenState extends State<PairScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      // Minimal monochrome mark
+                      // App icon mark
                       Center(
                         child: Container(
-                          width: 48,
-                          height: 48,
+                          width: 60,
+                          height: 60,
                           decoration: BoxDecoration(
-                            color: p.surfaceRaised,
-                            borderRadius: BorderRadius.circular(12),
+                            borderRadius: BorderRadius.circular(14),
                             border: Border.all(color: p.border),
                           ),
-                          child: Icon(
-                            Icons.hub_outlined,
-                            size: 24,
-                            color: p.textPrimary,
+                          clipBehavior: Clip.antiAlias,
+                          child: Image.asset(
+                            'assets/icon/app_icon.png',
+                            fit: BoxFit.cover,
                           ),
                         ),
                       ),
