@@ -9,8 +9,8 @@ import {
   isValidMachineId, isValidSyncRelPath, ingestHeartbeat, ingestSync,
   listMachines, hubOverview, hubMissionDetail, hubHealth, selectMachine,
 } from '../lib/hub.mjs';
-import { createServer } from '../server.mjs';
-import { createBridge, sanitizeMachineId } from '../bridge.mjs';
+import { createServer, DETAIL_CSP } from '../server.mjs';
+import { createBridge, sanitizeMachineId, loadBridgeConfig } from '../bridge.mjs';
 
 async function mkTmp(prefix) {
   return fsp.mkdtemp(path.join(os.tmpdir(), prefix));
@@ -673,5 +673,105 @@ test('Phase 4 E2E: Fleet Queue, opt-in auto-dispatch respecting capacity, and au
     await fsp.rm(hubHome, { recursive: true, force: true });
     await fsp.rm(mac1Home, { recursive: true, force: true });
     await fsp.rm(mac2Home, { recursive: true, force: true });
+  }
+});
+
+test('Phase 5 E2E: remote artifact & detail preview via Bridge, strict CSP, forbidden_path guard, and bridge-config', async () => {
+  const hubHome = await mkTmp('hub-p5-');
+  const macHome = await mkTmp('mac-p5-');
+  const outsideFile = path.join(os.tmpdir(), 'outside-secret-' + Date.now() + '.txt');
+  let srv;
+  let bridge;
+
+  try {
+    await fsp.writeFile(outsideFile, 'top-secret', 'utf8');
+    await fsp.writeFile(
+      path.join(macHome, 'bridge-config.json'),
+      JSON.stringify({ hub_url: 'https://hub.test', bridge_token: 'tok123', machine_name: 'My Mac' }),
+      'utf8',
+    );
+    const cfg = await loadBridgeConfig(macHome);
+    assert.equal(cfg.hub_url, 'https://hub.test');
+    assert.equal(cfg.machine_name, 'My Mac');
+
+    const filesDir = path.join(macHome, 'files', 'app', 'm70');
+    await fsp.mkdir(filesDir, { recursive: true });
+    const planPath = path.join(filesDir, 'plan.html');
+    const specPath = path.join(filesDir, 'spec.md');
+    await fsp.writeFile(planPath, '<h1>Plan 70</h1>', 'utf8');
+    await fsp.writeFile(specPath, '# Spec 70\nDetails here.', 'utf8');
+
+    const m70 = {
+      ...sampleMission('m70', { slug: 'app', ticket: 'WBS-70', title: 'Previewable mission', stage: 'plan' }),
+      stages: {
+        spec: { status: 'done', path: specPath },
+        plan: { status: 'active', path: planPath },
+      },
+    };
+    await fsp.mkdir(path.join(macHome, 'app'), { recursive: true });
+    await fsp.writeFile(path.join(macHome, 'app', 'm70.json'), JSON.stringify(m70, null, 2), 'utf8');
+
+    await fsp.mkdir(path.join(macHome, 'escalations'), { recursive: true });
+    await fsp.writeFile(
+      path.join(macHome, 'escalations', 'item-70.json'),
+      JSON.stringify({ ...sampleItem('item-70', 'm70', { slug: 'app' }), detail_path: planPath }, null, 2),
+      'utf8',
+    );
+    await fsp.writeFile(
+      path.join(macHome, 'escalations', 'item-evil.json'),
+      JSON.stringify({ ...sampleItem('item-evil', 'm70', { slug: 'app' }), detail_path: outsideFile }, null, 2),
+      'utf8',
+    );
+
+    const created = await createServer({ home: hubHome, mode: 'hub', offlineAfterMs: 60_000 });
+    srv = created.server;
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    const { port } = srv.address();
+    const base = 'http://127.0.0.1:' + port;
+
+    bridge = createBridge({
+      hubUrl: base, bridgeToken: created.bridgeToken,
+      machineId: 'mac-p5', machineName: 'Preview Mac', home: macHome,
+      workerList: async () => [], heartbeatMs: 60_000,
+    });
+    await bridge.start();
+    await new Promise((r) => setTimeout(r, 80));
+
+    // Fetch mission detail to find artifact indices
+    const det = await (await fetch(base + '/api/missions/app/m70', { headers: { 'x-inbox-token': created.token } })).json();
+    const specIdx = det.artifacts.findIndex((a) => a.value === specPath);
+    const planIdx = det.artifacts.findIndex((a) => a.value === planPath);
+    assert.ok(specIdx >= 0 && planIdx >= 0);
+
+    // 1. Remote spec.md preview -> text/plain + DETAIL_CSP
+    const rSpec = await fetch(base + '/api/missions/app/m70/artifact?idx=' + specIdx + '&t=' + created.token);
+    assert.equal(rSpec.status, 200);
+    assert.equal(rSpec.headers.get('content-security-policy'), DETAIL_CSP);
+    assert.ok(rSpec.headers.get('content-type').startsWith('text/plain'));
+    assert.equal(await rSpec.text(), '# Spec 70\nDetails here.');
+
+    // 2. Remote plan.html preview -> text/html + DETAIL_CSP
+    const rPlan = await fetch(base + '/api/missions/app/m70/artifact?idx=' + planIdx + '&t=' + created.token);
+    assert.equal(rPlan.status, 200);
+    assert.equal(rPlan.headers.get('content-security-policy'), DETAIL_CSP);
+    assert.ok(rPlan.headers.get('content-type').startsWith('text/html'));
+    assert.equal(await rPlan.text(), '<h1>Plan 70</h1>');
+
+    // 3. Remote escalation detail preview -> 200 HTML
+    const rDet = await fetch(base + '/api/items/item-70/detail?t=' + created.token);
+    assert.equal(rDet.status, 200);
+    assert.equal(rDet.headers.get('content-security-policy'), DETAIL_CSP);
+    assert.equal(await rDet.text(), '<h1>Plan 70</h1>');
+
+    // 4. Path outside allowedMissionRoots -> 403 forbidden_path
+    const rEvil = await fetch(base + '/api/items/item-evil/detail?t=' + created.token);
+    assert.equal(rEvil.status, 403);
+    assert.equal((await rEvil.json()).error, 'forbidden_path');
+  } finally {
+    if (bridge) bridge.stop();
+    if (srv) await new Promise((r) => srv.close(r));
+    await fsp.rm(outsideFile, { force: true });
+    await fsp.rm(hubHome, { recursive: true, force: true });
+    await fsp.rm(macHome, { recursive: true, force: true });
   }
 });

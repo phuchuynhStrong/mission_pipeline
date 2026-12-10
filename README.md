@@ -134,6 +134,49 @@ its terminal:
 7. A worker of another Run cannot send to the shared Run (`dispatch_run_mismatch`); only
    plain terminals can.
 
+## Multi-Machine Fleet Hub
+
+Run multiple macOS machines under one always-on cloud dashboard while keeping each Mac's local
+persistent coordinator (`~/orca/pipeline-coordinator`) and Orca runtime independent:
+
+1. **Deploy the Cloud Hub** (Fly.io, Railway, or any VPS with Docker + Node 24):
+
+   ```bash
+   docker build -f inbox/Dockerfile -t mission-fleet-hub .
+   docker run -d --name mission-fleet-hub -p 47380:47380 -v hub-data:/data \
+     -e INBOX_MODE=hub \
+     -e HUB_TOKEN=<32-hex-dashboard-token> \
+     -e HUB_BRIDGE_TOKEN=<32-hex-bridge-token> \
+     mission-fleet-hub
+   ```
+
+   Healthcheck endpoint: `GET /healthz` (`200 {"ok":true,"mode":"hub"}`). Open the dashboard at
+   `https://<your-hub-domain>/?t=<HUB_TOKEN>`.
+
+2. **Connect each Mac** with `/fleet-bridge` (runs `node <root>/inbox/bridge.mjs` in its own Orca
+   terminal so `ORCA_TERMINAL_HANDLE` is set for remote commands). Save one-time config in
+   `~/.claude/pipeline/bridge-config.json` (`chmod 600`):
+
+   ```json
+   {
+     "hub_url": "https://<your-hub-domain>",
+     "bridge_token": "<HUB_BRIDGE_TOKEN>",
+     "machine_name": "MacBook Pro"
+   }
+   ```
+
+3. **Capabilities in Hub mode:**
+   - **Unified Dashboard:** View all Macs (`online` / `draining` / `offline`), missions, epics,
+     escalations, health metrics, and remote artifact previews (`spec.md`, `plan.html`,
+     `qa-handoff.html`, escalation details) streamed on demand with strict sandboxing.
+   - **Remote Actions & Manual Dispatch:** Answer escalations, retry stages, toggle autopilot, and
+     dispatch new missions to any online Mac from the Launch modal.
+   - **Drain & Cross-Mac Transfer:** Click **Drain** on a Mac before logoff to checkpoint-push
+     active branches (`mission_ops.py checkpoint`) and block new dispatches; click **Transfer** on
+     any mission to hand it to another online Mac with automatic stale-owner fencing.
+   - **Fleet Queue & Opt-In Auto-Dispatch:** Queue missions (`Fleet Queue` option in Launch modal)
+     and optionally toggle **Auto-dispatch** (`least_loaded`, `round_robin`, or `prefer_machine`).
+
 ## Layout
 
 ```
@@ -143,8 +186,9 @@ skills/pipeline/SKILL.md       the coordinator skill
 skills/pipeline/references/    Orca command list, worker role specs
 commands/pipeplan.md           /pipeplan: the pipeline in plan mode
 commands/inbox.md              /inbox: start the factory inbox page
+commands/fleet-bridge.md       /fleet-bridge: connect this Mac to a central Fleet Hub
 commands/factory-weekly.md     /factory-weekly: weekly summary by hand, writes proposals for Improve
-inbox/                         factory inbox server, page and tests
+inbox/                         factory inbox server (local + --mode hub), bridge.mjs, Dockerfile, page and tests
 hooks/                         /pboard pane (register.tsx, hooks.json, test)
 scripts/state.py               mission state: new / set / done / abort / show / list / epic
 types/index.d.ts               Mission state types shared by the hook and the test

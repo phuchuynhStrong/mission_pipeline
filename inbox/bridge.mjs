@@ -12,15 +12,69 @@ import { fileURLToPath } from 'node:url';
 
 import { isValidMachineId, isValidSyncRelPath } from './lib/hub.mjs';
 import { defaultWorkerList, clearNotice, resumeWatchdog } from './lib/overview.mjs';
-import { getItem, claimAnswer, recordDelivery, closeItem, appendDiscuss, recordDiscussDelivery } from './lib/items.mjs';
+import { getItem, listItems, claimAnswer, recordDelivery, closeItem, appendDiscuss, recordDiscussDelivery } from './lib/items.mjs';
 import { deliver, deliverDiscuss } from './lib/deliver.mjs';
 import { createSchedule, launchBody, sendOutsideAsk, defaultRepoList } from './lib/schedules.mjs';
+import { missionDetail } from './lib/mission.mjs';
+import { epicDetail } from './lib/epic.mjs';
 
 const DEFAULT_HEARTBEAT_MS = 15_000;
 const DEFAULT_DEBOUNCE_MS = 500;
 const STREAM_RECONNECT_MS = 2_000;
+const MAX_FETCH_FILE_BYTES = 2 * 1024 * 1024;
 const TERMINAL = new Set(['done', 'aborted']);
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+function isInside(child, parent) {
+  const rel = path.relative(parent, child);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+async function realOrNull(p) {
+  try {
+    return await fsp.realpath(p);
+  } catch {
+    return null;
+  }
+}
+
+async function allowedMissionRoots(home, slug, mid) {
+  const roots = [path.join(home, 'files'), path.join(os.homedir(), 'brain')];
+  const safe = (s) => typeof s === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(s) && !s.includes('..');
+  if (safe(slug) && safe(mid)) {
+    try {
+      const m = JSON.parse(await fsp.readFile(path.join(home, slug, mid + '.json'), 'utf8'));
+      const wt = m?.stages?.worktree?.path;
+      const repo = m?.repo;
+      if (typeof wt === 'string' && wt) {
+        const realWt = await realOrNull(wt);
+        const realWs = await realOrNull(path.join(os.homedir(), 'orca', 'workspaces'));
+        if (realWt && realWs && isInside(realWt, realWs) && realWt !== realWs) roots.push(realWt);
+      }
+      if (typeof repo === 'string' && repo) {
+        const realRepo = await realOrNull(repo);
+        if (realRepo) roots.push(realRepo);
+      }
+    } catch {
+      // no mission file
+    }
+  }
+  const out = [];
+  for (const r of roots) {
+    const real = await realOrNull(r);
+    if (real) out.push(real);
+  }
+  return out;
+}
+
+export async function loadBridgeConfig(home = defaultHome()) {
+  try {
+    const raw = JSON.parse(await fsp.readFile(path.join(home, 'bridge-config.json'), 'utf8'));
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  } catch {
+    return {};
+  }
+}
 
 async function writeAtomicText(file, text) {
   await fsp.mkdir(path.dirname(file), { recursive: true });
@@ -92,7 +146,7 @@ export async function collectSnapshot(home) {
     }
     for (const e of entries) {
       if (e.name.startsWith('.') || e.name.endsWith('.lock') || e.name.includes('.tmp-')) continue;
-      if (e.name === 'inbox-token' || e.name === 'bridge-token') continue;
+      if (e.name === 'inbox-token' || e.name === 'bridge-token' || e.name === 'bridge-config.json') continue;
       const rel = prefix ? prefix + '/' + e.name : e.name;
       const full = path.join(dir, e.name);
       if (e.isDirectory()) {
@@ -543,6 +597,78 @@ export function createBridge({
         await postJson('/api/fleet/heartbeat', baseMeta()).catch(() => {});
         ok = true;
         result = { draining: p.draining, status: statusHint, checkpoints };
+      } else if (cmd.type === 'fetch_file') {
+        const kind = String(p.kind || '');
+        let targetPath = null;
+        let roots = [];
+        let missingCode = 'artifact_missing';
+
+        if (kind === 'item_detail') {
+          missingCode = 'detail_missing';
+          const item = await getItem(p.id);
+          if (!item) { error = 'not_found'; result = { statusCode: 404 }; }
+          else if (typeof item.detail_path !== 'string' || !item.detail_path) { error = 'no_detail'; result = { statusCode: 404 }; }
+          else {
+            targetPath = item.detail_path;
+            roots = await allowedMissionRoots(resolvedHome, item.mission?.repo_slug, item.mission?.id);
+          }
+        } else if (kind === 'mission_artifact') {
+          const d = await missionDetail(p.slug, p.id, { home: resolvedHome, listItems: (o) => listItems({ ...o, home: resolvedHome }) });
+          if (!d) { error = 'not_found'; result = { statusCode: 404 }; }
+          else {
+            const idx = Number(p.idx);
+            const art = Number.isInteger(idx) && idx >= 0 && idx < d.artifacts.length ? d.artifacts[idx] : null;
+            if (!art) { error = 'no_artifact'; result = { statusCode: 404 }; }
+            else if (art.kind !== 'path' || !art.previewable) { error = 'not_previewable'; result = { statusCode: 404 }; }
+            else {
+              targetPath = art.value;
+              roots = await allowedMissionRoots(resolvedHome, p.slug, p.id);
+            }
+          }
+        } else if (kind === 'epic_artifact') {
+          const d = await epicDetail(p.slug, p.id, { home: resolvedHome });
+          if (!d) { error = 'not_found'; result = { statusCode: 404 }; }
+          else {
+            const idx = Number(p.idx);
+            const art = Number.isInteger(idx) && idx >= 0 && idx < d.artifacts.length ? d.artifacts[idx] : null;
+            if (!art) { error = 'no_artifact'; result = { statusCode: 404 }; }
+            else if (art.kind !== 'path' || !art.previewable) { error = 'not_previewable'; result = { statusCode: 404 }; }
+            else {
+              targetPath = art.value;
+              const fr = await realOrNull(path.join(resolvedHome, 'files'));
+              roots = fr ? [fr] : [];
+            }
+          }
+        } else {
+          error = 'bad_fetch_kind';
+          result = { statusCode: 400 };
+        }
+
+        if (!error && targetPath) {
+          const real = await realOrNull(targetPath);
+          if (!real) {
+            error = missingCode;
+            result = { statusCode: 404 };
+          } else if (!roots.some((r) => isInside(real, r))) {
+            error = 'forbidden_path';
+            result = { statusCode: 403 };
+          } else {
+            try {
+              const st = await fsp.stat(real);
+              if (!st.isFile() || st.size > MAX_FETCH_FILE_BYTES) {
+                error = missingCode;
+                result = { statusCode: 404 };
+              } else {
+                const content = await fsp.readFile(real, 'utf8');
+                ok = true;
+                result = { content, html: /\.html?$/i.test(real), filename: path.basename(real) };
+              }
+            } catch {
+              error = missingCode;
+              result = { statusCode: 404 };
+            }
+          }
+        }
       } else {
         error = 'unknown_command_type: ' + cmd.type;
       }
@@ -706,18 +832,22 @@ function parseCliArgs(argv) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const cli = parseCliArgs(process.argv.slice(2));
-  const hubUrl = cli.hubUrl || process.env.HUB_URL;
-  const bridgeToken = cli.bridgeToken || process.env.HUB_BRIDGE_TOKEN;
+  const home = cli.home || defaultHome();
+  const cfg = await loadBridgeConfig(home);
+  const hubUrl = cli.hubUrl || process.env.HUB_URL || cfg.hub_url;
+  const bridgeToken = cli.bridgeToken || process.env.HUB_BRIDGE_TOKEN || cfg.bridge_token;
   if (!hubUrl || !bridgeToken) {
     console.error('Usage: HUB_URL=https://hub.example.com HUB_BRIDGE_TOKEN=<token> node inbox/bridge.mjs [--id <id>] [--name <name>]');
+    console.error('Or save { "hub_url": "...", "bridge_token": "..." } in ' + path.join(home, 'bridge-config.json'));
     process.exit(2);
   }
   const bridge = createBridge({
     hubUrl,
     bridgeToken,
-    machineId: cli.machineId || sanitizeMachineId(process.env.MACHINE_ID || os.hostname()),
-    machineName: cli.machineName || process.env.MACHINE_NAME || os.hostname(),
-    home: cli.home || defaultHome(),
+    machineId: cli.machineId || process.env.MACHINE_ID || cfg.machine_id || sanitizeMachineId(os.hostname()),
+    machineName: cli.machineName || process.env.MACHINE_NAME || cfg.machine_name || os.hostname(),
+    maxMissions: process.env.BRIDGE_MAX_MISSIONS ? Number(process.env.BRIDGE_MAX_MISSIONS) : (cfg.max_missions ?? null),
+    home,
     log: (msg) => console.log('[' + new Date().toISOString() + '] ' + msg),
   });
   console.log('Starting Mac Bridge "' + bridge.machineId + '" -> ' + hubUrl);

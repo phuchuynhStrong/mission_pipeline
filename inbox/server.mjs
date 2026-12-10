@@ -262,6 +262,35 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
     }
   }
 
+  async function fetchHubFile(res, { machine_id, payload }) {
+    try {
+      const { settled, command } = await relay.enqueueAndWait({
+        machine_id,
+        type: 'fetch_file',
+        allowDraining: true,
+        payload,
+      }, { timeoutMs: 15_000 });
+      if (!settled) return sendJson(res, 504, { error: 'bridge_timeout' });
+      if (command.status !== 'succeeded' || typeof command.result?.content !== 'string') {
+        const code = command.result?.statusCode || 502;
+        return sendJson(res, code, { error: command.error || 'fetch_failed' });
+      }
+      const html = command.result.html === true;
+      res.writeHead(200, {
+        'content-type': (html ? 'text/html' : 'text/plain') + '; charset=utf-8',
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': DETAIL_CSP,
+        'referrer-policy': 'no-referrer',
+      });
+      return res.end(command.result.content);
+    } catch (err) {
+      if (err?.code === 'NOT_FOUND') return sendJson(res, 404, { error: String(err.message) });
+      if (err?.code === 'MACHINE_OFFLINE') return sendJson(res, 409, { error: 'machine_offline', message: String(err.message) });
+      throw err;
+    }
+  }
+
   // --- SSE: debounced change fan-out to connected dashboards.
   const clients = new Set();
   let debounce = null;
@@ -992,6 +1021,14 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
       } catch {
         return sendJson(res, 404, { error: 'not_found' });
       }
+      if (isHub) {
+        const idx = Number(url.searchParams.get('idx'));
+        if (!Number.isInteger(idx) || idx < 0) return sendJson(res, 404, { error: 'no_artifact' });
+        const explicitM = url.searchParams.get('machine');
+        const owner = explicitM ? { id: explicitM } : await findMachineForMission(home, slug, mid, hubOpts);
+        if (!owner) return sendJson(res, 404, { error: 'not_found' });
+        return fetchHubFile(res, { machine_id: owner.id, payload: { kind: 'mission_artifact', slug, id: mid, idx } });
+      }
       const d = await missionDetail(slug, mid, { home, listItems });
       if (!d) return sendJson(res, 404, { error: 'not_found' });
       const idx = Number(url.searchParams.get('idx'));
@@ -1046,6 +1083,14 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
         eid = decodeURIComponent(ea[2]);
       } catch {
         return sendJson(res, 404, { error: 'not_found' });
+      }
+      if (isHub) {
+        const idx = Number(url.searchParams.get('idx'));
+        if (!Number.isInteger(idx) || idx < 0) return sendJson(res, 404, { error: 'no_artifact' });
+        const explicitM = url.searchParams.get('machine');
+        const owner = explicitM ? { id: explicitM } : await findMachineForEpic(home, slug, eid, hubOpts);
+        if (!owner) return sendJson(res, 404, { error: 'not_found' });
+        return fetchHubFile(res, { machine_id: owner.id, payload: { kind: 'epic_artifact', slug, id: eid, idx } });
       }
       const d = await epicDetail(slug, eid, { home });
       if (!d) return sendJson(res, 404, { error: 'not_found' });
@@ -1112,6 +1157,12 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
         }
         const reason = typeof body.reason === 'string' && body.reason.trim() ? body.reason.trim() : null;
         return dispatchHubCommand(res, { machine_id: owner.id, type: 'close_escalation', payload: { id, reason } });
+      }
+      if (isHub && method === 'GET' && m[2] === 'detail') {
+        const explicitM = url.searchParams.get('machine');
+        const owner = explicitM ? { id: explicitM } : await findMachineForItem(home, id, hubOpts);
+        if (!owner) return sendJson(res, 404, { error: 'not_found' });
+        return fetchHubFile(res, { machine_id: owner.id, payload: { kind: 'item_detail', id } });
       }
       if (method === 'POST' && m[2] === 'answer') return handleAnswer(id, req, res);
       if (method === 'POST' && m[2] === 'discuss') return handleDiscuss(id, req, res);
