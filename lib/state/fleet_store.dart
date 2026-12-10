@@ -1,0 +1,580 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../api/hub_client.dart';
+import '../models/fleet_models.dart';
+
+abstract class ConnectionStorage {
+  Future<ConnectionConfig?> load();
+  Future<void> save(ConnectionConfig config);
+  Future<void> clear();
+}
+
+class SharedPreferencesConnectionStorage implements ConnectionStorage {
+  static const String _key = 'fleet_hub_connection_v1';
+
+  @override
+  Future<ConnectionConfig?> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_key);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        final cfg = ConnectionConfig.fromJson(decoded);
+        if (cfg.hubUrl.isNotEmpty && cfg.token.isNotEmpty) return cfg;
+      }
+    } catch (_) {
+      // Corrupted entry; treat as unpaired.
+    }
+    return null;
+  }
+
+  @override
+  Future<void> save(ConnectionConfig config) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_key, jsonEncode(config.toJson()));
+  }
+
+  @override
+  Future<void> clear() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_key);
+  }
+}
+
+class InMemoryConnectionStorage implements ConnectionStorage {
+  InMemoryConnectionStorage([this._config]);
+
+  ConnectionConfig? _config;
+
+  @override
+  Future<ConnectionConfig?> load() async => _config;
+
+  @override
+  Future<void> save(ConnectionConfig config) async {
+    _config = config;
+  }
+
+  @override
+  Future<void> clear() async {
+    _config = null;
+  }
+}
+
+typedef HubClientFactory = HubClient Function(String baseUrl, String token);
+typedef PairExchangeFn = Future<PairExchangeResult> Function({
+  required String hubUrl,
+  required String code,
+  required String name,
+  required String platform,
+});
+
+/// Central ChangeNotifier store for Fleet Hub connection, live state, and actions.
+class FleetStore extends ChangeNotifier {
+  FleetStore({
+    ConnectionStorage? storage,
+    HubClientFactory? clientFactory,
+    PairExchangeFn? pairExchangeFn,
+    this.enableSse = true,
+  }) : _storage = storage ?? SharedPreferencesConnectionStorage(),
+       _clientFactory = clientFactory ?? _defaultClientFactory,
+       _pairExchangeFn = pairExchangeFn ?? _defaultPairExchange;
+
+  static HubClient _defaultClientFactory(String baseUrl, String token) =>
+      HubClient(baseUrl: baseUrl, token: token);
+
+  static Future<PairExchangeResult> _defaultPairExchange({
+    required String hubUrl,
+    required String code,
+    required String name,
+    required String platform,
+  }) => HubClient.pairExchange(
+    hubUrl: hubUrl,
+    code: code,
+    name: name,
+    platform: platform,
+  );
+
+  final ConnectionStorage _storage;
+  final HubClientFactory _clientFactory;
+  final PairExchangeFn _pairExchangeFn;
+  final bool enableSse;
+
+  HubClient? _client;
+  StreamSubscription<String>? _sseSub;
+
+  ConnectionConfig? _config;
+  BootstrapInfo? _bootstrap;
+  FleetState _state = const FleetState();
+  List<RepoInfo> _repos = const [];
+  String? _machineFilter;
+  bool _initialized = false;
+  bool _loading = false;
+  bool _actionBusy = false;
+  bool _sseConnected = false;
+  String? _error;
+  ThemeMode _themeMode = ThemeMode.system;
+
+  ConnectionConfig? get config => _config;
+  BootstrapInfo? get bootstrap => _bootstrap;
+  FleetState get state => _state;
+  List<RepoInfo> get repos => _repos;
+  String? get machineFilter => _machineFilter;
+  bool get initialized => _initialized;
+  bool get loading => _loading;
+  bool get actionBusy => _actionBusy;
+  bool get sseConnected => _sseConnected;
+  String? get error => _error;
+  bool get isConnected => _config != null && _client != null;
+  ThemeMode get themeMode => _themeMode;
+
+  void setThemeMode(ThemeMode mode) {
+    if (_themeMode == mode) return;
+    _themeMode = mode;
+    notifyListeners();
+  }
+
+  void clearError() {
+    if (_error == null) return;
+    _error = null;
+    notifyListeners();
+  }
+
+  Future<void> init() async {
+    if (_initialized) return;
+    _loading = true;
+    notifyListeners();
+    try {
+      final saved = await _storage.load();
+      if (saved != null) {
+        _attachConfig(saved);
+        await refresh(bypassEtag: true, silent: true);
+        unawaited(refreshRepos());
+        _startSse();
+      }
+    } catch (e) {
+      _error = _formatError(e);
+    } finally {
+      _initialized = true;
+      _loading = false;
+      notifyListeners();
+    }
+  }
+
+  /// Hydrate state directly in tests or previews without a network round-trip.
+  @visibleForTesting
+  void seedForTest({
+    ConnectionConfig? config,
+    FleetState? state,
+    List<RepoInfo>? repos,
+    String? machineFilter,
+    String? error,
+  }) {
+    if (config != null) {
+      _attachConfig(config);
+    }
+    if (state != null) _state = state;
+    if (repos != null) _repos = repos;
+    _machineFilter = machineFilter;
+    _error = error;
+    _initialized = true;
+    notifyListeners();
+  }
+
+  Future<void> pairWithCode({
+    required String hubUrl,
+    required String code,
+    required String deviceName,
+    String platform = 'mobile',
+  }) async {
+    _loading = true;
+    _error = null;
+    notifyListeners();
+    try {
+      final result = await _pairExchangeFn(
+        hubUrl: hubUrl.trim(),
+        code: code.trim(),
+        name: deviceName.trim().isEmpty ? 'Fleet Mobile' : deviceName.trim(),
+        platform: platform,
+      );
+      final cfg = ConnectionConfig(
+        hubUrl: hubUrl.trim(),
+        token: result.deviceToken,
+        deviceId: result.deviceId,
+        deviceName: deviceName.trim().isEmpty ? 'Fleet Mobile' : deviceName.trim(),
+        authMode: AuthMode.paired,
+      );
+      _attachConfig(cfg);
+      await _storage.save(cfg);
+      try {
+        _bootstrap = await _client!.bootstrap();
+      } catch (_) {
+        // Optional when connecting to older hub builds.
+      }
+      await refresh(bypassEtag: true, silent: true);
+      unawaited(refreshRepos());
+      _startSse();
+    } catch (e) {
+      _error = _formatError(e);
+      rethrow;
+    } finally {
+      _loading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> connectDirect({
+    required String hubUrl,
+    required String token,
+  }) async {
+    _loading = true;
+    _error = null;
+    notifyListeners();
+    final cfg = ConnectionConfig(
+      hubUrl: hubUrl.trim(),
+      token: token.trim(),
+      authMode: AuthMode.direct,
+    );
+    final candidate = _clientFactory(cfg.normalizedHubUrl, cfg.token);
+    try {
+      final res = await candidate.fetchState(bypassEtag: true);
+      _disposeClient();
+      _config = cfg;
+      _client = candidate;
+      if (res.state != null) {
+        _state = res.state!;
+      }
+      await _storage.save(cfg);
+      try {
+        _bootstrap = await _client!.bootstrap();
+      } catch (_) {
+        // Optional for direct token mode.
+      }
+      unawaited(refreshRepos());
+      _startSse();
+    } catch (e) {
+      candidate.dispose();
+      _error = _formatError(e);
+      rethrow;
+    } finally {
+      _loading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> disconnect() async {
+    _stopSse();
+    _disposeClient();
+    _config = null;
+    _bootstrap = null;
+    _state = const FleetState();
+    _repos = const [];
+    _machineFilter = null;
+    _error = null;
+    await _storage.clear();
+    notifyListeners();
+  }
+
+  void _attachConfig(ConnectionConfig cfg) {
+    _disposeClient();
+    _config = cfg;
+    _client = _clientFactory(cfg.normalizedHubUrl, cfg.token);
+  }
+
+  void _disposeClient() {
+    _stopSse();
+    _client?.dispose();
+    _client = null;
+  }
+
+  void _startSse() {
+    if (!enableSse || _client == null) return;
+    _stopSse();
+    _sseSub = _client!
+        .connectEvents(
+          onStatus: (connected) {
+            if (_sseConnected != connected) {
+              _sseConnected = connected;
+              notifyListeners();
+            }
+          },
+        )
+        .listen((event) {
+          if (event == 'change') {
+            unawaited(refresh(silent: true));
+          }
+        });
+  }
+
+  void _stopSse() {
+    _sseSub?.cancel();
+    _sseSub = null;
+    _client?.stopEvents();
+    _sseConnected = false;
+  }
+
+  void onAppResumed() {
+    if (!isConnected) return;
+    _startSse();
+    unawaited(refresh(silent: true));
+  }
+
+  void onAppPaused() {
+    _stopSse();
+    notifyListeners();
+  }
+
+  Future<void> setMachineFilter(String? machineId) async {
+    final normalized =
+        (machineId == null || machineId.isEmpty) ? null : machineId;
+    if (_machineFilter == normalized) return;
+    _machineFilter = normalized;
+    notifyListeners();
+    await refresh(bypassEtag: true);
+  }
+
+  Future<void> refresh({bool bypassEtag = false, bool silent = false}) async {
+    final client = _client;
+    if (client == null) return;
+    if (!silent) {
+      _loading = true;
+      _error = null;
+      notifyListeners();
+    }
+    try {
+      final res = await client.fetchState(
+        machineId: _machineFilter,
+        bypassEtag: bypassEtag,
+      );
+      if (!res.notModified && res.state != null) {
+        _state = res.state!;
+      }
+      _error = null;
+    } catch (e) {
+      _error = _formatError(e);
+    } finally {
+      if (!silent) {
+        _loading = false;
+      }
+      notifyListeners();
+    }
+  }
+
+  Future<void> refreshRepos() async {
+    final client = _client;
+    if (client == null) return;
+    try {
+      _repos = await client.fetchRepos();
+      notifyListeners();
+    } catch (_) {
+      // Non-fatal; Launch Sheet still allows manual repo entry.
+    }
+  }
+
+  Future<T> _runAction<T>(Future<T> Function(HubClient client) action) async {
+    final client = _client;
+    if (client == null) {
+      throw const HubApiException(
+        statusCode: 0,
+        error: 'not_connected',
+        message: 'Connect to a Fleet Hub first.',
+      );
+    }
+    _actionBusy = true;
+    _error = null;
+    notifyListeners();
+    try {
+      final result = await action(client);
+      await refresh(bypassEtag: true, silent: true);
+      return result;
+    } catch (e) {
+      _error = _formatError(e);
+      rethrow;
+    } finally {
+      _actionBusy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> answerEscalation(
+    String itemId,
+    String text, {
+    String? machineId,
+  }) => _runAction(
+    (c) => c.answerEscalation(itemId, text, machineId: machineId),
+  );
+
+  Future<void> discussEscalation(
+    String itemId,
+    String text, {
+    String? machineId,
+  }) => _runAction(
+    (c) => c.discussEscalation(itemId, text, machineId: machineId),
+  );
+
+  Future<void> closeEscalation(
+    String itemId, {
+    String? reason,
+    String? machineId,
+  }) => _runAction(
+    (c) => c.closeEscalation(itemId, reason: reason, machineId: machineId),
+  );
+
+  Future<Map<String, dynamic>> launchMission({
+    required String machineId,
+    String ticket = '',
+    String prompt = '',
+    required String repo,
+    String baseBranch = '',
+    bool autopilot = false,
+    String mode = 'normal',
+  }) => _runAction(
+    (c) => c.launchMission(
+      machineId: machineId,
+      ticket: ticket,
+      prompt: prompt,
+      repo: repo,
+      baseBranch: baseBranch,
+      autopilot: autopilot,
+      mode: mode,
+    ),
+  );
+
+  Future<void> transferMission(
+    String slug,
+    String missionId, {
+    required String toMachineId,
+    String? fromMachineId,
+  }) => _runAction(
+    (c) => c.transferMission(
+      slug,
+      missionId,
+      toMachineId: toMachineId,
+      fromMachineId: fromMachineId,
+    ),
+  );
+
+  Future<void> retryMission(
+    String slug,
+    String missionId, {
+    String stage = 'current',
+    String? machineId,
+  }) => _runAction(
+    (c) => c.retryMission(
+      slug,
+      missionId,
+      stage: stage,
+      machineId: machineId,
+    ),
+  );
+
+  Future<void> setMachineDrain(
+    String machineId, {
+    required bool draining,
+    bool checkpoint = false,
+  }) => _runAction(
+    (c) => c.setMachineDrain(
+      machineId,
+      draining: draining,
+      checkpoint: checkpoint,
+    ),
+  );
+
+  Future<void> assignQueuedMission(String queueId, {String? machineId}) =>
+      _runAction((c) => c.assignQueuedMission(queueId, machineId: machineId));
+
+  Future<void> cancelQueuedMission(String queueId) =>
+      _runAction((c) => c.cancelQueuedMission(queueId));
+
+  Future<void> updateScheduler({
+    bool? enabled,
+    String? policy,
+    int? defaultMaxMissions,
+    String? preferredMachineId,
+  }) => _runAction(
+    (c) => c.updateScheduler(
+      enabled: enabled,
+      policy: policy,
+      defaultMaxMissions: defaultMaxMissions,
+      preferredMachineId: preferredMachineId,
+    ),
+  );
+
+  Future<MissionDetail> fetchMissionDetail(
+    String slug,
+    String missionId, {
+    String? machineId,
+  }) {
+    final client = _client;
+    if (client == null) {
+      return Future.error(
+        const HubApiException(
+          statusCode: 0,
+          error: 'not_connected',
+          message: 'Not connected to Hub',
+        ),
+      );
+    }
+    return client.fetchMissionDetail(slug, missionId, machineId: machineId);
+  }
+
+  Future<ArtifactContent> fetchMissionArtifact(
+    String slug,
+    String missionId,
+    int index, {
+    String? machineId,
+  }) {
+    final client = _client;
+    if (client == null) {
+      return Future.error(
+        const HubApiException(
+          statusCode: 0,
+          error: 'not_connected',
+          message: 'Not connected to Hub',
+        ),
+      );
+    }
+    return client.fetchMissionArtifact(
+      slug,
+      missionId,
+      index,
+      machineId: machineId,
+    );
+  }
+
+  Future<ArtifactContent> fetchItemDetail(
+    String itemId, {
+    String? machineId,
+  }) {
+    final client = _client;
+    if (client == null) {
+      return Future.error(
+        const HubApiException(
+          statusCode: 0,
+          error: 'not_connected',
+          message: 'Not connected to Hub',
+        ),
+      );
+    }
+    return client.fetchItemDetail(itemId, machineId: machineId);
+  }
+
+  static String _formatError(Object err) {
+    if (err is HubApiException) {
+      return err.message != null && err.message!.isNotEmpty
+          ? '${err.error}: ${err.message}'
+          : '${err.error} (HTTP ${err.statusCode})';
+    }
+    return err.toString();
+  }
+
+  @override
+  void dispose() {
+    _disposeClient();
+    super.dispose();
+  }
+}

@@ -1,30 +1,42 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
-import 'package:flutter/material.dart';
+import 'package:fleet_mobile/main.dart';
+import 'package:fleet_mobile/screens/home_shell.dart';
+import 'package:fleet_mobile/screens/pair_screen.dart';
+import 'package:fleet_mobile/state/fleet_store.dart';
+import 'package:fleet_mobile/models/fleet_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:fleet_mobile/main.dart';
-
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  testWidgets('FleetMobileApp shows PairScreen when unpaired', (tester) async {
+    final store = FleetStore(
+      storage: InMemoryConnectionStorage(),
+      enableSse: false,
+    );
+    await tester.pumpWidget(FleetMobileApp(store: store));
+    await tester.pumpAndSettle();
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+    expect(find.byType(PairScreen), findsOneWidget);
+    expect(find.text('Fleet Hub Mobile'), findsOneWidget);
+  });
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
+  testWidgets('FleetMobileApp shows HomeShell when connected', (tester) async {
+    final store = FleetStore(
+      storage: InMemoryConnectionStorage(),
+      enableSse: false,
+    );
+    store.seedForTest(
+      config: const ConnectionConfig(
+        hubUrl: 'https://hub.example.com',
+        token: 'tok',
+      ),
+      state: const FleetState(),
+    );
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    await tester.pumpWidget(FleetMobileApp(store: store));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(HomeShell), findsOneWidget);
+    expect(find.text('Inbox'), findsWidgets);
+    expect(find.text('Missions'), findsOneWidget);
+    expect(find.text('Fleet'), findsOneWidget);
   });
 }
