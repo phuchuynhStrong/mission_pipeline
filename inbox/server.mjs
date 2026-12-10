@@ -26,6 +26,7 @@ import {
   hubOverview, hubMissionDetail, hubEpicDetail, hubHealth, hubProposals,
   hubRepos, findMachineForItem, findMachineForMission, findMachineForEpic,
   findMachineForNotice, createCommandRelay, isValidMachineId,
+  prepareMissionTransfer, readTransfers,
 } from './lib/hub.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -471,6 +472,29 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
       const machineId = url.searchParams.get('machine') || null;
       return sendJson(res, 200, { commands: await relay.listCommands({ machineId }) });
     }
+    if (method === 'GET' && p === '/api/fleet/transfers') {
+      if (!isHub) return sendJson(res, 200, { transfers: {} });
+      return sendJson(res, 200, { transfers: await readTransfers(home) });
+    }
+    const mdDrain = /^\/api\/fleet\/machines\/([^/]+)\/drain$/.exec(p);
+    if (mdDrain) {
+      if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+      if (!isHub) return sendJson(res, 501, { error: 'hub_mode_only' });
+      let mid;
+      try {
+        mid = decodeURIComponent(mdDrain[1]);
+      } catch {
+        return sendJson(res, 404, { error: 'not_found' });
+      }
+      const body = await readBody(req);
+      if (typeof body.draining !== 'boolean') return sendJson(res, 400, { error: 'draining_boolean_required' });
+      return dispatchHubCommand(res, {
+        machine_id: mid,
+        type: 'set_drain',
+        allowDraining: true,
+        payload: { draining: body.draining, checkpoint: body.checkpoint === true },
+      });
+    }
     if (method === 'GET' && p === '/api/state') {
       if (isHub) {
         const machineFilter = url.searchParams.get('machine') || null;
@@ -738,6 +762,34 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
       });
       if (!result.ok) return sendJson(res, 502, { ok: false, error: result.error });
       return sendJson(res, 200, { ok: true, message_id: result.message_id, autopilot: body.autopilot });
+    }
+    const mt = /^\/api\/missions\/([^/]+)\/([^/]+)\/transfer$/.exec(p);
+    if (mt) {
+      if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+      if (!isHub) return sendJson(res, 501, { error: 'hub_mode_only' });
+      let slug, tid;
+      try {
+        slug = decodeURIComponent(mt[1]);
+        tid = decodeURIComponent(mt[2]);
+      } catch {
+        return sendJson(res, 404, { error: 'not_found' });
+      }
+      const body = await readBody(req);
+      const toMachineId = typeof body.to_machine_id === 'string' ? body.to_machine_id.trim() : '';
+      const fromMachineId = typeof body.from_machine_id === 'string' && body.from_machine_id.trim() ? body.from_machine_id.trim() : null;
+      if (!toMachineId) return sendJson(res, 400, { error: 'to_machine_id_required' });
+      try {
+        const { transfer, commandSpec } = await prepareMissionTransfer(home, { slug, id: tid, toMachineId, fromMachineId }, hubOpts);
+        scheduleChange();
+        return dispatchHubCommand(res, commandSpec);
+      } catch (err) {
+        if (err?.code === 'NOT_FOUND') return sendJson(res, 404, { error: String(err.message) });
+        if (err?.code === 'BAD_VALUE') return sendJson(res, 400, { error: String(err.message) });
+        if (err?.code === 'MACHINE_OFFLINE' || err?.code === 'MACHINE_DRAINING') {
+          return sendJson(res, 409, { error: err.code.toLowerCase(), message: String(err.message) });
+        }
+        throw err;
+      }
     }
     const rt = /^\/api\/missions\/([^/]+)\/([^/]+)\/retry$/.exec(p);
     if (rt) {

@@ -385,3 +385,143 @@ test('Phase 2 E2E: manual dispatch to chosen Mac, auto-routed escalation answer,
     await fsp.rm(mac2Home, { recursive: true, force: true });
   }
 });
+
+test('Phase 3 E2E: drain+checkpoint, cross-Mac mission transfer, and stale-owner fencing on wake-up', async () => {
+  const hubHome = await mkTmp('hub-p3-');
+  const mac1Home = await mkTmp('mac1-p3-');
+  const mac2Home = await mkTmp('mac2-p3-');
+  let srv;
+  let b1;
+  let b2;
+
+  try {
+    await fsp.writeFile(path.join(mac1Home, 'coordinator.json'), JSON.stringify({ run_id: 'run_mac1' }), 'utf8');
+    await fsp.writeFile(path.join(mac2Home, 'coordinator.json'), JSON.stringify({ run_id: 'run_mac2' }), 'utf8');
+
+    const m50 = {
+      ...sampleMission('m50', { slug: 'app', ticket: 'WBS-50', title: 'Transferable mission', stage: 'build' }),
+      repo: '/Users/alice/app',
+      base_branch: 'main',
+      run_id: 'run_mac1',
+      stages: {
+        worktree: { status: 'done', path: '/Users/alice/wt/m50', branch: 'feat/m50' },
+        build: { status: 'active' },
+      },
+    };
+    await fsp.mkdir(path.join(mac1Home, 'app'), { recursive: true });
+    await fsp.writeFile(path.join(mac1Home, 'app', 'm50.json'), JSON.stringify(m50, null, 2), 'utf8');
+
+    const created = await createServer({ home: hubHome, mode: 'hub', offlineAfterMs: 60_000 });
+    srv = created.server;
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    const { port } = srv.address();
+    const base = 'http://127.0.0.1:' + port;
+
+    const checkpoints = [];
+    const fetches = [];
+    const mac2Deliveries = [];
+
+    b1 = createBridge({
+      hubUrl: base,
+      bridgeToken: created.bridgeToken,
+      machineId: 'mac-1',
+      machineName: 'MacBook 1',
+      home: mac1Home,
+      repos: [{ name: 'app', path: '/Users/alice/app' }],
+      workerList: async () => [],
+      checkpointRun: async (slug, id) => { checkpoints.push({ slug, id }); return { slug, id, ok: true, pushed: true }; },
+      heartbeatMs: 60_000,
+    });
+    b2 = createBridge({
+      hubUrl: base,
+      bridgeToken: created.bridgeToken,
+      machineId: 'mac-2',
+      machineName: 'Cloud Mac 2',
+      home: mac2Home,
+      repos: [{ name: 'app', path: '/Users/bob/app' }],
+      workerList: async () => [],
+      gitFetchRun: async (repoPath, branch) => { fetches.push({ repoPath, branch }); return true; },
+      deliverRun: async (cmd, args) => {
+        const idx = args.indexOf('--body-file');
+        const bodyText = idx >= 0 ? await fsp.readFile(args[idx + 1], 'utf8') : '';
+        mac2Deliveries.push({ cmd, args, bodyText });
+        return { stdout: JSON.stringify({ ok: true, result: { messageId: 'mac2_resume_1' } }) };
+      },
+      heartbeatMs: 60_000,
+    });
+    await b1.start();
+    await b2.start();
+    await new Promise((r) => setTimeout(r, 80));
+
+    // 1. Drain + checkpoint Mac-1 before logoff
+    const drainRes = await fetch(base + '/api/fleet/machines/mac-1/drain', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-inbox-token': created.token },
+      body: JSON.stringify({ draining: true, checkpoint: true }),
+    });
+    assert.equal(drainRes.status, 200);
+    const drainBody = await drainRes.json();
+    assert.equal(drainBody.draining, true);
+    assert.equal(checkpoints.length, 1);
+    assert.deepEqual(checkpoints[0], { slug: 'app', id: 'm50' });
+
+    // Draining Mac-1 refuses new launches with 409 machine_draining
+    const blockedLaunch = await fetch(base + '/api/launch', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-inbox-token': created.token },
+      body: JSON.stringify({ machine_id: 'mac-1', ticket: 'WBS-51', repo: 'app' }),
+    });
+    assert.equal(blockedLaunch.status, 409);
+    assert.equal((await blockedLaunch.json()).error, 'machine_draining');
+
+    // 2. Mac-1 logs off (stop bridge), then transfer app/m50 -> mac-2
+    b1.stop();
+    const trRes = await fetch(base + '/api/missions/app/m50/transfer', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-inbox-token': created.token },
+      body: JSON.stringify({ to_machine_id: 'mac-2' }),
+    });
+    assert.equal(trRes.status, 200);
+    const trBody = await trRes.json();
+    assert.equal(trBody.ok, true);
+    assert.equal(trBody.to_machine_id, 'mac-2');
+    assert.equal(trBody.from_machine_id, 'mac-1');
+    assert.equal(trBody.fetched, true);
+    assert.equal(trBody.message_id, 'mac2_resume_1');
+
+    // Verify Mac-2 fetched the branch, wrote localized mission JSON, and notified coordinator
+    assert.deepEqual(fetches, [{ repoPath: '/Users/bob/app', branch: 'feat/m50' }]);
+    assert.equal(mac2Deliveries.length, 1);
+    assert.ok(mac2Deliveries[0].bodyText.includes('origin/feat/m50'));
+    const mac2Mission = JSON.parse(await fsp.readFile(path.join(mac2Home, 'app', 'm50.json'), 'utf8'));
+    assert.equal(mac2Mission.repo, '/Users/bob/app');
+    assert.equal(mac2Mission.run_id, 'run_mac2');
+    assert.equal(mac2Mission.transferred_from, 'mac-1');
+    assert.equal(mac2Mission.stages.worktree.path, null);
+    assert.equal(mac2Mission.stages.worktree.branch, 'feat/m50');
+
+    // 3. Split-brain fencing: Mac-1 wakes back up and pushes its stale app/m50.json
+    const wakeSync = await b1.syncFull();
+    assert.equal(wakeSync.fenced, 1);
+    assert.equal(wakeSync.revoked_missions.length, 1);
+    assert.equal(wakeSync.revoked_missions[0].owner_machine_id, 'mac-2');
+
+    // Mac-1's local copy is automatically fenced as aborted/transferred
+    const mac1Fenced = JSON.parse(await fsp.readFile(path.join(mac1Home, 'app', 'm50.json'), 'utf8'));
+    assert.equal(mac1Fenced.stage, 'aborted');
+    assert.equal(mac1Fenced.transferred_to, 'mac-2');
+
+    // Hub overview shows ONLY Mac-2 as owner of m50 (zero duplicates)
+    const st = await (await fetch(base + '/api/state', { headers: { 'x-inbox-token': created.token } })).json();
+    const m50Rows = st.missions.filter((m) => m.id === 'm50');
+    assert.equal(m50Rows.length, 1);
+    assert.equal(m50Rows[0].machine_id, 'mac-2');
+  } finally {
+    if (b1) b1.stop();
+    if (b2) b2.stop();
+    if (srv) await new Promise((r) => srv.close(r));
+    await fsp.rm(hubHome, { recursive: true, force: true });
+    await fsp.rm(mac1Home, { recursive: true, force: true });
+    await fsp.rm(mac2Home, { recursive: true, force: true });
+  }
+});

@@ -1369,6 +1369,12 @@ body.modal-open { overflow: hidden; }
 .fleet-box { margin-top: 10px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); display: flex; flex-direction: column; gap: 3px; }
 .fleet-hdr { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 2px 4px 4px; display: flex; justify-content: space-between; align-items: center; }
 .fleet-row { display: flex; align-items: center; gap: 7px; padding: 5px 6px; border-radius: 6px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 12px; cursor: pointer; text-align: left; width: 100%; }
+.fleet-row-wrap { display: flex; align-items: center; gap: 4px; }
+.fleet-drain { border: 1px solid var(--border); background: transparent; color: var(--muted); border-radius: 5px; font-size: 10px; padding: 2px 5px; cursor: pointer; flex-shrink: 0; }
+.fleet-drain:hover { background: var(--surface-hover); color: var(--text); }
+.fleet-drain.draining { border-color: var(--warn); color: var(--warn); }
+.m-transfer { display: inline-flex; align-items: center; gap: 4px; }
+.m-transfer select { font-size: 12px; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); }
 .fleet-row:hover { background: var(--surface-hover); }
 .fleet-row.on { background: var(--surface-hover); font-weight: 600; }
 .fleet-row .fn { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2043,12 +2049,31 @@ body.modal-open { overflow: hidden; }
         class: "fleet-row" + (!machineFilter ? " on" : ""),
         onclick: () => { machineFilter = ""; load(); },
       }, h("span", { class: "fleet-dot " + (list.some((m) => m.status !== "offline") ? "online" : "offline") }), h("span", { class: "fn" }, "All machines"), h("span", { class: "fc" }, String(totalActive))),
-      ...list.map((m) => h("button", {
-        type: "button",
-        class: "fleet-row" + (machineFilter === m.id ? " on" : ""),
-        title: str(m.name) + " (" + str(m.status) + ")",
-        onclick: () => { machineFilter = m.id; load(); },
-      }, h("span", { class: "fleet-dot " + str(m.status || "offline") }), h("span", { class: "fn" }, str(m.name || m.id)), h("span", { class: "fc" }, String(m.active_missions || 0)))),
+      ...list.map((m) => {
+        const btn = h("button", {
+          type: "button",
+          class: "fleet-row" + (machineFilter === m.id ? " on" : ""),
+          title: str(m.name) + " (" + str(m.status) + ")",
+          onclick: () => { machineFilter = m.id; load(); },
+        }, h("span", { class: "fleet-dot " + str(m.status || "offline") }), h("span", { class: "fn" }, str(m.name || m.id)), h("span", { class: "fc" }, String(m.active_missions || 0)));
+        if (m.status === "offline") return btn;
+        const isDraining = m.status === "draining";
+        const drainBtn = h("button", {
+          type: "button",
+          class: "fleet-drain" + (isDraining ? " draining" : ""),
+          title: isDraining ? "Resume accepting new missions on " + str(m.name) : "Checkpoint & drain " + str(m.name) + " before logoff",
+          onclick: async (ev) => {
+            ev.stopPropagation();
+            const r = await api("/api/fleet/machines/" + encodeURIComponent(m.id) + "/drain", {
+              method: "POST",
+              body: JSON.stringify({ draining: !isDraining, checkpoint: !isDraining }),
+            });
+            if (r.ok) { toast(isDraining ? str(m.name) + " back online" : str(m.name) + " draining & checkpointed"); load(); }
+            else toast("Drain failed: " + str(r.body && r.body.error || r.status), "err");
+          },
+        }, isDraining ? "Resume" : "Drain");
+        return h("div", { class: "fleet-row-wrap" }, btn, drainBtn);
+      }),
     ];
     box.replaceChildren(...rows);
   }
@@ -2610,6 +2635,40 @@ body.modal-open { overflow: hidden; }
       onclick: () => { actCollapsed = !actCollapsed; render(); },
     }, IC.panel(), actCollapsed ? "Show activity" : "Activity");
 
+    let transferCtrl = null;
+    if (state && state.mode === "hub" && !m.terminal) {
+      const others = (Array.isArray(state.machines) ? state.machines : [])
+        .filter((x) => x.status === "online" && x.id !== m.machine_id);
+      if (others.length) {
+        const tsel = h("select", { "aria-label": "Transfer target Mac" },
+          ...others.map((x) => h("option", { value: x.id }, str(x.name || x.id))));
+        const tbtn = h("button", {
+          type: "button",
+          class: "btn sm" + (m.machine_status === "offline" ? " pri" : ""),
+          title: "Transfer mission ownership to another online Mac",
+          onclick: async () => {
+            const toId = tsel.value;
+            if (!toId) return;
+            tbtn.disabled = true;
+            try {
+              const res = await api("/api/missions/" + encodeURIComponent(m.repo_slug) + "/" + encodeURIComponent(m.id) + "/transfer", {
+                method: "POST",
+                body: JSON.stringify({ to_machine_id: toId, from_machine_id: m.machine_id || undefined }),
+              });
+              if (res.ok) {
+                toast("Transferred to " + str((others.find((x) => x.id === toId) || {}).name || toId));
+                load();
+                loadDetail(true);
+              } else {
+                toast("Transfer failed: " + str(res.body && (res.body.message || res.body.error) || res.status), "err");
+              }
+            } finally { tbtn.disabled = false; }
+          },
+        }, "Transfer");
+        transferCtrl = h("span", { class: "m-transfer" }, tsel, tbtn);
+      }
+    }
+
     const topRow = h("div", { class: "m-hero-top" },
       h("a", { class: "m-back", href: "#/missions" }, "← Missions"),
       h("span", { class: "m-sep" }, "/"),
@@ -2635,6 +2694,7 @@ body.modal-open { overflow: hidden; }
           },
         }, "Retry " + str(m.stage)) : null,
         !m.terminal ? autopilotBtn("missions", m.repo_slug, m.id, Boolean(m.autopilot)) : null,
+        transferCtrl,
         actToggle));
 
     const pillCls = m.stage === "done" || m.stage === "ready" ? "ok" : m.stage === "aborted" ? "fail" : m.waiting ? "wait" : "live";

@@ -2,6 +2,8 @@
 // and executes remote commands (answer escalations, manual dispatch, retry, autopilot, etc.).
 // Pure Node 24 built-ins only.
 // Run: HUB_URL=https://hub.example.com HUB_BRIDGE_TOKEN=... node inbox/bridge.mjs
+import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
@@ -18,6 +20,44 @@ const DEFAULT_HEARTBEAT_MS = 15_000;
 const DEFAULT_DEBOUNCE_MS = 500;
 const STREAM_RECONNECT_MS = 2_000;
 const TERMINAL = new Set(['done', 'aborted']);
+const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+async function writeAtomicText(file, text) {
+  await fsp.mkdir(path.dirname(file), { recursive: true });
+  const tmp = file + '.tmp-' + process.pid + '-' + crypto.randomBytes(4).toString('hex');
+  try {
+    await fsp.writeFile(tmp, text, { encoding: 'utf8', flag: 'wx' });
+    await fsp.rename(tmp, file);
+  } catch (err) {
+    await fsp.rm(tmp, { force: true });
+    throw err;
+  }
+}
+
+function defaultGitFetch(repoPath, branch) {
+  return new Promise((resolve) => {
+    execFile('git', ['-C', repoPath, 'fetch', 'origin', branch], { timeout: 30_000 }, (err) => {
+      resolve(!err);
+    });
+  });
+}
+
+function defaultCheckpointRun(slug, id, home) {
+  const script = path.join(PLUGIN_ROOT, 'scripts', 'mission_ops.py');
+  return new Promise((resolve) => {
+    execFile('python3', ['-I', script, 'checkpoint', slug, id], {
+      timeout: 60_000,
+      env: { ...process.env, PIPELINE_HOME: home },
+    }, (err, stdout, stderr) => {
+      if (err) return resolve({ slug, id, ok: false, error: (stderr || err.message || '').trim() });
+      try {
+        resolve({ slug, id, ok: true, ...JSON.parse(stdout) });
+      } catch {
+        resolve({ slug, id, ok: true });
+      }
+    });
+  });
+}
 
 export function sanitizeMachineId(raw) {
   const s = String(raw || 'mac')
@@ -118,6 +158,8 @@ export function createBridge({
   repoList = defaultRepoList,
   workerList = defaultWorkerList,
   deliverRun = null,
+  gitFetchRun = defaultGitFetch,
+  checkpointRun = defaultCheckpointRun,
   fetchImpl = globalThis.fetch,
   enableCommandStream = true,
   log = () => {},
@@ -130,6 +172,7 @@ export function createBridge({
   const resolvedHome = path.resolve(home);
   const deliverOpts = deliverRun ? { run: deliverRun } : {};
   let needsFullSync = true;
+  let statusHint = 'online';
   let lastRunIds = [];
   let lastCoordinatorRunId = null;
   let cachedRepos = Array.isArray(repos) ? repos : [];
@@ -197,7 +240,35 @@ export function createBridge({
       max_missions: maxMissions,
       repos: cachedRepos,
       coordinator_run_id: lastCoordinatorRunId,
+      status_hint: statusHint,
     };
+  }
+
+  async function applyRevocations(revoked) {
+    if (!Array.isArray(revoked) || !revoked.length) return;
+    for (const r of revoked) {
+      if (!r || !r.slug || !r.id) continue;
+      const rel = r.slug + '/' + r.id + '.json';
+      if (!isValidSyncRelPath(rel)) continue;
+      const full = path.join(resolvedHome, rel);
+      try {
+        const m = JSON.parse(await fsp.readFile(full, 'utf8'));
+        if (!m || typeof m !== 'object') continue;
+        if (m.stage === 'aborted' && m.transferred_to === r.owner_machine_id) continue;
+        const at = new Date().toISOString();
+        m.stage = 'aborted';
+        m.transferred_to = r.owner_machine_id;
+        m.note = 'Transferred to ' + r.owner_machine_id;
+        m.updated = at;
+        m.attention = null;
+        if (!Array.isArray(m.events)) m.events = [];
+        m.events.push({ at, text: 'Ownership fenced: transferred to ' + r.owner_machine_id });
+        await writeAtomicText(full, JSON.stringify(m, null, 2) + '\n');
+        log('fenced revoked mission ' + r.key + ' -> owned by ' + r.owner_machine_id);
+      } catch {
+        // file not present locally
+      }
+    }
   }
 
   async function syncFull() {
@@ -213,6 +284,7 @@ export function createBridge({
       workers,
     });
     needsFullSync = false;
+    await applyRevocations(out?.revoked_missions);
     log('full sync ok: written=' + out.written + ' deleted=' + out.deleted);
     return out;
   }
@@ -241,6 +313,7 @@ export function createBridge({
         deletes,
         workers,
       });
+      await applyRevocations(out?.revoked_missions);
       log('delta sync ok: written=' + out.written + ' deleted=' + out.deleted);
       return out;
     } catch (err) {
@@ -363,6 +436,113 @@ export function createBridge({
         await syncDelta(['notices.jsonl']).catch(() => {});
         ok = true;
         result = res;
+      } else if (cmd.type === 'import_mission') {
+        await refreshRepos();
+        const slug = String(p.slug || '');
+        const id = String(p.id || '');
+        const rel = slug + '/' + id + '.json';
+        if (!isValidSyncRelPath(rel) || !p.mission || typeof p.mission !== 'object') {
+          error = 'invalid_import_payload';
+        } else {
+          let localRunId = lastCoordinatorRunId;
+          if (!localRunId) {
+            try {
+              const c = JSON.parse(await fsp.readFile(path.join(resolvedHome, 'coordinator.json'), 'utf8'));
+              if (typeof c?.run_id === 'string' && c.run_id) localRunId = c.run_id;
+            } catch {
+              // ignore
+            }
+          }
+          const localRepo = resolveLocalRepoPath(p.mission.repo || slug);
+          const at = new Date().toISOString();
+          const imported = {
+            ...p.mission,
+            repo: localRepo,
+            repo_slug: slug,
+            run_id: localRunId || p.mission.run_id || null,
+            dispatches: [],
+            attention: null,
+            transferred_from: p.from_machine_id || null,
+            lease_epoch: p.lease_epoch || 1,
+            updated: at,
+          };
+          if (imported.stages?.worktree && typeof imported.stages.worktree === 'object') {
+            imported.stages = {
+              ...imported.stages,
+              worktree: { ...imported.stages.worktree, path: null },
+            };
+          }
+          if (!Array.isArray(imported.events)) imported.events = [];
+          imported.events.push({ at, text: 'Transferred from ' + (p.from_machine_id || 'unknown') + ' to ' + machineId });
+
+          await writeAtomicText(path.join(resolvedHome, rel), JSON.stringify(imported, null, 2) + '\n');
+          const syncedPaths = [rel];
+          if (p.files && typeof p.files === 'object') {
+            for (const [fRel, content] of Object.entries(p.files)) {
+              if (isValidSyncRelPath(fRel) && typeof content === 'string') {
+                await writeAtomicText(path.join(resolvedHome, fRel), content);
+                syncedPaths.push(fRel);
+              }
+            }
+          }
+
+          let fetched = false;
+          if (p.branch && localRepo && gitFetchRun) {
+            fetched = Boolean(await gitFetchRun(localRepo, p.branch));
+          }
+
+          const resumeLines = [
+            `Transferred mission ${slug}/${id} from ${p.from_machine_id || 'another Mac'}.`,
+            `Repo: ${localRepo}`,
+            `Current stage: ${imported.stage || 'unknown'}`,
+            p.branch ? `Remote branch: origin/${p.branch} (fetched=${fetched})` : 'No worktree branch yet.',
+            `Resume this mission on this Mac from its current stage.`,
+          ];
+          const askRes = await sendOutsideAsk({
+            home: resolvedHome,
+            subject: `Resume transferred mission ${imported.ticket || id}`,
+            body: resumeLines.join('\n'),
+            ...deliverOpts,
+          });
+          await syncDelta(syncedPaths).catch(() => {});
+          if (!askRes.ok) {
+            error = askRes.error || 'resume_notify_failed';
+            result = { slug, id, fetched, imported: true };
+          } else {
+            ok = true;
+            result = {
+              slug,
+              id,
+              from_machine_id: p.from_machine_id || null,
+              to_machine_id: machineId,
+              branch: p.branch || null,
+              fetched,
+              message_id: askRes.message_id,
+            };
+          }
+        }
+      } else if (cmd.type === 'set_drain') {
+        statusHint = p.draining ? 'draining' : 'online';
+        const checkpoints = [];
+        if (p.draining && p.checkpoint && checkpointRun) {
+          const snap = await collectSnapshot(resolvedHome);
+          for (const [rel, text] of Object.entries(snap.files)) {
+            const parts = rel.split('/');
+            if (parts.length !== 2 || !parts[1].endsWith('.json')) continue;
+            if (parts[0] === 'escalations' || parts[0] === 'schedules' || parts[0] === 'proposals') continue;
+            try {
+              const m = JSON.parse(text);
+              if (m && !TERMINAL.has(m.stage) && m.stages?.worktree?.branch && m.stages?.worktree?.path) {
+                checkpoints.push(await checkpointRun(parts[0], parts[1].slice(0, -5), resolvedHome));
+              }
+            } catch {
+              // skip bad json
+            }
+          }
+        }
+        await postJson('/api/fleet/heartbeat', baseMeta()).catch(() => {});
+        ok = true;
+        result = { draining: p.draining, status: statusHint, checkpoints };
       } else {
         error = 'unknown_command_type: ' + cmd.type;
       }
@@ -397,6 +577,7 @@ export function createBridge({
         ...baseMeta(),
         workers,
       });
+      await applyRevocations(out?.revoked_missions);
       if (Array.isArray(out?.pending_commands) && out.pending_commands.length) {
         for (const cmd of out.pending_commands) {
           executeCommand(cmd).catch((err) => log('cmd error: ' + (err?.message || err)));

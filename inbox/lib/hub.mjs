@@ -18,11 +18,12 @@ const TOP_LEVEL_SYNC_FILES = new Set(['notices.jsonl', 'metrics.jsonl', 'coordin
 const RESERVED_DIRS = new Set(['files', 'escalations', 'proposals', 'epics', 'schedules']);
 const META_FILE = '_machine.json';
 const COMMANDS_FILE = '_commands.json';
+const TRANSFERS_FILE = 'transfers.json';
 const MAX_STORED_COMMANDS = 200;
 export const ALLOWED_COMMAND_TYPES = [
   'answer_escalation', 'discuss_escalation', 'close_escalation',
   'dispatch_mission', 'set_autopilot', 'retry_mission',
-  'resume_watchdog', 'clear_notice',
+  'resume_watchdog', 'clear_notice', 'import_mission', 'set_drain',
 ];
 
 export function isValidMachineId(id) {
@@ -92,6 +93,36 @@ async function readJson(file) {
   } catch {
     return null;
   }
+}
+
+export async function readTransfers(hubHome) {
+  const obj = await readJson(path.join(hubHome, TRANSFERS_FILE));
+  return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : {};
+}
+
+async function writeTransfers(hubHome, transfers) {
+  await writeAtomicText(path.join(hubHome, TRANSFERS_FILE), JSON.stringify(transfers, null, 2) + '\n');
+}
+
+function missionKeyFromRel(rel) {
+  const parts = String(rel || '').split('/');
+  if (parts.length !== 2) return null;
+  const [dir, file] = parts;
+  if (RESERVED_DIRS.has(dir) || !file.endsWith('.json')) return null;
+  return dir + '/' + file.slice(0, -5);
+}
+
+export async function revokedMissionsFor(hubHome, machineId) {
+  const transfers = await readTransfers(hubHome);
+  const out = [];
+  for (const [key, t] of Object.entries(transfers)) {
+    if (!t || typeof t !== 'object' || t.owner_machine_id === machineId) continue;
+    if (t.from_machine_id === machineId) {
+      const [slug, id] = key.split('/');
+      out.push({ key, slug, id, owner_machine_id: t.owner_machine_id, lease_epoch: t.lease_epoch || 1 });
+    }
+  }
+  return out;
 }
 
 function normalizeWorkersMap(workers) {
@@ -174,7 +205,8 @@ export async function ingestHeartbeat(hubHome, payload = {}, { now = Date.now, o
   await writeAtomicText(metaPath, JSON.stringify(next, null, 2) + '\n');
   const view = machineView(next, nowMs, offlineAfterMs);
   const changed = prevStatus !== view.status || workersMap !== null;
-  return { ok: true, machine: view, changed };
+  const revoked_missions = await revokedMissionsFor(hubHome, id);
+  return { ok: true, machine: view, changed, revoked_missions };
 }
 
 /** Walk a machine mirror directory and return all syncable relative paths currently on disk. */
@@ -228,11 +260,21 @@ export async function ingestSync(hubHome, payload = {}, { now = Date.now, offlin
 
   const dir = machineDir(hubHome, id);
   await fsp.mkdir(dir, { recursive: true });
+  const transfers = await readTransfers(hubHome);
 
   let written = 0;
   let deleted = 0;
+  let fenced = 0;
+  const keptRel = new Set();
   for (const [rel, content] of Object.entries(files)) {
+    const mk = missionKeyFromRel(rel);
+    if (mk && transfers[mk] && transfers[mk].owner_machine_id !== id) {
+      // Ownership fenced: ignore stale mission file from previous owner
+      fenced++;
+      continue;
+    }
     await writeAtomicText(path.join(dir, rel), content);
+    keptRel.add(rel);
     written++;
   }
   for (const rel of deletes) {
@@ -244,10 +286,9 @@ export async function ingestSync(hubHome, payload = {}, { now = Date.now, offlin
     }
   }
   if (payload.full === true) {
-    const keep = new Set(Object.keys(files));
     const existing = await listMirroredFiles(dir);
     for (const rel of existing) {
-      if (!keep.has(rel)) {
+      if (!keptRel.has(rel)) {
         await fsp.rm(path.join(dir, rel), { force: true });
         deleted++;
       }
@@ -255,7 +296,7 @@ export async function ingestSync(hubHome, payload = {}, { now = Date.now, offlin
   }
 
   const hb = await ingestHeartbeat(hubHome, payload, { now, offlineAfterMs });
-  return { ok: true, machine: hb.machine, written, deleted };
+  return { ok: true, machine: hb.machine, written, deleted, fenced, revoked_missions: hb.revoked_missions };
 }
 
 async function readAllMachineMetas(hubHome) {
@@ -294,6 +335,7 @@ function tag(obj, m) {
 export async function hubOverview(hubHome, { now = Date.now, offlineAfterMs = DEFAULT_OFFLINE_AFTER_MS, machineFilter = null } = {}) {
   const nowMs = now();
   const metas = await readAllMachineMetas(hubHome);
+  const transfers = await readTransfers(hubHome);
   const machines = [];
   const missions = [];
   const workers = [];
@@ -326,7 +368,11 @@ export async function hubOverview(hubHome, { now = Date.now, offlineAfterMs = DE
 
     if (machineFilter && machineFilter !== meta.id) continue;
 
-    for (const m of ov.missions) missions.push(tag(m, mv));
+    for (const m of ov.missions) {
+      const t = transfers[m.repo_slug + '/' + m.id];
+      if (t && t.owner_machine_id !== meta.id) continue;
+      missions.push(tag(m, mv));
+    }
     for (const w of ov.workers) workers.push(tag(w, mv));
     for (const n of ov.notices) notices.push(tag(n, mv));
     for (const it of ov.items) items.push(tag(it, mv));
@@ -379,7 +425,24 @@ async function resolveMachineFor(hubHome, machineId, relPath, { now = Date.now, 
     if (!meta) return null;
     return { meta, view: machineView(meta, nowMs, offlineAfterMs), dir: machineDir(hubHome, meta.id) };
   }
-  // No machineId specified: find first machine whose mirror contains relPath
+  // No machineId specified: check transfers registry first for mission paths, then scan mirrors
+  const mk = missionKeyFromRel(relPath.split(path.sep).join('/'));
+  if (mk) {
+    const transfers = await readTransfers(hubHome);
+    const ownerId = transfers[mk]?.owner_machine_id;
+    if (ownerId) {
+      const meta = metas.find((m) => m.id === ownerId);
+      if (meta) {
+        const dir = machineDir(hubHome, meta.id);
+        try {
+          await fsp.access(path.join(dir, relPath));
+          return { meta, view: machineView(meta, nowMs, offlineAfterMs), dir };
+        } catch {
+          // fall through to scan
+        }
+      }
+    }
+  }
   for (const meta of metas) {
     const dir = machineDir(hubHome, meta.id);
     try {
@@ -704,4 +767,84 @@ export function createCommandRelay(hubHome, { now = Date.now, offlineAfterMs = D
   }
 
   return { enqueue, enqueueAndWait, claimPending, ack, attachStream, listCommands, closeAll };
+}
+
+/**
+ * Phase 3: Prepare a cross-Mac mission transfer with ownership lease fencing.
+ * Records the new owner in transfers.json, removes the stale mirror file on the old owner,
+ * and returns the import_mission command spec to enqueue on the target Mac.
+ */
+export async function prepareMissionTransfer(hubHome, { slug, id, toMachineId, fromMachineId = null } = {}, { now = Date.now, offlineAfterMs = DEFAULT_OFFLINE_AFTER_MS } = {}) {
+  if (!SEG_RE.test(String(slug || '')) || !SEG_RE.test(String(id || ''))) {
+    throw Object.assign(new Error('invalid mission slug or id'), { code: 'BAD_VALUE' });
+  }
+  if (!isValidMachineId(toMachineId)) {
+    throw Object.assign(new Error('invalid to_machine_id'), { code: 'BAD_VALUE' });
+  }
+  const nowMs = now();
+  const machines = await listMachines(hubHome, { now: () => nowMs, offlineAfterMs });
+  const target = machines.find((m) => m.id === toMachineId);
+  if (!target) throw Object.assign(new Error('target machine not found: ' + toMachineId), { code: 'NOT_FOUND' });
+  if (target.status === 'offline') throw Object.assign(new Error('target machine is offline: ' + target.name), { code: 'MACHINE_OFFLINE' });
+  if (target.status === 'draining') throw Object.assign(new Error('target machine is draining: ' + target.name), { code: 'MACHINE_DRAINING' });
+
+  const rel = path.join(slug, id + '.json');
+  const hit = await resolveMachineFor(hubHome, fromMachineId, rel, { now: () => nowMs, offlineAfterMs });
+  if (!hit) throw Object.assign(new Error('mission not found: ' + slug + '/' + id), { code: 'NOT_FOUND' });
+  if (hit.view.id === toMachineId) {
+    throw Object.assign(new Error('mission is already owned by ' + toMachineId), { code: 'BAD_VALUE' });
+  }
+
+  const mission = await readJson(path.join(hit.dir, rel));
+  if (!mission || typeof mission !== 'object') {
+    throw Object.assign(new Error('mission file unreadable'), { code: 'NOT_FOUND' });
+  }
+
+  const files = {};
+  const orderRel = path.posix.join('files', slug, id, 'order.json');
+  try {
+    files[orderRel] = await fsp.readFile(path.join(hit.dir, orderRel), 'utf8');
+  } catch {
+    // optional
+  }
+
+  const key = slug + '/' + id;
+  const transfers = await readTransfers(hubHome);
+  const prevEpoch = Number(transfers[key]?.lease_epoch || 0);
+  const transfer = {
+    key,
+    slug,
+    id,
+    owner_machine_id: toMachineId,
+    from_machine_id: hit.view.id,
+    transferred_at: new Date(nowMs).toISOString(),
+    lease_epoch: prevEpoch + 1,
+  };
+  transfers[key] = transfer;
+  await writeTransfers(hubHome, transfers);
+
+  // Clean old mirror copy so Hub immediately reflects the transfer
+  await fsp.rm(path.join(hit.dir, rel), { force: true }).catch(() => {});
+
+  const branch = mission?.stages?.worktree?.branch || null;
+  const base_branch = mission?.base_branch || null;
+
+  return {
+    transfer,
+    commandSpec: {
+      machine_id: toMachineId,
+      type: 'import_mission',
+      allowDraining: false,
+      payload: {
+        slug,
+        id,
+        from_machine_id: hit.view.id,
+        lease_epoch: transfer.lease_epoch,
+        mission,
+        files,
+        branch,
+        base_branch,
+      },
+    },
+  };
 }
