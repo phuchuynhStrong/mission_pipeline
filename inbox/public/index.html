@@ -1292,33 +1292,183 @@ body.modal-open { overflow: hidden; }
 .lin-title { font-size: 13.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lin-sub { font-size: 11.5px; color: var(--text-dim); margin-top: 2px; display: flex; gap: 8px; flex-wrap: wrap; }
 .lin-acts { display: flex; gap: 6px; align-items: center; }
-.lin-modal { width: min(920px, 95vw); max-height: 90vh; display: flex; flex-direction: column; padding: 0; overflow: hidden; }
-.lin-mhead {
-  padding: 14px 18px; border-bottom: 1px solid var(--border); background: var(--bg-subtle);
-  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+
+/* Linear ticket viewer shares .modal-bg.reader-bg and .modal.reader-modal sizing/fullscreen mechanism */
+.modal.reader-modal.lin-modal { display: flex; flex-direction: column; }
+.lin-mhead { gap: 8px; }
+.lin-crumb {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 12.5px; color: var(--text-dim);
 }
-.lin-mbody { padding: 18px 20px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 16px; }
-.lin-title-h { margin: 0; font-size: 18px; font-weight: 650; line-height: 1.3; }
-.lin-meta-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.lin-crumb-sep { opacity: .45; user-select: none; }
+.lin-crumb-link {
+  border: 0; background: transparent; padding: 2px 5px; border-radius: 5px;
+  font: inherit; color: var(--text-sec); cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
+}
+.lin-crumb-link:hover { background: var(--surface-hover); color: var(--text); }
+.lin-crumb .lin-key {
+  padding: 2px 6px; border-radius: 5px; cursor: pointer; transition: background .12s;
+}
+.lin-crumb .lin-key:hover { background: var(--accent-dim); }
+.lin-stage { display: flex; flex-direction: column; background: var(--bg); }
+.lin-mbody {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden;
+  zoom: var(--z, 1);
+}
+.lin-layout {
+  display: grid; grid-template-columns: minmax(0, 1fr) 300px;
+  flex: 1; min-height: 0; height: 100%; overflow: hidden;
+}
+.lin-main {
+  overflow-y: auto; padding: 30px 44px 56px; background: var(--surface); min-width: 0;
+}
+.lin-main-inner { max-width: 820px; margin: 0 auto; display: flex; flex-direction: column; gap: 22px; }
+.lin-title-h {
+  margin: 0; font-size: 24px; font-weight: 650; line-height: 1.28; letter-spacing: -0.02em; color: var(--text);
+}
+.lin-desc .m-art-md { font-size: 14.5px; line-height: 1.65; color: var(--text); }
+.lin-desc .m-art-md > :first-child { margin-top: 0; }
+.lin-desc .m-art-md > :last-child { margin-bottom: 0; }
+.lin-empty-desc { margin: 0; font-size: 13.5px; color: var(--text-dim); font-style: italic; }
+
+.lin-sec { border-top: 1px solid var(--border); padding-top: 18px; display: flex; flex-direction: column; gap: 10px; }
+.lin-sec-head { display: flex; align-items: center; gap: 8px; }
+.lin-sec-h {
+  font-size: 12.5px; font-weight: 600; color: var(--text-sec); margin: 0; letter-spacing: -0.01em;
+}
+.lin-sec-cnt {
+  font-size: 11px; font-weight: 600; color: var(--text-dim); background: var(--bg-subtle);
+  border: 1px solid var(--border); border-radius: 999px; padding: 1px 7px; font-variant-numeric: tabular-nums;
+}
+.lin-prog {
+  margin-left: auto; display: inline-flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--text-dim);
+}
+.lin-prog-bar {
+  width: 64px; height: 5px; border-radius: 999px; background: var(--bg-subtle);
+  border: 1px solid var(--border); overflow: hidden;
+}
+.lin-prog-bar i { display: block; height: 100%; background: var(--ok); border-radius: 999px; }
+
+.lin-issue-list {
+  border: 1px solid var(--border); border-radius: var(--r2); background: var(--bg-subtle); overflow: hidden;
+}
+.lin-issue-row {
+  display: flex; align-items: center; gap: 9px; padding: 9px 12px;
+  border-bottom: 1px solid var(--border); font-size: 13px; background: var(--surface);
+  transition: background .1s;
+}
+.lin-issue-row:last-child { border-bottom: 0; }
+.lin-issue-row.clickable { cursor: pointer; }
+.lin-issue-row.clickable:hover { background: var(--surface-hover); }
+.lin-issue-row .lin-key { font-size: 11.5px; color: var(--text-dim); font-weight: 500; flex-shrink: 0; }
+.lin-issue-row .lin-rtitle { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 500; }
+.lin-issue-row .lin-rstate { font-size: 11.5px; color: var(--text-dim); flex-shrink: 0; }
+
+.lin-rel-tag {
+  font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 5px; flex-shrink: 0;
+  border: 1px solid var(--border); background: var(--bg-subtle); color: var(--text-sec); text-transform: capitalize;
+}
+.lin-rel-tag.blocks { color: var(--err); border-color: var(--err-dim); background: var(--err-dim); }
+.lin-rel-tag.blocked { color: var(--warn); border-color: var(--warn-dim); background: var(--warn-dim); }
+
+.lin-att-row {
+  display: flex; align-items: center; gap: 10px; padding: 9px 12px;
+  border-bottom: 1px solid var(--border); background: var(--surface); font-size: 13px;
+  text-decoration: none; color: var(--text); transition: background .1s;
+}
+.lin-att-row:last-child { border-bottom: 0; }
+.lin-att-row:hover { background: var(--surface-hover); }
+.lin-att-row .lin-att-host { font-size: 11.5px; color: var(--text-dim); margin-left: auto; flex-shrink: 0; }
+
+.lin-thread {
+  border: 1px solid var(--border); border-radius: var(--r2); background: var(--surface); overflow: hidden;
+}
+.lin-comment { padding: 13px 16px; }
+.lin-replies {
+  border-top: 1px solid var(--border); background: var(--bg-subtle); padding: 4px 0;
+}
+.lin-comment.reply {
+  padding: 10px 16px 10px 26px; position: relative; border-top: 1px solid var(--border);
+}
+.lin-comment.reply:first-child { border-top: 0; }
+.lin-comment.reply::before {
+  content: ""; position: absolute; left: 15px; top: 10px; bottom: 10px; width: 2px;
+  border-radius: 2px; background: var(--border-bright);
+}
+.lin-ch { display: flex; gap: 8px; align-items: center; font-size: 12.5px; color: var(--text-dim); margin-bottom: 8px; }
+.lin-ch b { color: var(--text); font-weight: 600; }
+.lin-comment .m-art-md { font-size: 13.5px; line-height: 1.6; }
+.lin-comment .m-art-md > :last-child { margin-bottom: 0; }
+
+.lin-avatar {
+  width: 20px; height: 20px; border-radius: 50%; flex: 0 0 auto;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 10px; font-weight: 700; letter-spacing: -0.02em; color: #fff; user-select: none;
+}
+.lin-ico { width: 14px; height: 14px; flex: 0 0 auto; display: inline-block; vertical-align: -2px; }
+
+/* Right Properties Sidebar (Linear-style) */
+.lin-side {
+  border-left: 1px solid var(--border); background: var(--bg-subtle);
+  overflow-y: auto; padding: 20px 18px 28px; display: flex; flex-direction: column; gap: 18px;
+}
+.lin-side-sec { display: flex; flex-direction: column; gap: 4px; }
+.lin-side-sec + .lin-side-sec { border-top: 1px solid var(--border); padding-top: 16px; }
+.lin-side-h {
+  font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em;
+  color: var(--text-dim); margin: 0 0 6px;
+}
+.lin-prop {
+  display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: start; gap: 8px;
+  padding: 5px 4px; font-size: 12.5px; border-radius: 6px;
+}
+.lin-prop-k { color: var(--text-dim); font-weight: 500; padding-top: 1px; }
+.lin-prop-v {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--text); min-width: 0;
+  word-break: break-word;
+}
+.lin-prop-v.muted { color: var(--text-dim); }
 .lin-badge {
   display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px;
   font-size: 11.5px; font-weight: 500; border: 1px solid var(--border); background: var(--surface); color: var(--text);
 }
-.lin-badge .dot { width: 7px; height: 7px; border-radius: 50%; }
-.lin-sec { border-top: 1px solid var(--border); padding-top: 12px; }
-.lin-sec-h { font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--text-dim); margin: 0 0 8px; }
-.lin-rel-row {
-  display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 6px;
-  border: 1px solid var(--border); background: var(--bg-subtle); margin-bottom: 5px; font-size: 12.5px;
+.lin-badge .dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+.lin-copy-pill {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+  padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text-sec); font: 500 11.5px var(--mono);
+  cursor: pointer; text-align: left; transition: border-color .12s, color .12s;
 }
-.lin-rel-row.clickable { cursor: pointer; }
-.lin-rel-row.clickable:hover { border-color: var(--accent); }
-.lin-comment {
-  border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; background: var(--bg-subtle); margin-bottom: 8px;
+.lin-copy-pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lin-copy-pill:hover { border-color: var(--accent); color: var(--text); }
+.lin-parent-btn {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 100%;
+  border: 1px solid var(--border); background: var(--surface); border-radius: 6px;
+  padding: 3px 8px; font-size: 12px; color: var(--text); cursor: pointer; text-align: left;
 }
-.lin-comment.reply { margin-left: 20px; border-left: 2px solid var(--accent); }
-.lin-ch { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--text-dim); margin-bottom: 6px; }
-.lin-ch b { color: var(--text); font-weight: 600; }
+.lin-parent-btn:hover { border-color: var(--accent); }
+.lin-mission-card {
+  display: flex; flex-direction: column; gap: 4px; padding: 9px 11px; border-radius: 8px;
+  border: 1px solid var(--border-bright); background: var(--surface); text-decoration: none;
+  color: var(--text); font-size: 12.5px; transition: border-color .12s;
+}
+.lin-mission-card:hover { border-color: var(--accent); }
+.lin-mission-card .lmc-top { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-dim); }
+.lin-mission-card .lmc-title { font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.m-art-md li.task-item { list-style: none; margin-left: -18px; display: flex; align-items: flex-start; gap: 7px; }
+.m-art-md li.task-item .task-box {
+  width: 14px; height: 14px; border-radius: 3.5px; border: 1.5px solid var(--border-bright);
+  display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; margin-top: 4px;
+  font-size: 10px; line-height: 1; color: #fff;
+}
+.m-art-md li.task-item.done .task-box { background: var(--accent); border-color: var(--accent); }
+.m-art-md li.task-item.done > span:last-child { color: var(--text-dim); text-decoration: line-through; }
+
+@media (max-width: 900px) {
+  .lin-layout { grid-template-columns: 1fr; overflow-y: auto; }
+  .lin-main { overflow-y: visible; padding: 20px 18px 28px; }
+  .lin-side { overflow-y: visible; border-left: 0; border-top: 1px solid var(--border); }
+}
 .lm-ticket-row { display: flex; gap: 6px; align-items: center; }
 .lm-ticket-row input { flex: 1; }
 
@@ -1647,21 +1797,32 @@ body.modal-open { overflow: hidden; }
   </div>
 </div>
 
-<!-- Linear ticket viewer modal -->
-<div class="modal-bg" id="linear-modal" hidden role="dialog" aria-modal="true" aria-labelledby="lin-m-title">
-  <div class="modal lin-modal">
-    <div class="lin-mhead">
-      <button class="btn sm ghost" id="lin-m-back" type="button" hidden>← Back</button>
-      <span class="lin-key" id="lin-m-key"></span>
+<!-- Linear ticket viewer modal (shares embedded reader mechanism) -->
+<div class="modal-bg reader-bg" id="linear-modal" hidden role="dialog" aria-modal="true" aria-labelledby="lin-m-title">
+  <div class="modal reader-modal lin-modal" id="linear-dialog">
+    <div class="reader-head lin-mhead">
+      <button class="btn sm ghost" id="lin-m-back" type="button" hidden title="Back to previous issue ([)">← Back</button>
+      <div class="lin-crumb" id="lin-m-crumb">
+        <span class="lin-key" id="lin-m-key"></span>
+      </div>
       <span class="lin-badge" id="lin-m-state" hidden></span>
-      <span style="flex:1"></span>
-      <button class="btn sm" id="lin-m-refresh" type="button" title="Refresh from Linear">Refresh</button>
-      <button class="btn sm" id="lin-m-copy" type="button" title="Copy ticket ID">Copy ID</button>
-      <button class="btn sm pri" id="lin-m-launch" type="button" title="Launch mission for this ticket">Launch mission</button>
-      <a class="btn sm ghost" id="lin-m-ext" href="#" target="_blank" rel="noopener noreferrer" hidden>Linear ↗</a>
-      <button class="btn sm" id="lin-m-close" type="button" title="Close (Esc)">Close</button>
+      <div class="racts">
+        <div class="zoom-ctrl" role="group" aria-label="Zoom">
+          <button class="btn sm ghost" id="lin-zoom-out" type="button" title="Zoom out (−)">−</button>
+          <button class="btn sm ghost zoom-val" id="lin-zoom-reset" type="button" title="Reset zoom (100%)">100%</button>
+          <button class="btn sm ghost" id="lin-zoom-in" type="button" title="Zoom in (+)">+</button>
+        </div>
+        <button class="btn sm" id="lin-m-full" type="button" title="Toggle full-bleed viewport (F)">Full screen</button>
+        <button class="btn sm ghost" id="lin-m-refresh" type="button" title="Refresh from Linear">Refresh</button>
+        <button class="btn sm ghost" id="lin-m-copy" type="button" title="Copy ticket ID">Copy ID</button>
+        <button class="btn sm pri" id="lin-m-launch" type="button" title="Launch mission for this ticket">Launch mission</button>
+        <a class="btn sm ghost" id="lin-m-ext" href="#" target="_blank" rel="noopener noreferrer" hidden>Linear ↗</a>
+        <button class="btn sm" id="lin-m-close" type="button" title="Close (Esc)">Close</button>
+      </div>
     </div>
-    <div class="lin-mbody" id="lin-m-body"></div>
+    <div class="reader-stage lin-stage" id="lin-m-stage">
+      <div class="lin-mbody" id="lin-m-body"></div>
+    </div>
   </div>
 </div>
 
@@ -1820,11 +1981,23 @@ body.modal-open { overflow: hidden; }
   let readerReturnFocus = null;
   let missionWide = false;
 
+  function syncModalOpen() {
+    const anyOpen = !$("reader-modal").hidden || !$("linear-modal").hidden;
+    document.body.classList.toggle("modal-open", anyOpen);
+  }
   function applyReaderZoom() {
-    $("reader-stage").style.setProperty("--z", String(readerZoom));
-    $("reader-zoom-reset").textContent = Math.round(readerZoom * 100) + "%";
-    $("reader-zoom-out").disabled = READER_ZOOMS.indexOf(readerZoom) <= 0;
-    $("reader-zoom-in").disabled = READER_ZOOMS.indexOf(readerZoom) >= READER_ZOOMS.length - 1;
+    const zStr = String(readerZoom);
+    const pct = Math.round(readerZoom * 100) + "%";
+    const atMin = READER_ZOOMS.indexOf(readerZoom) <= 0;
+    const atMax = READER_ZOOMS.indexOf(readerZoom) >= READER_ZOOMS.length - 1;
+    $("reader-stage").style.setProperty("--z", zStr);
+    $("reader-zoom-reset").textContent = pct;
+    $("reader-zoom-out").disabled = atMin;
+    $("reader-zoom-in").disabled = atMax;
+    $("lin-m-stage").style.setProperty("--z", zStr);
+    $("lin-zoom-reset").textContent = pct;
+    $("lin-zoom-out").disabled = atMin;
+    $("lin-zoom-in").disabled = atMax;
   }
   function setReaderZoom(z) {
     readerZoom = z;
@@ -1837,9 +2010,19 @@ body.modal-open { overflow: hidden; }
     if (next !== readerZoom) setReaderZoom(next);
   }
   function applyReaderFull() {
+    const lbl = readerFull ? "Windowed" : "Full screen";
+    const pressed = String(readerFull);
     $("reader-modal").classList.toggle("full", readerFull);
-    $("reader-full").textContent = readerFull ? "Windowed" : "Full screen";
-    $("reader-full").setAttribute("aria-pressed", String(readerFull));
+    $("reader-full").textContent = lbl;
+    $("reader-full").setAttribute("aria-pressed", pressed);
+    $("linear-modal").classList.toggle("full", readerFull);
+    $("lin-m-full").textContent = lbl;
+    $("lin-m-full").setAttribute("aria-pressed", pressed);
+  }
+  function toggleReaderFull() {
+    readerFull = !readerFull;
+    localStorage.setItem("factory-reader-full", readerFull ? "1" : "0");
+    applyReaderFull();
   }
   function renderReaderTabs() {
     const box = $("reader-tabs");
@@ -1875,7 +2058,7 @@ body.modal-open { overflow: hidden; }
     applyReaderFull();
     renderReaderTabs();
     $("reader-modal").hidden = false;
-    document.body.classList.add("modal-open");
+    syncModalOpen();
     $("reader-close").focus();
   }
   function closeReader() {
@@ -1884,7 +2067,7 @@ body.modal-open { overflow: hidden; }
     $("reader-frame").src = "about:blank";
     readerPages = [];
     readerPageIdx = -1;
-    document.body.classList.remove("modal-open");
+    syncModalOpen();
     if (readerReturnFocus && readerReturnFocus.isConnected && typeof readerReturnFocus.focus === "function") {
       try { readerReturnFocus.focus({ preventScroll: true }); } catch { /* ignore */ }
     }
@@ -1893,11 +2076,7 @@ body.modal-open { overflow: hidden; }
   $("reader-zoom-out").addEventListener("click", () => stepReaderZoom(-1));
   $("reader-zoom-in").addEventListener("click", () => stepReaderZoom(1));
   $("reader-zoom-reset").addEventListener("click", () => setReaderZoom(1));
-  $("reader-full").addEventListener("click", () => {
-    readerFull = !readerFull;
-    localStorage.setItem("factory-reader-full", readerFull ? "1" : "0");
-    applyReaderFull();
-  });
+  $("reader-full").addEventListener("click", toggleReaderFull);
   $("reader-close").addEventListener("click", closeReader);
   $("reader-modal").addEventListener("click", (e) => { if (e.target === $("reader-modal")) closeReader(); });
 
@@ -2886,7 +3065,16 @@ body.modal-open { overflow: hidden; }
       if (/^\s*[-*+]\s+/.test(ln)) {
         const ul = h("ul");
         while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
-          ul.append(h("li", {}, ...mdInline(lines[i].replace(/^\s*[-*+]\s+/, ""))));
+          const itemTxt = lines[i].replace(/^\s*[-*+]\s+/, "");
+          const tm = /^\[([ xX])\]\s+(.*)$/.exec(itemTxt);
+          if (tm) {
+            const done = tm[1].toLowerCase() === "x";
+            ul.append(h("li", { class: "task-item" + (done ? " done" : "") },
+              h("span", { class: "task-box", "aria-hidden": "true" }, done ? "✓" : ""),
+              h("span", {}, ...mdInline(tm[2]))));
+          } else {
+            ul.append(h("li", {}, ...mdInline(itemTxt)));
+          }
           i++;
         }
         root.append(ul);
@@ -4151,24 +4339,110 @@ body.modal-open { overflow: hidden; }
     }
   });
 
+  let linReturnFocus = null;
+
+  function linStatusIcon(state) {
+    const st = state || {};
+    const type = str(st.type).toLowerCase();
+    const name = str(st.name).toLowerCase();
+    const color = st.color || (type === "completed" ? "#5e6ad2" : type === "started" ? "#f2c94c" : type === "canceled" ? "#94a3b8" : "#94a3b8");
+    const title = str(st.name || st.type || "Status");
+    if (type === "completed" || name === "done") {
+      return s("svg", { class: "lin-ico", viewBox: "0 0 16 16", fill: "none", "aria-label": title },
+        s("circle", { cx: "8", cy: "8", r: "6.5", fill: color }),
+        s("path", { d: "M5.2 8.2l1.9 1.9 3.7-4.1", stroke: "#fff", "stroke-width": "1.6", "stroke-linecap": "round", "stroke-linejoin": "round" }));
+    }
+    if (type === "canceled" || type === "cancelled") {
+      return s("svg", { class: "lin-ico", viewBox: "0 0 16 16", fill: "none", "aria-label": title },
+        s("circle", { cx: "8", cy: "8", r: "6.2", stroke: color, "stroke-width": "1.5" }),
+        s("path", { d: "M5.7 5.7l4.6 4.6M10.3 5.7l-4.6 4.6", stroke: color, "stroke-width": "1.4", "stroke-linecap": "round" }));
+    }
+    if (type === "started" || name.includes("progress") || name.includes("review")) {
+      return s("svg", { class: "lin-ico", viewBox: "0 0 16 16", fill: "none", "aria-label": title },
+        s("circle", { cx: "8", cy: "8", r: "6.2", stroke: color, "stroke-width": "1.5" }),
+        s("path", { d: "M8 3.2A4.8 4.8 0 0 1 8 12.8Z", fill: color }));
+    }
+    if (type === "backlog" || type === "triage") {
+      return s("svg", { class: "lin-ico", viewBox: "0 0 16 16", fill: "none", "aria-label": title },
+        s("circle", { cx: "8", cy: "8", r: "6.2", stroke: color, "stroke-width": "1.5", "stroke-dasharray": "2.2 2.2" }));
+    }
+    return s("svg", { class: "lin-ico", viewBox: "0 0 16 16", fill: "none", "aria-label": title },
+      s("circle", { cx: "8", cy: "8", r: "6.2", stroke: color, "stroke-width": "1.5" }));
+  }
+
+  function linPriorityIcon(priorityLabel, priorityNum) {
+    const lbl = str(priorityLabel).toLowerCase();
+    const p = lbl === "urgent" || priorityNum === 1 ? 1
+      : lbl === "high" || priorityNum === 2 ? 2
+      : lbl === "medium" || priorityNum === 3 ? 3
+      : lbl === "low" || priorityNum === 4 ? 4 : 0;
+    if (p === 1) {
+      return s("svg", { class: "lin-ico", viewBox: "0 0 16 16", fill: "none", "aria-label": "Urgent" },
+        s("rect", { x: "2", y: "2", width: "12", height: "12", rx: "2.5", fill: "#ea580c" }),
+        s("path", { d: "M8 4.8v4.1", stroke: "#fff", "stroke-width": "1.7", "stroke-linecap": "round" }),
+        s("circle", { cx: "8", cy: "11.3", r: "1", fill: "#fff" }));
+    }
+    if (p >= 2 && p <= 4) {
+      const bars = p === 2 ? 3 : p === 3 ? 2 : 1;
+      const hi = "currentColor";
+      const lo = "var(--border-bright)";
+      return s("svg", { class: "lin-ico", viewBox: "0 0 16 16", fill: "none", "aria-label": str(priorityLabel) },
+        s("rect", { x: "2.5", y: "9.5", width: "2.6", height: "4", rx: "0.7", fill: bars >= 1 ? hi : lo }),
+        s("rect", { x: "6.7", y: "6.5", width: "2.6", height: "7", rx: "0.7", fill: bars >= 2 ? hi : lo }),
+        s("rect", { x: "10.9", y: "3", width: "2.6", height: "10.5", rx: "0.7", fill: bars >= 3 ? hi : lo }));
+    }
+    return s("svg", { class: "lin-ico", viewBox: "0 0 16 16", fill: "none", "aria-label": "No priority" },
+      s("path", { d: "M3 8h2M7 8h2M11 8h2", stroke: "var(--text-dim)", "stroke-width": "1.6", "stroke-linecap": "round" }));
+  }
+
+  function linAvatar(name) {
+    const n = str(name).trim() || "?";
+    const parts = n.split(/\s+/).filter(Boolean);
+    const init = parts.length >= 2 ? (parts[0][0] + parts[parts.length - 1][0]).toUpperCase() : n.slice(0, 2).toUpperCase();
+    let hash = 0;
+    for (let i = 0; i < n.length; i++) hash = ((hash << 5) - hash + n.charCodeAt(i)) | 0;
+    const palette = ["#5e6ad2", "#4f46e5", "#0891b2", "#059669", "#d97706", "#db2777", "#7c3aed", "#2563eb"];
+    const bg = palette[Math.abs(hash) % palette.length];
+    return h("span", { class: "lin-avatar", style: "background:" + bg, title: n, "aria-hidden": "true" }, init);
+  }
+
+  function linBranchIcon() {
+    return s("svg", { class: "lin-ico", viewBox: "0 0 16 16", fill: "none", "aria-hidden": "true" },
+      s("circle", { cx: "4.5", cy: "3.8", r: "1.6", stroke: "currentColor", "stroke-width": "1.4" }),
+      s("circle", { cx: "4.5", cy: "12.2", r: "1.6", stroke: "currentColor", "stroke-width": "1.4" }),
+      s("circle", { cx: "11.5", cy: "6.2", r: "1.6", stroke: "currentColor", "stroke-width": "1.4" }),
+      s("path", { d: "M4.5 5.4v5.2M11.5 7.8c0 2.2-2.2 2.8-7 2.8", stroke: "currentColor", "stroke-width": "1.4", "stroke-linecap": "round" }));
+  }
+
+  function linLinkHost(u) {
+    try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; }
+  }
+
   async function openLinearModal(id, { pushHistory = true, refresh = false } = {}) {
     const key = str(id).trim();
     if (!key) return;
+    if ($("linear-modal").hidden) linReturnFocus = document.activeElement;
     if (pushHistory && linCurrentId && linCurrentId.toUpperCase() !== key.toUpperCase()) linHistory.push(linCurrentId);
     linCurrentId = key;
     $("lin-m-back").hidden = linHistory.length === 0;
-    $("lin-m-key").textContent = key.toUpperCase();
+    $("lin-m-crumb").replaceChildren(h("span", { class: "lin-key", id: "lin-m-key", title: "Click to copy ticket ID", onclick: () => copyText(key.toUpperCase(), "Copied " + key.toUpperCase()) }, key.toUpperCase()));
     $("lin-m-state").hidden = true;
     $("lin-m-ext").hidden = true;
+    applyReaderZoom();
+    applyReaderFull();
     $("linear-modal").hidden = false;
+    syncModalOpen();
+    $("lin-m-close").focus();
     const hit = !refresh && linCache.get(key.toUpperCase());
     if (hit) { renderLinearModal(hit); return; }
-    $("lin-m-body").replaceChildren(h("p", { class: "empty", style: "padding:18px" }, h("span", { class: "spin", "aria-hidden": "true" }), "Loading " + key.toUpperCase() + " from Linear…"));
+    $("lin-m-body").replaceChildren(h("div", { class: "lin-main" }, h("div", { class: "lin-main-inner" },
+      h("p", { class: "empty", style: "padding:18px 0" }, h("span", { class: "spin", "aria-hidden": "true" }), "Loading " + key.toUpperCase() + " from Linear…"))));
     const qs = refresh ? "?refresh=1" : "";
     const r = await api("/api/linear/issue/" + encodeURIComponent(key) + qs);
     if (linCurrentId !== key) return;
     if (!r.ok) {
-      $("lin-m-body").replaceChildren(h("p", { class: "msg err" }, "Could not load Linear ticket: " + str(r.body && r.body.error || ("HTTP " + r.status))));
+      $("lin-m-body").replaceChildren(h("div", { class: "lin-main" }, h("div", { class: "lin-main-inner" },
+        h("p", { class: "msg err" }, "Could not load Linear ticket: " + str(r.body && r.body.error || ("HTTP " + r.status))))));
       return;
     }
     linCache.set(key.toUpperCase(), r.body);
@@ -4178,75 +4452,108 @@ body.modal-open { overflow: hidden; }
   function renderLinearModal(data) {
     const iss = data.issue || {};
     const key = str(iss.identifier || linCurrentId);
-    $("lin-m-key").textContent = key;
+
+    // Header breadcrumb: Team › Parent › KEY
+    const crumbs = [];
+    if (iss.team && iss.team.name) {
+      crumbs.push(h("span", {}, str(iss.team.name)));
+      crumbs.push(h("span", { class: "lin-crumb-sep", "aria-hidden": "true" }, "›"));
+    }
+    if (iss.parent && iss.parent.identifier) {
+      crumbs.push(h("button", {
+        type: "button", class: "lin-crumb-link",
+        title: str(iss.parent.title || iss.parent.identifier),
+        onclick: () => openLinearModal(iss.parent.identifier),
+      }, str(iss.parent.identifier)));
+      crumbs.push(h("span", { class: "lin-crumb-sep", "aria-hidden": "true" }, "›"));
+    }
+    crumbs.push(h("span", {
+      class: "lin-key", id: "lin-m-key", title: "Click to copy ticket ID",
+      onclick: () => copyText(key, "Copied " + key),
+    }, key));
+    $("lin-m-crumb").replaceChildren(...crumbs);
+
     const st = iss.state;
     if (st && st.name) {
       $("lin-m-state").hidden = false;
-      $("lin-m-state").replaceChildren(h("span", { class: "dot", style: st.color ? "background:" + st.color : "" }), str(st.name));
+      $("lin-m-state").replaceChildren(linStatusIcon(st), str(st.name));
+    } else {
+      $("lin-m-state").hidden = true;
     }
     const extUrl = safeUrl(iss.url);
     if (extUrl) { $("lin-m-ext").href = extUrl; $("lin-m-ext").hidden = false; }
 
-    const badges = [];
-    if (iss.team && iss.team.name) badges.push(h("span", { class: "lin-badge" }, "Team: " + str(iss.team.name)));
-    if (iss.project && iss.project.name) badges.push(h("span", { class: "lin-badge" }, h("span", { class: "dot", style: iss.project.color ? "background:" + iss.project.color : "" }), str(iss.project.name)));
-    if (iss.cycle && iss.cycle.name) badges.push(h("span", { class: "lin-badge" }, "Cycle: " + str(iss.cycle.name)));
-    if (iss.priorityLabel && iss.priorityLabel !== "none") badges.push(h("span", { class: "lin-badge" }, "Priority: " + str(iss.priorityLabel)));
-    if (iss.assignee && iss.assignee.displayName) badges.push(h("span", { class: "lin-badge" }, "Assignee: @" + str(iss.assignee.displayName)));
-    if (iss.estimate != null) badges.push(h("span", { class: "lin-badge" }, "Estimate: " + str(iss.estimate)));
-    if (iss.dueDate) badges.push(h("span", { class: "lin-badge" }, "Due: " + str(iss.dueDate)));
-    for (const lb of Array.isArray(iss.labels) ? iss.labels : []) {
-      badges.push(h("span", { class: "lin-badge" }, h("span", { class: "dot", style: lb.color ? "background:" + lb.color : "" }), str(lb.name)));
-    }
-    if (iss.branchName) {
-      badges.push(h("button", { type: "button", class: "btn sm ghost", title: "Copy suggested git branch", onclick: () => copyText(iss.branchName, "Copied branch name") }, "Branch: " + str(iss.branchName)));
-    }
-
-    const parts = [
+    // Main column (Linear-style focused canvas)
+    const mainParts = [
       h("h2", { class: "lin-title-h", id: "lin-m-title" }, str(iss.title)),
-      h("div", { class: "lin-meta-row" }, ...badges),
     ];
 
     if (iss.description) {
-      parts.push(h("div", { class: "lin-sec" }, h("p", { class: "lin-sec-h" }, "Description"), renderMarkdown(iss.description)));
+      mainParts.push(h("div", { class: "lin-desc" }, renderMarkdown(iss.description)));
     } else {
-      parts.push(h("p", { class: "empty" }, "No description."));
+      mainParts.push(h("p", { class: "lin-empty-desc" }, "No description provided."));
     }
 
     const children = Array.isArray(data.children) ? data.children : [];
     if (children.length) {
-      parts.push(h("div", { class: "lin-sec" },
-        h("p", { class: "lin-sec-h" }, "Sub-issues (" + children.length + ")"),
-        ...children.map((ch) => h("div", { class: "lin-rel-row clickable", onclick: () => openLinearModal(ch.identifier) },
-          h("span", { class: "lin-dot", style: ch.state && ch.state.color ? "background:" + ch.state.color : "" }),
-          h("span", { class: "lin-key" }, str(ch.identifier)),
-          h("span", { style: "flex:1" }, str(ch.title)),
-          ch.state && ch.state.name ? h("span", { class: "c2" }, str(ch.state.name)) : null))));
+      const doneCnt = children.filter((ch) => ch.state && (str(ch.state.type).toLowerCase() === "completed" || str(ch.state.name).toLowerCase() === "done")).length;
+      const pct = Math.round((doneCnt / children.length) * 100);
+      mainParts.push(h("div", { class: "lin-sec" },
+        h("div", { class: "lin-sec-head" },
+          h("p", { class: "lin-sec-h" }, "Sub-issues"),
+          h("span", { class: "lin-sec-cnt" }, String(children.length)),
+          h("div", { class: "lin-prog" },
+            h("span", { class: "lin-prog-bar" }, h("i", { style: "width:" + pct + "%" })),
+            h("span", {}, doneCnt + " / " + children.length + " done"))),
+        h("div", { class: "lin-issue-list" },
+          ...children.map((ch) => h("div", { class: "lin-issue-row clickable", onclick: () => openLinearModal(ch.identifier) },
+            ch.priorityLabel && ch.priorityLabel !== "none" ? linPriorityIcon(ch.priorityLabel, ch.priority) : null,
+            linStatusIcon(ch.state),
+            h("span", { class: "lin-key" }, str(ch.identifier)),
+            h("span", { class: "lin-rtitle" }, str(ch.title)),
+            ch.assignee && ch.assignee.displayName ? linAvatar(ch.assignee.displayName) : null,
+            ch.state && ch.state.name ? h("span", { class: "lin-rstate" }, str(ch.state.name)) : null)))));
     }
 
     const rels = Array.isArray(data.relations) ? data.relations : [];
     if (rels.length) {
-      parts.push(h("div", { class: "lin-sec" },
-        h("p", { class: "lin-sec-h" }, "Relations (" + rels.length + ")"),
-        ...rels.map((rel) => {
-          const ri = rel.relatedIssue || {};
-          return h("div", { class: "lin-rel-row" + (ri.identifier ? " clickable" : ""), onclick: ri.identifier ? () => openLinearModal(ri.identifier) : null },
-            h("span", { class: "chip" }, str(rel.relationship || rel.type)),
-            ri.identifier ? h("span", { class: "lin-key" }, str(ri.identifier)) : null,
-            h("span", { style: "flex:1" }, str(ri.title || ri.url || "")));
-        })));
+      mainParts.push(h("div", { class: "lin-sec" },
+        h("div", { class: "lin-sec-head" },
+          h("p", { class: "lin-sec-h" }, "Relations"),
+          h("span", { class: "lin-sec-cnt" }, String(rels.length))),
+        h("div", { class: "lin-issue-list" },
+          ...rels.map((rel) => {
+            const ri = rel.relatedIssue || {};
+            const kind = str(rel.relationship || rel.type || "related");
+            const kLow = kind.toLowerCase();
+            const tagCls = "lin-rel-tag" + (kLow.includes("blocked") ? " blocked" : kLow.includes("block") ? " blocks" : "");
+            return h("div", { class: "lin-issue-row" + (ri.identifier ? " clickable" : ""), onclick: ri.identifier ? () => openLinearModal(ri.identifier) : null },
+              h("span", { class: tagCls }, kind.replace(/_/g, " ")),
+              ri.state ? linStatusIcon(ri.state) : null,
+              ri.identifier ? h("span", { class: "lin-key" }, str(ri.identifier)) : null,
+              h("span", { class: "lin-rtitle" }, str(ri.title || ri.url || "")));
+          }))));
     }
 
     const atts = Array.isArray(data.attachments) ? data.attachments : [];
     if (atts.length) {
-      parts.push(h("div", { class: "lin-sec" },
-        h("p", { class: "lin-sec-h" }, "Attachments (" + atts.length + ")"),
-        ...atts.map((a) => {
-          const u = safeUrl(a.url);
-          return h("div", { class: "lin-rel-row" },
-            a.source && a.source.type ? h("span", { class: "chip" }, str(a.source.type)) : null,
-            u ? h("a", { href: u, target: "_blank", rel: "noopener noreferrer", style: "flex:1" }, str(a.title || u) + " ↗") : h("span", {}, str(a.title)));
-        })));
+      mainParts.push(h("div", { class: "lin-sec" },
+        h("div", { class: "lin-sec-head" },
+          h("p", { class: "lin-sec-h" }, "Resources & Attachments"),
+          h("span", { class: "lin-sec-cnt" }, String(atts.length))),
+        h("div", { class: "lin-issue-list" },
+          ...atts.map((a) => {
+            const u = safeUrl(a.url);
+            const host = u ? linLinkHost(u) : "";
+            const srcTag = a.source && a.source.type ? h("span", { class: "lin-rel-tag" }, str(a.source.type)) : null;
+            if (u) {
+              return h("a", { class: "lin-att-row", href: u, target: "_blank", rel: "noopener noreferrer" },
+                srcTag,
+                h("span", { class: "lin-rtitle" }, str(a.title || u)),
+                host ? h("span", { class: "lin-att-host" }, host + " ↗") : h("span", { class: "lin-att-host" }, "↗"));
+            }
+            return h("div", { class: "lin-att-row" }, srcTag, h("span", { class: "lin-rtitle" }, str(a.title)));
+          }))));
     }
 
     const comments = Array.isArray(data.comments) ? data.comments : [];
@@ -4254,23 +4561,133 @@ body.modal-open { overflow: hidden; }
       const top = comments.filter((c) => !c.parentId);
       const repliesBy = new Map();
       for (const c of comments) if (c.parentId) { if (!repliesBy.has(c.parentId)) repliesBy.set(c.parentId, []); repliesBy.get(c.parentId).push(c); }
-      const renderC = (c, isReply) => h("div", { class: "lin-comment" + (isReply ? " reply" : "") },
-        h("div", { class: "lin-ch" },
-          h("b", {}, str(c.user && c.user.displayName || "User")),
-          c.createdAt ? h("span", { title: str(c.createdAt) }, age(c.createdAt)) : null),
-        renderMarkdown(c.body || ""));
-      const cNodes = [];
-      for (const c of top) {
-        cNodes.push(renderC(c, false));
-        for (const rep of repliesBy.get(c.id) || []) cNodes.push(renderC(rep, true));
-      }
-      parts.push(h("div", { class: "lin-sec" }, h("p", { class: "lin-sec-h" }, "Comments (" + comments.length + ")"), ...cNodes));
+      const renderC = (c, isReply) => {
+        const who = str(c.user && (c.user.displayName || c.user.name) || "User");
+        return h("div", { class: "lin-comment" + (isReply ? " reply" : "") },
+          h("div", { class: "lin-ch" },
+            linAvatar(who),
+            h("b", {}, who),
+            c.createdAt ? h("span", { title: str(c.createdAt) }, age(c.createdAt) + (age(c.createdAt) === "now" ? "" : " ago")) : null),
+          renderMarkdown(c.body || ""));
+      };
+      const threads = top.map((c) => {
+        const reps = repliesBy.get(c.id) || [];
+        return h("div", { class: "lin-thread" },
+          renderC(c, false),
+          reps.length ? h("div", { class: "lin-replies" }, ...reps.map((rep) => renderC(rep, true))) : null);
+      });
+      mainParts.push(h("div", { class: "lin-sec" },
+        h("div", { class: "lin-sec-head" },
+          h("p", { class: "lin-sec-h" }, "Activity"),
+          h("span", { class: "lin-sec-cnt" }, String(comments.length))),
+        ...threads));
     }
 
-    $("lin-m-body").replaceChildren(...parts);
+    // Right Properties Sidebar (Linear-style)
+    const propRow = (label, valNode, muted = false) => h("div", { class: "lin-prop" },
+      h("span", { class: "lin-prop-k" }, label),
+      h("div", { class: "lin-prop-v" + (muted ? " muted" : "") }, valNode));
+
+    const propRows = [];
+    if (st && st.name) propRows.push(propRow("Status", [linStatusIcon(st), h("span", {}, str(st.name))]));
+    else propRows.push(propRow("Status", "None", true));
+
+    const prioLabel = iss.priorityLabel && str(iss.priorityLabel).toLowerCase() !== "none" ? str(iss.priorityLabel) : "No priority";
+    propRows.push(propRow("Priority", [linPriorityIcon(iss.priorityLabel, iss.priority), h("span", {}, prioLabel)], prioLabel === "No priority"));
+
+    if (iss.assignee && (iss.assignee.displayName || iss.assignee.name)) {
+      const aName = str(iss.assignee.displayName || iss.assignee.name);
+      propRows.push(propRow("Assignee", [linAvatar(aName), h("span", {}, aName)]));
+    } else {
+      propRows.push(propRow("Assignee", "Unassigned", true));
+    }
+
+    const labels = Array.isArray(iss.labels) ? iss.labels : [];
+    if (labels.length) {
+      propRows.push(propRow("Labels", labels.map((lb) => h("span", { class: "lin-badge" },
+        h("span", { class: "dot", style: lb.color ? "background:" + lb.color : "" }), str(lb.name)))));
+    } else {
+      propRows.push(propRow("Labels", "None", true));
+    }
+
+    if (iss.project && iss.project.name) {
+      propRows.push(propRow("Project", [
+        h("span", { class: "lin-dot", style: iss.project.color ? "background:" + iss.project.color : "" }),
+        h("span", {}, str(iss.project.name)),
+      ]));
+    }
+    if (iss.cycle && (iss.cycle.name || iss.cycle.number != null)) {
+      propRows.push(propRow("Cycle", str(iss.cycle.name || ("Cycle " + iss.cycle.number))));
+    }
+    if (iss.team && iss.team.name) propRows.push(propRow("Team", str(iss.team.name)));
+    if (iss.estimate != null) propRows.push(propRow("Estimate", h("span", { class: "lin-badge" }, str(iss.estimate) + " pts")));
+    if (iss.dueDate) propRows.push(propRow("Due date", str(iss.dueDate)));
+    if (iss.parent && iss.parent.identifier) {
+      propRows.push(propRow("Parent", h("button", {
+        type: "button", class: "lin-parent-btn",
+        onclick: () => openLinearModal(iss.parent.identifier),
+      }, h("span", { class: "lin-key" }, str(iss.parent.identifier)), iss.parent.title ? h("span", { style: "overflow:hidden;text-overflow:ellipsis;white-space:nowrap" }, str(iss.parent.title)) : null)));
+    }
+
+    const sideSecs = [
+      h("div", { class: "lin-side-sec" }, h("p", { class: "lin-side-h" }, "Properties"), ...propRows),
+    ];
+
+    // Development & metadata section
+    const devRows = [];
+    devRows.push(propRow("Identifier", h("button", {
+      type: "button", class: "lin-copy-pill", title: "Copy ticket ID",
+      onclick: () => copyText(key, "Copied " + key),
+    }, h("span", {}, key))));
+    if (iss.branchName) {
+      devRows.push(propRow("Branch", h("button", {
+        type: "button", class: "lin-copy-pill", title: "Copy git branch name: " + str(iss.branchName),
+        onclick: () => copyText(iss.branchName, "Copied branch name"),
+      }, linBranchIcon(), h("span", {}, str(iss.branchName)))));
+    }
+    if (iss.createdAt) devRows.push(propRow("Created", h("span", { title: str(iss.createdAt) }, age(iss.createdAt) + (age(iss.createdAt) === "now" ? "" : " ago"))));
+    if (iss.updatedAt) devRows.push(propRow("Updated", h("span", { title: str(iss.updatedAt) }, age(iss.updatedAt) + (age(iss.updatedAt) === "now" ? "" : " ago"))));
+    sideSecs.push(h("div", { class: "lin-side-sec" }, h("p", { class: "lin-side-h" }, "Details"), ...devRows));
+
+    // Linked factory mission if one exists for this ticket
+    const linkedMission = ((state && state.missions) || []).find((m) => {
+      const k = linearKeyOf(m.ticket || m.id);
+      return k && k.toUpperCase() === key.toUpperCase();
+    });
+    if (linkedMission) {
+      sideSecs.push(h("div", { class: "lin-side-sec" },
+        h("p", { class: "lin-side-h" }, "Factory Mission"),
+        h("a", {
+          class: "lin-mission-card", href: mhref(linkedMission),
+          onclick: () => closeLinearModal(),
+        },
+        h("div", { class: "lmc-top" },
+          h("span", { class: "chip" }, str(linkedMission.stage)),
+          linkedMission.repo_slug ? h("span", {}, str(linkedMission.repo_slug)) : null),
+        h("div", { class: "lmc-title" }, str(linkedMission.title || linkedMission.id)))));
+    }
+
+    const layout = h("div", { class: "lin-layout" },
+      h("div", { class: "lin-main" }, h("div", { class: "lin-main-inner" }, ...mainParts)),
+      h("aside", { class: "lin-side", "aria-label": "Issue properties" }, ...sideSecs));
+    $("lin-m-body").replaceChildren(layout);
   }
 
-  function closeLinearModal() { $("linear-modal").hidden = true; linHistory = []; linCurrentId = null; }
+  function closeLinearModal() {
+    if ($("linear-modal").hidden) return;
+    $("linear-modal").hidden = true;
+    linHistory = [];
+    linCurrentId = null;
+    syncModalOpen();
+    if (linReturnFocus && linReturnFocus.isConnected && typeof linReturnFocus.focus === "function") {
+      try { linReturnFocus.focus({ preventScroll: true }); } catch { /* ignore */ }
+    }
+    linReturnFocus = null;
+  }
+  $("lin-zoom-out").addEventListener("click", () => stepReaderZoom(-1));
+  $("lin-zoom-in").addEventListener("click", () => stepReaderZoom(1));
+  $("lin-zoom-reset").addEventListener("click", () => setReaderZoom(1));
+  $("lin-m-full").addEventListener("click", toggleReaderFull);
   $("lin-m-close").addEventListener("click", closeLinearModal);
   $("linear-modal").addEventListener("click", (e) => { if (e.target === $("linear-modal")) closeLinearModal(); });
   $("lin-m-back").addEventListener("click", () => { const prev = linHistory.pop(); if (prev) openLinearModal(prev, { pushHistory: false }); });
@@ -4328,13 +4745,14 @@ body.modal-open { overflow: hidden; }
   document.addEventListener("keydown", (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openCmdK(); return; }
     if (e.key === "Escape") { $("launch-modal").hidden = true; $("cmdk-modal").hidden = true; $("help-modal").hidden = true; $("term-modal").hidden = true; termPeekHandle = null; closeLinearModal(); closeReader(); return; }
-    if (!$("reader-modal").hidden) {
-      if (e.key === "f" || e.key === "F") { e.preventDefault(); readerFull = !readerFull; localStorage.setItem("factory-reader-full", readerFull ? "1" : "0"); applyReaderFull(); }
+    if (!$("reader-modal").hidden || !$("linear-modal").hidden) {
+      if (e.key === "f" || e.key === "F") { e.preventDefault(); toggleReaderFull(); }
       else if (e.key === "+" || e.key === "=") { e.preventDefault(); stepReaderZoom(1); }
       else if (e.key === "-" || e.key === "_") { e.preventDefault(); stepReaderZoom(-1); }
       else if (e.key === "0") { e.preventDefault(); setReaderZoom(1); }
-      else if (e.key === "[" && readerPages.length > 1) { e.preventDefault(); selectReaderPage((readerPageIdx - 1 + readerPages.length) % readerPages.length); }
-      else if (e.key === "]" && readerPages.length > 1) { e.preventDefault(); selectReaderPage((readerPageIdx + 1) % readerPages.length); }
+      else if (!$("reader-modal").hidden && e.key === "[" && readerPages.length > 1) { e.preventDefault(); selectReaderPage((readerPageIdx - 1 + readerPages.length) % readerPages.length); }
+      else if (!$("reader-modal").hidden && e.key === "]" && readerPages.length > 1) { e.preventDefault(); selectReaderPage((readerPageIdx + 1) % readerPages.length); }
+      else if (!$("linear-modal").hidden && e.key === "[" && linHistory.length) { e.preventDefault(); const prev = linHistory.pop(); if (prev) openLinearModal(prev, { pushHistory: false }); }
       return;
     }
     const tag = document.activeElement && document.activeElement.tagName;
