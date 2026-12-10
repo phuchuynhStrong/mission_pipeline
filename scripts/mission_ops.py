@@ -20,6 +20,9 @@
   mission_ops.py merge-watch <slug> <id> [--interval 300] [--deadline 21600]
   mission_ops.py gate <slug> <id> <read|spec|plan|verify> [--repo key=path ...]
                                                      # one line: `pass` (exit 0) or `fail <n> <path>` (exit 1)
+  mission_ops.py spec-check <slug> <id>              # Intent Contract audit -> spec-check.json (exit 1 on error)
+  mission_ops.py diff-check <slug> <id>              # Pre-review static diff audit -> diff-check.json + .md (exit 1 on error)
+  mission_ops.py lessons <slug> <id> [--days 30]     # Recent repo gate-block lessons -> factory-lessons.md
   mission_ops.py freeze-cases <slug> <id>            # cases_hash <- the spec's cases block; prints it
   mission_ops.py patterns-add <slug> <id> --stage S --key K [--class C]
   mission_ops.py patterns-escaped <slug> <id> --ticket T
@@ -37,6 +40,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)  # python3 -I drops the script folder
 import state  # noqa: E402
 import gates  # noqa: E402
+import quality_gates  # noqa: E402
 
 GIT_STATE = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
 
@@ -478,6 +482,57 @@ def cmd_patterns_escaped(a, m):
     pattern_row(a, "escaped", "escaped", escaped=True, ticket=a.ticket)
 
 
+def cmd_spec_check(a, m):
+    sp = stage(m, "spec", "path")
+    if not sp:
+        raise Refused("mission has no spec path")
+    res = quality_gates.check_spec(sp)
+    d = files_dir(a)
+    os.makedirs(d, exist_ok=True)
+    out = os.path.join(d, "spec-check.json")
+    state.write_json(out, res)
+    print(json.dumps({
+        "ok": res["ok"],
+        "errors": len(res["errors"]),
+        "warnings": len(res["warnings"]),
+        "ac_count": len(res["ac_ids"]),
+        "high_risk_assumptions": len(res["high_risk_assumptions"]),
+        "path": out,
+    }))
+    return 0 if res["ok"] else 1
+
+
+def cmd_diff_check(a, m):
+    wt, base = stage(m, "worktree", "path"), m.get("base_branch") or ""
+    if not wt or not base:
+        raise Refused("mission has no worktree path or base_branch")
+    res = quality_gates.check_diff(wt, base, stage(m, "spec", "path"), stage(m, "plan", "path"))
+    d = files_dir(a)
+    os.makedirs(d, exist_ok=True)
+    out_json = os.path.join(d, "diff-check.json")
+    out_md = os.path.join(d, "diff-check.md")
+    state.write_json(out_json, res)
+    state.write_text(out_md, quality_gates.format_diff_check_md(res))
+    print(json.dumps({
+        "ok": res["ok"],
+        "errors": len(res["errors"]),
+        "warnings": len(res["warnings"]),
+        "stats": res["stats"],
+        "path": out_md,
+    }))
+    return 0 if res["ok"] else 1
+
+
+def cmd_lessons(a, m):
+    res = quality_gates.build_lessons(state.ROOT, a.slug, days=a.days, limit=a.limit)
+    d = files_dir(a)
+    os.makedirs(d, exist_ok=True)
+    out = os.path.join(d, "factory-lessons.md")
+    state.write_text(out, res["markdown"])
+    print(json.dumps({"path": out, "count": res["count"], "by_gate": res["by_gate"]}))
+    return 0
+
+
 def patterns_repeat(a):
     by = {}
     for row in read_patterns():
@@ -517,6 +572,7 @@ def main():
                      ("move-doc", cmd_move_doc), ("push", cmd_push), ("fetch-base", cmd_fetch_base), ("pr-split", cmd_pr_split),
                      ("pr-create", cmd_pr_create), ("pr-comments", cmd_pr_comments), ("comment-check", cmd_comment_check), ("gate-block", cmd_gate_block),
                      ("ui-changed", cmd_ui_changed), ("confirm-count", cmd_confirm_count), ("gate", cmd_gate), ("freeze-cases", cmd_freeze_cases),
+                     ("spec-check", cmd_spec_check), ("diff-check", cmd_diff_check), ("lessons", cmd_lessons),
                      ("patterns-add", cmd_patterns_add), ("patterns-escaped", cmd_patterns_escaped),
                      ("greptile-delay", cmd_greptile_delay), ("merge-watch", cmd_merge_watch)):
         s = sub.add_parser(name)
@@ -535,6 +591,8 @@ def main():
     cmds["patterns-add"][1].add_argument("--key", required=True)
     cmds["patterns-add"][1].add_argument("--class", dest="klass")
     cmds["patterns-escaped"][1].add_argument("--ticket", required=True)
+    cmds["lessons"][1].add_argument("--days", type=int, default=30)
+    cmds["lessons"][1].add_argument("--limit", type=int, default=8)
     cmds["greptile-delay"][1].add_argument("--seconds", type=float, default=300)
     cmds["merge-watch"][1].add_argument("--interval", type=float, default=300)
     cmds["merge-watch"][1].add_argument("--deadline", type=float, default=6 * 3600)
