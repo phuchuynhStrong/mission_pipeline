@@ -614,7 +614,7 @@ a.c2:hover { border-color: var(--accent); color: var(--accent-hi); text-decorati
   margin: 0; padding: 14px; font: 12.5px/1.55 var(--mono); color: var(--text);
   overflow: auto; max-height: 540px; white-space: pre-wrap; word-break: break-word;
 }
-.art-iframe { width: 100%; height: 540px; border: 0; display: block; background: #fff; }
+.art-iframe { width: 100%; height: 540px; border: 0; display: block; background: var(--bg); }
 
 /* Tables, Timeline, DAG */
 .tw { overflow-x: auto; }
@@ -653,6 +653,486 @@ svg.dag .ah { fill: var(--text-dim); }
 .kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 18px; font-size: 13px; margin: 0; }
 .kv dt { color: var(--text-dim); font-weight: 500; }
 .kv dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; color: var(--text); }
+
+/* ==================== World-Class Mission Detail ==================== */
+.m-hero {
+  position: relative;
+  padding: 14px 22px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  overflow: hidden;
+}
+.m-hero::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 3px;
+  background: linear-gradient(90deg, var(--accent), #8b5cf6, transparent 85%);
+  opacity: .9;
+}
+.m-hero.st-ok::before { background: linear-gradient(90deg, var(--ok), #10b981, transparent 85%); }
+.m-hero.st-wait::before { background: linear-gradient(90deg, var(--warn), #f59e0b, transparent 85%); }
+.m-hero.st-fail::before { background: linear-gradient(90deg, var(--err), #ef4444, transparent 85%); }
+.m-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(640px 140px at 8% 0%, var(--accent-dim), transparent 70%);
+  opacity: .75;
+}
+.m-hero.st-ok::after { background: radial-gradient(640px 140px at 8% 0%, var(--ok-dim), transparent 70%); }
+.m-hero.st-wait::after { background: radial-gradient(640px 140px at 8% 0%, var(--warn-dim), transparent 70%); }
+.m-hero.st-fail::after { background: radial-gradient(640px 140px at 8% 0%, var(--err-dim), transparent 70%); }
+.m-hero > * { position: relative; z-index: 1; }
+
+.m-hero-top {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin-bottom: 10px; font-size: 12.5px;
+}
+.m-back {
+  display: inline-flex; align-items: center; gap: 5px;
+  color: var(--text-dim); font-weight: 500; padding: 3px 8px 3px 4px;
+  border-radius: 6px; transition: background .12s, color .12s;
+}
+.m-back:hover { background: var(--surface-hover); color: var(--text); text-decoration: none; }
+.m-sep { color: var(--border-bright); user-select: none; }
+.m-repo-tag {
+  font: 600 11px var(--mono); color: var(--text-sec);
+  background: var(--bg-subtle); border: 1px solid var(--border);
+  border-radius: 5px; padding: 2px 7px; letter-spacing: .01em;
+}
+.m-branch-pill {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 340px;
+  font: 500 11.5px var(--mono); color: var(--text-dim);
+  background: var(--bg-subtle); border: 1px solid var(--border);
+  border-radius: 6px; padding: 2px 8px; cursor: pointer;
+  transition: border-color .12s, color .12s, background .12s;
+}
+.m-branch-pill:hover { border-color: var(--accent); color: var(--text); background: var(--surface-hover); }
+.m-branch-pill span.bn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-branch-pill svg { width: 12px; height: 12px; flex-shrink: 0; opacity: .75; }
+.m-hero-acts { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+
+.m-hero-main {
+  display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px 16px;
+}
+.m-title-block { flex: 1; min-width: 260px; display: flex; flex-direction: column; gap: 6px; }
+.m-title-row { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+.m-ticket-btn {
+  display: inline-flex; align-items: center; gap: 5px;
+  font: 700 12.5px var(--mono); letter-spacing: .02em;
+  padding: 3px 9px; border-radius: 6px;
+  background: var(--bg-subtle); border: 1px solid var(--border-bright);
+  color: var(--text); cursor: pointer; transition: border-color .12s, background .12s;
+}
+.m-ticket-btn:hover { border-color: var(--accent); background: var(--accent-dim); color: var(--accent-hi); }
+.m-status-pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  font: 600 11.5px var(--mono); text-transform: uppercase; letter-spacing: .04em;
+  padding: 3px 10px; border-radius: 999px;
+  border: 1px solid rgba(99, 102, 241, .4); background: var(--accent-dim); color: var(--accent-hi);
+}
+.m-status-pill.ok { border-color: rgba(52, 211, 153, .45); background: var(--ok-dim); color: var(--ok); }
+.m-status-pill.wait { border-color: rgba(251, 191, 36, .5); background: var(--warn-dim); color: var(--warn); }
+.m-status-pill.fail { border-color: rgba(248, 113, 113, .45); background: var(--err-dim); color: var(--err); }
+.m-status-pill .sdot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.m-status-pill.live .sdot { animation: pulse 1.8s infinite; box-shadow: 0 0 0 3px currentColor; opacity: .9; }
+.m-hero-title {
+  margin: 0; font-size: 18.5px; font-weight: 700; line-height: 1.3;
+  letter-spacing: -.02em; color: var(--text); overflow-wrap: anywhere;
+}
+.m-hero-note {
+  font-size: 12.5px; color: var(--text-dim); display: inline-flex; align-items: center; gap: 6px;
+}
+
+.m-kpis {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; align-self: center;
+}
+.m-kpi {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 6px 11px; border-radius: 9px;
+  border: 1px solid var(--border); background: var(--bg-subtle);
+  font-size: 12px; color: var(--text-sec); font-variant-numeric: tabular-nums;
+}
+.m-kpi.clickable { cursor: pointer; transition: border-color .12s, background .12s; }
+.m-kpi.clickable:hover { border-color: var(--accent); background: var(--surface-hover); }
+.m-kpi .kl { color: var(--text-dim); font-size: 11px; }
+.m-kpi .kv2 { font-weight: 700; color: var(--text); }
+.m-diff-mini { display: inline-flex; align-items: center; gap: 6px; font: 600 11.5px var(--mono); }
+.m-diff-mini .add { color: var(--ok); }
+.m-diff-mini .del { color: var(--err); }
+.m-diff-bar {
+  display: inline-flex; width: 42px; height: 6px; border-radius: 999px;
+  overflow: hidden; background: var(--border); gap: 1px;
+}
+.m-diff-bar .ba { background: var(--ok); }
+.m-diff-bar .bd { background: var(--err); }
+
+/* Connected Pipeline Stepper */
+.m-stepper {
+  display: flex; align-items: stretch; gap: 0; overflow-x: auto;
+  padding: 12px 22px; border-bottom: 1px solid var(--border);
+  background: var(--bg-subtle); scrollbar-width: thin;
+}
+.m-st-wrap { display: flex; align-items: center; flex: 1; min-width: 92px; }
+.m-st-wrap:last-child { flex: 0.92; }
+.m-st-line {
+  width: 14px; height: 2px; flex-shrink: 0; background: var(--border-bright);
+  transition: background .2s;
+}
+.m-st-line.done { background: var(--ok); opacity: .75; }
+.m-st-line.active { background: linear-gradient(90deg, var(--ok), var(--accent)); }
+.m-step {
+  flex: 1; min-width: 78px; text-align: left;
+  padding: 8px 10px; border-radius: 9px;
+  border: 1px solid var(--border); background: var(--surface);
+  display: flex; flex-direction: column; gap: 3px;
+  cursor: pointer; transition: border-color .14s, transform .1s, box-shadow .14s, background .14s;
+}
+.m-step:hover { border-color: var(--border-bright); transform: translateY(-1px); box-shadow: var(--shadow-sm); }
+.m-step.done { border-color: rgba(52, 211, 153, .32); }
+.m-step.active {
+  border-color: var(--accent); background: var(--accent-dim);
+  box-shadow: 0 0 0 1px rgba(99, 102, 241, .28), 0 4px 14px rgba(99, 102, 241, .16);
+}
+.m-step.wait {
+  border-color: var(--warn); background: var(--warn-dim);
+  box-shadow: 0 0 0 1px rgba(251, 191, 36, .25);
+}
+.m-step.fail { border-color: var(--err); background: var(--err-dim); }
+.m-step.skip { opacity: .68; }
+.m-step-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.m-step .sn { font: 700 10px var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--text-dim); }
+.m-step.done .sn { color: var(--ok); }
+.m-step.active .sn { color: var(--accent-hi); }
+.m-step.wait .sn { color: var(--warn); }
+.m-step.fail .sn { color: var(--err); }
+.m-step .stic { width: 13px; height: 13px; flex-shrink: 0; color: var(--text-dim); display: inline-flex; align-items: center; justify-content: center; }
+.m-step.done .stic { color: var(--ok); }
+.m-step.active .stic { color: var(--accent-hi); }
+.m-step.wait .stic { color: var(--warn); }
+.m-step.fail .stic { color: var(--err); }
+.m-step .sv {
+  font-size: 11.5px; font-weight: 600; color: var(--text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.m-step.pending .sv { color: var(--text-dim); font-weight: 500; }
+
+/* Interactive Quality & Telemetry Dock */
+.m-qdock {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 7px;
+  padding: 9px 22px; border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.m-qdock[hidden] { display: none; }
+.m-qchip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 10px; border-radius: 7px;
+  border: 1px solid var(--border); background: var(--bg-subtle);
+  font-size: 12px; color: var(--text-sec); cursor: default;
+  transition: border-color .12s, background .12s, transform .08s;
+}
+button.m-qchip { cursor: pointer; }
+button.m-qchip:hover { border-color: var(--border-bright); transform: translateY(-1px); }
+.m-qchip .ql { color: var(--text-dim); font-weight: 500; }
+.m-qchip .qv { font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+.m-qchip.ok { border-color: rgba(52, 211, 153, .32); background: var(--ok-dim); }
+.m-qchip.ok .qv { color: var(--ok); }
+.m-qchip.warn { border-color: rgba(251, 191, 36, .42); background: var(--warn-dim); }
+.m-qchip.warn .qv { color: var(--warn); }
+.m-qchip.err { border-color: rgba(248, 113, 113, .42); background: var(--err-dim); }
+.m-qchip.err .qv { color: var(--err); }
+.m-qchip .qchev { font-size: 10px; opacity: .75; margin-left: 1px; }
+
+/* Inline Gate Blocks Drawer */
+.m-gate-drawer {
+  padding: 10px 22px 12px;
+  border-bottom: 1px solid rgba(251, 191, 36, .35);
+  background: linear-gradient(90deg, var(--warn-dim), transparent 90%);
+  display: flex; flex-direction: column; gap: 7px;
+}
+.m-gate-drawer[hidden] { display: none; }
+.m-gate-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px;
+  padding: 8px 12px; border-radius: 8px;
+  border: 1px solid rgba(251, 191, 36, .35); background: var(--surface);
+  font-size: 12.5px;
+}
+.m-gate-msg { flex: 1; min-width: 220px; color: var(--text); font-weight: 500; overflow-wrap: anywhere; }
+.m-gate-time { font: 11px var(--mono); color: var(--text-dim); }
+
+/* Priority Top Waiting Stops Banner */
+.m-stops-top {
+  padding: 14px 22px 6px;
+  border-bottom: 1px solid rgba(251, 191, 36, .35);
+  background: linear-gradient(180deg, var(--warn-dim), transparent 100%);
+}
+.m-stops-top[hidden] { display: none; }
+.m-stops-head {
+  display: flex; align-items: center; gap: 8px; margin: 0 0 10px;
+  font: 700 11.5px var(--mono); text-transform: uppercase; letter-spacing: .07em; color: var(--warn);
+}
+
+/* Main Mission Workspace Split */
+.m-workspace {
+  display: grid;
+  grid-template-columns: 340px minmax(0, 1fr);
+  min-height: calc(100vh - 210px);
+  transition: grid-template-columns .18s ease;
+}
+.m-workspace.collapsed { grid-template-columns: minmax(0, 1fr); }
+.m-workspace.collapsed .m-activity { display: none; }
+
+/* Activity Rail */
+.m-activity {
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+  display: flex; flex-direction: column;
+  min-width: 0; max-height: calc(100vh - 180px);
+  position: sticky; top: 0;
+}
+.m-act-head {
+  padding: 11px 14px 9px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-subtle);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.m-act-top { display: flex; align-items: center; gap: 7px; }
+.m-act-title { font: 700 11.5px var(--mono); text-transform: uppercase; letter-spacing: .07em; color: var(--text-dim); }
+.m-act-cnt {
+  font: 600 10.5px var(--mono); padding: 1px 6px; border-radius: 999px;
+  background: var(--surface); border: 1px solid var(--border); color: var(--text-sec);
+}
+.m-act-order {
+  margin-left: auto; border: 1px solid var(--border); background: var(--surface);
+  color: var(--text-sec); border-radius: 6px; padding: 2px 7px; font-size: 11px;
+  font-weight: 500; cursor: pointer; transition: border-color .12s, color .12s;
+}
+.m-act-order:hover { border-color: var(--accent); color: var(--text); }
+.m-act-filters { display: flex; gap: 4px; flex-wrap: wrap; }
+.m-act-f {
+  border: 1px solid transparent; background: transparent; color: var(--text-dim);
+  border-radius: 6px; padding: 2px 8px; font-size: 11.5px; font-weight: 500; cursor: pointer;
+}
+.m-act-f:hover { color: var(--text); background: var(--surface-hover); }
+.m-act-f.on { background: var(--surface); color: var(--text); border-color: var(--border-bright); font-weight: 600; }
+.m-act-search {
+  width: 100%; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--surface); color: var(--text); padding: 5px 8px; font-size: 12px;
+}
+.m-act-search:focus { border-color: var(--accent); outline: none; }
+
+.m-act-list {
+  flex: 1; overflow-y: auto; padding: 8px 14px 20px; scrollbar-width: thin;
+}
+.m-day {
+  font: 700 10px var(--mono); color: var(--text-dim); text-transform: uppercase;
+  letter-spacing: .08em; margin: 12px 0 8px; display: flex; align-items: center; gap: 8px;
+}
+.m-day::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+.m-ev {
+  position: relative; display: grid; grid-template-columns: 14px 38px minmax(0, 1fr);
+  gap: 6px; align-items: baseline; padding: 4px 0; font-size: 12.5px; line-height: 1.45;
+  color: var(--text-sec);
+}
+.m-ev::before {
+  content: ""; position: absolute; left: 5px; top: 14px; bottom: -8px;
+  width: 1px; background: var(--border);
+}
+.m-ev:last-child::before { display: none; }
+.m-ev .edot {
+  width: 7px; height: 7px; border-radius: 50%; margin-top: 5px; margin-left: 2px;
+  background: var(--border-bright); position: relative; z-index: 1; flex-shrink: 0;
+}
+.m-ev.ok .edot { background: var(--ok); box-shadow: 0 0 0 2px var(--ok-dim); }
+.m-ev.acc .edot { background: var(--accent-hi); box-shadow: 0 0 0 2px var(--accent-dim); }
+.m-ev.warn .edot { background: var(--warn); box-shadow: 0 0 0 2px var(--warn-dim); }
+.m-ev.err .edot { background: var(--err); box-shadow: 0 0 0 2px var(--err-dim); }
+.m-ev.quiet { opacity: .66; font-size: 12px; }
+.m-ev.ok .etxt { color: var(--text); font-weight: 500; }
+.m-ev.err .etxt { color: var(--err); font-weight: 500; }
+.m-ev.warn .etxt { color: var(--warn); font-weight: 500; }
+.m-ev .eat { font: 11px var(--mono); color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.m-ev .etxt { min-width: 0; overflow-wrap: anywhere; }
+.m-id-chip {
+  display: inline-block; font: 500 10.5px var(--mono); color: var(--text-dim);
+  background: var(--bg-subtle); border: 1px solid var(--border); border-radius: 4px;
+  padding: 0 4px; margin: 0 2px; cursor: pointer; vertical-align: 0;
+}
+.m-id-chip:hover { border-color: var(--accent); color: var(--accent-hi); }
+
+/* Right Pane & Upgraded Tabs */
+.m-pane { padding: 14px 22px 26px; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.m-tabs {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px;
+  border-bottom: 1px solid var(--border); padding-bottom: 9px;
+}
+.m-tab {
+  display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid transparent; background: transparent; border-radius: 8px;
+  padding: 6px 12px; font-size: 13px; font-weight: 500; color: var(--text-dim);
+  cursor: pointer; transition: all .12s;
+}
+.m-tab svg { width: 14px; height: 14px; opacity: .75; }
+.m-tab:hover { color: var(--text); background: var(--surface-hover); }
+.m-tab.on {
+  background: var(--surface); color: var(--text); font-weight: 600;
+  border-color: var(--border-bright); box-shadow: var(--shadow-sm);
+}
+.m-tab.on svg { color: var(--accent-hi); opacity: 1; }
+.m-tab .tc {
+  font: 600 10.5px var(--mono); padding: 0 5px; border-radius: 999px;
+  background: var(--bg-subtle); color: var(--text-dim); font-variant-numeric: tabular-nums;
+}
+.m-tab.on .tc { background: var(--accent-dim); color: var(--accent-hi); }
+
+/* Handoffs Viewer */
+.m-handoff-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px;
+}
+.m-hpill {
+  display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--border-bright); border-radius: 999px;
+  padding: 5px 13px; background: var(--surface); color: var(--text-sec);
+  font-size: 12.5px; font-weight: 500; cursor: pointer; transition: all .12s;
+}
+.m-hpill:hover { border-color: var(--accent); color: var(--text); }
+.m-hpill.on {
+  background: var(--accent); border-color: var(--accent); color: var(--on-accent);
+  font-weight: 600; box-shadow: 0 2px 10px rgba(99, 102, 241, .3);
+}
+.m-handoff-frame {
+  width: 100%; height: calc(100vh - 330px); min-height: 560px;
+  border: 0; display: block; background: var(--bg);
+}
+
+/* Upgraded Timeline */
+.m-tl-kpis {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 8px; margin-bottom: 12px;
+}
+.m-tl-kpi {
+  padding: 10px 12px; border-radius: 9px; border: 1px solid var(--border);
+  background: var(--surface); display: flex; flex-direction: column; gap: 2px;
+}
+.m-tl-kpi .tlk-l { font: 600 10px var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--text-dim); }
+.m-tl-kpi .tlk-v { font-size: 17px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+.m-tl-legend { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; font-size: 11.5px; color: var(--text-dim); }
+.m-tl-leg { display: inline-flex; align-items: center; gap: 5px; }
+.m-tl-leg i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; }
+.tl-tip {
+  position: fixed; z-index: 80; pointer-events: none;
+  background: var(--surface-elevated); border: 1px solid var(--border-bright);
+  border-radius: 10px; padding: 9px 12px; box-shadow: var(--shadow-lg);
+  font-size: 12px; min-width: 190px; max-width: 280px;
+}
+.tl-tip[hidden] { display: none; }
+.tl-tip .tt-h { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; font-weight: 700; color: var(--text); }
+.tl-tip .tt-r { color: var(--text-dim); font-size: 11.5px; display: flex; justify-content: space-between; gap: 10px; }
+.tl-tip .tt-r b { color: var(--text-sec); font-weight: 600; }
+
+/* Categorized Artifact Browser + Markdown Renderer */
+.m-art-split { display: grid; grid-template-columns: 255px minmax(0, 1fr); gap: 14px; align-items: start; }
+@media (max-width: 1020px) { .m-art-split { grid-template-columns: minmax(0, 1fr); } }
+.m-art-side {
+  border: 1px solid var(--border); border-radius: var(--r2); background: var(--surface);
+  overflow: hidden; display: flex; flex-direction: column;
+}
+.m-art-search-wrap { padding: 8px; border-bottom: 1px solid var(--border); background: var(--bg-subtle); }
+.m-art-search {
+  width: 100%; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--surface); color: var(--text); padding: 5px 8px; font-size: 12px;
+}
+.m-art-search:focus { border-color: var(--accent); outline: none; }
+.m-art-groups { max-height: calc(100vh - 360px); overflow-y: auto; scrollbar-width: thin; }
+.m-art-grp {
+  font: 700 10px var(--mono); text-transform: uppercase; letter-spacing: .07em;
+  color: var(--text-dim); padding: 8px 10px 4px; background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border);
+}
+.m-art-md {
+  padding: 18px 22px; overflow: auto; max-height: calc(100vh - 350px);
+  font-size: 13.5px; line-height: 1.65; color: var(--text-sec);
+}
+.m-art-md h1, .m-art-md h2, .m-art-md h3, .m-art-md h4 {
+  color: var(--text); margin: 1.1em 0 .45em; line-height: 1.3; letter-spacing: -.01em;
+}
+.m-art-md h1 { font-size: 19px; border-bottom: 1px solid var(--border); padding-bottom: 6px; margin-top: 0; }
+.m-art-md h2 { font-size: 16px; border-bottom: 1px solid var(--border); padding-bottom: 4px; }
+.m-art-md h3 { font-size: 14.5px; }
+.m-art-md p { margin: 0 0 .75em; }
+.m-art-md ul, .m-art-md ol { margin: 0 0 .8em; padding-left: 20px; }
+.m-art-md li { margin: 2px 0; }
+.m-art-md code {
+  font: 12px var(--mono); background: var(--bg-subtle); border: 1px solid var(--border);
+  border-radius: 4px; padding: 1px 5px; color: var(--accent-hi);
+  overflow-wrap: anywhere; word-break: break-word;
+}
+.m-art-md pre {
+  background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+  padding: 11px 13px; overflow-x: auto; margin: 0 0 .9em;
+}
+.m-art-md pre code { background: transparent; border: 0; padding: 0; color: var(--text); font-size: 12px; }
+.m-art-md blockquote {
+  margin: 0 0 .85em; padding: 6px 12px; border-left: 3px solid var(--accent);
+  background: var(--accent-dim); border-radius: 0 6px 6px 0; color: var(--text);
+}
+.m-art-md table { margin: 0 0 .9em; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.m-art-md th { background: var(--bg-subtle); }
+.m-art-md hr { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }
+
+/* Agents Tab Upgrade */
+.m-live-agents {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 10px; margin-bottom: 14px;
+}
+.m-agent-card {
+  border: 1px solid rgba(52, 211, 153, .4); border-radius: 10px;
+  background: linear-gradient(135deg, var(--ok-dim), var(--surface) 60%);
+  padding: 11px 13px; display: flex; flex-direction: column; gap: 6px;
+}
+.m-agent-card-top { display: flex; align-items: center; gap: 7px; }
+.m-agent-card-sub { font-size: 12px; color: var(--text-dim); display: flex; justify-content: space-between; align-items: center; }
+.m-dur-bar { display: inline-flex; align-items: center; gap: 8px; width: 100%; max-width: 170px; }
+.m-dur-track { flex: 1; height: 6px; border-radius: 999px; background: var(--bg-subtle); overflow: hidden; }
+.m-dur-fill { height: 100%; border-radius: 999px; background: var(--accent); }
+
+/* Decisions History Tab */
+.m-dec-list { display: flex; flex-direction: column; gap: 10px; }
+.m-dec-card {
+  border: 1px solid var(--border); border-radius: 10px; background: var(--surface);
+  padding: 13px 15px; display: flex; flex-direction: column; gap: 8px;
+}
+.m-dec-card.open { border-color: rgba(251, 191, 36, .45); }
+.m-dec-ans {
+  padding: 8px 11px; border-radius: 7px; background: var(--ok-dim);
+  border: 1px solid rgba(52, 211, 153, .3); font-size: 13px; color: var(--text);
+}
+.m-dec-ans b { color: var(--ok); margin-right: 6px; font-size: 11.5px; text-transform: uppercase; font-family: var(--mono); }
+
+/* Metadata Grid */
+.m-meta-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; margin-bottom: 12px; }
+.m-meta-card {
+  border: 1px solid var(--border); border-radius: 10px; background: var(--surface);
+  padding: 14px 16px;
+}
+.m-meta-card h3 {
+  margin: 0 0 11px; font: 700 11px var(--mono); text-transform: uppercase;
+  letter-spacing: .07em; color: var(--text-dim);
+}
+.m-copy-val {
+  display: inline-flex; align-items: center; gap: 5px; cursor: pointer;
+  border-radius: 4px; padding: 1px 4px; margin: -1px -4px; transition: background .12s;
+}
+.m-copy-val:hover { background: var(--accent-dim); color: var(--accent-hi); }
+
+@media (max-width: 980px) {
+  .m-workspace { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+  .m-activity { position: static; max-height: 420px; border-right: 0; border-bottom: 1px solid var(--border); }
+  .m-hero { padding: 12px 14px; }
+  .m-stepper, .m-qdock, .m-gate-drawer, .m-stops-top, .m-pane { padding-left: 14px; padding-right: 14px; }
+}
 
 /* Health & Improve */
 .strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); gap: 12px; padding: 6px 20px 16px; }
@@ -878,16 +1358,33 @@ svg.dag .ah { fill: var(--text-dim); }
 </section>
 
 <section class="view" id="v-mission" hidden>
-  <div class="crumb" id="crumb"></div>
-  <div class="stepper" id="stepper"></div>
-  <div class="qstrip" id="qstrip" hidden></div>
-  <div class="split">
-    <div class="feed"><div id="feed"></div><div class="stops" id="stops"><p class="label">Waiting for you</p><div id="stopcards"></div></div></div>
-    <div class="pane">
-      <div class="tabs" id="tabs" role="tablist"></div>
+  <header class="m-hero" id="m-hero"></header>
+  <div class="m-stepper" id="stepper" aria-label="Pipeline stages"></div>
+  <div class="m-qdock" id="qstrip" hidden></div>
+  <div class="m-gate-drawer" id="m-gate-drawer" hidden></div>
+  <div class="m-stops-top" id="stops" hidden>
+    <p class="m-stops-head" id="stops-head"></p>
+    <div id="stopcards"></div>
+  </div>
+  <div class="m-workspace" id="m-workspace">
+    <aside class="m-activity" id="m-activity" aria-label="Mission activity">
+      <div class="m-act-head">
+        <div class="m-act-top">
+          <span class="m-act-title">Activity</span>
+          <span class="m-act-cnt" id="m-act-cnt">0</span>
+          <button type="button" class="m-act-order" id="m-act-order" title="Toggle chronological order">Newest ↓</button>
+        </div>
+        <div class="m-act-filters" id="m-act-filters" role="tablist"></div>
+        <input type="search" class="m-act-search" id="m-act-search" placeholder="Filter events…" aria-label="Filter activity events">
+      </div>
+      <div class="m-act-list" id="feed"></div>
+    </aside>
+    <div class="m-pane">
+      <div class="m-tabs" id="tabs" role="tablist"></div>
       <div id="tabbody"></div>
     </div>
   </div>
+  <div class="tl-tip" id="tl-tip" hidden></div>
 </section>
 
 <section class="view" id="v-epic" hidden>
@@ -1544,68 +2041,454 @@ svg.dag .ah { fill: var(--text-dim); }
     return Math.floor(hh / 24) + "d" + (hh % 24 ? " " + (hh % 24) + "h" : "");
   }
 
-  function renderStepper(m) {
+  // ---------- Mission Detail State & Helpers ----------
+  let actFilter = "all";       // all | milestones | agents | alerts
+  let actNewest = true;        // default newest-first so latest progress is immediately visible
+  let actSearch = "";
+  let actCollapsed = false;
+  let gateDrawerOpen = null;   // null = auto (open if active & has gate blocks), true/false = user override
+  let artSearchQ = "";
+  let artViewMode = "rendered"; // rendered | raw (for markdown)
+  let lastHandoffKey = "";     // prevent iframe flicker on SSE re-renders
+  let lastTabKey = "";
+
+  $("m-act-search").addEventListener("input", (e) => { actSearch = e.target.value.trim().toLowerCase(); render(); });
+  $("m-act-order").addEventListener("click", () => { actNewest = !actNewest; render(); });
+
+  const ROLE_COLORS = {
+    reader:    { bg: "rgba(6, 182, 212, .16)",  fg: "#22d3ee", border: "rgba(6, 182, 212, .55)" },
+    validator: { bg: "rgba(20, 184, 166, .16)", fg: "#2dd4bf", border: "rgba(20, 184, 166, .55)" },
+    senior:    { bg: "rgba(99, 102, 241, .18)", fg: "#818cf8", border: "rgba(99, 102, 241, .6)" },
+    planner:   { bg: "rgba(139, 92, 246, .18)", fg: "#a78bfa", border: "rgba(139, 92, 246, .6)" },
+    build:     { bg: "rgba(59, 130, 246, .18)", fg: "#60a5fa", border: "rgba(59, 130, 246, .6)" },
+    review:    { bg: "rgba(245, 158, 11, .16)", fg: "#fbbf24", border: "rgba(245, 158, 11, .55)" },
+    verify:    { bg: "rgba(16, 185, 129, .16)", fg: "#34d399", border: "rgba(16, 185, 129, .55)" },
+    greptile:  { bg: "rgba(236, 72, 153, .16)", fg: "#f472b6", border: "rgba(236, 72, 153, .55)" },
+    autogate:  { bg: "rgba(192, 132, 252, .16)", fg: "#c084fc", border: "rgba(192, 132, 252, .55)" },
+    precheck:  { bg: "rgba(14, 165, 233, .16)", fg: "#38bdf8", border: "rgba(14, 165, 233, .55)" },
+    advisor:   { bg: "rgba(244, 63, 94, .16)",  fg: "#fb7185", border: "rgba(244, 63, 94, .55)" },
+    fix:       { bg: "rgba(249, 115, 22, .16)", fg: "#fb923c", border: "rgba(249, 115, 22, .55)" },
+    ui:        { bg: "rgba(217, 70, 239, .16)", fg: "#e879f9", border: "rgba(217, 70, 239, .55)" },
+    owner:     { bg: "rgba(34, 197, 94, .16)",  fg: "#4ade80", border: "rgba(34, 197, 94, .55)" },
+    ticket:    { bg: "rgba(148, 163, 184, .16)", fg: "#94a3b8", border: "rgba(148, 163, 184, .5)" },
+  };
+  function roleColor(role) {
+    return ROLE_COLORS[String(role || "").toLowerCase()] || { bg: "var(--accent-dim)", fg: "var(--accent-hi)", border: "var(--accent)" };
+  }
+
+  function svgIc(paths, sz = 14) {
+    return s("svg", { width: sz, height: sz, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "2.2", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, ...paths);
+  }
+  const IC = {
+    check: () => svgIc([s("path", { d: "M20 6L9 17l-5-5" })], 13),
+    pulse: () => svgIc([s("circle", { cx: 12, cy: 12, r: 4, fill: "currentColor", stroke: "none" }), s("circle", { cx: 12, cy: 12, r: 9 })], 13),
+    warn:  () => svgIc([s("path", { d: "M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" }), s("line", { x1: 12, y1: 9, x2: 12, y2: 13 }), s("line", { x1: 12, y1: 17, x2: 12.01, y2: 17 })], 13),
+    x:     () => svgIc([s("line", { x1: 18, y1: 6, x2: 6, y2: 18 }), s("line", { x1: 6, y1: 6, x2: 18, y2: 18 })], 13),
+    skip:  () => svgIc([s("line", { x1: 5, y1: 12, x2: 19, y2: 12 })], 13),
+    dot:   () => svgIc([s("circle", { cx: 12, cy: 12, r: 3 })], 13),
+    branch: () => svgIc([s("line", { x1: 6, y1: 3, x2: 6, y2: 15 }), s("circle", { cx: 18, cy: 6, r: 3 }), s("circle", { cx: 6, cy: 18, r: 3 }), s("path", { d: "M18 9a9 9 0 0 1-9 9" })], 12),
+    pr:    () => svgIc([s("circle", { cx: 18, cy: 18, r: 3 }), s("circle", { cx: 6, cy: 6, r: 3 }), s("path", { d: "M13 6h3a2 2 0 0 1 2 2v7" }), s("line", { x1: 6, y1: 9, x2: 6, y2: 21 })], 13),
+    panel: () => svgIc([s("rect", { x: 3, y: 3, width: 18, height: 18, rx: 2 }), s("line", { x1: 9, y1: 3, x2: 9, y2: 21 })], 13),
+    doc:   () => svgIc([s("path", { d: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" }), s("polyline", { points: "14 2 14 8 20 8" })], 14),
+    clock: () => svgIc([s("circle", { cx: 12, cy: 12, r: 9 }), s("polyline", { points: "12 7 12 12 15 15" })], 14),
+    folder:() => svgIc([s("path", { d: "M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" })], 14),
+    cpu:   () => svgIc([s("rect", { x: 4, y: 4, width: 16, height: 16, rx: 2 }), s("rect", { x: 9, y: 9, width: 6, height: 6 })], 14),
+    chat:  () => svgIc([s("path", { d: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" })], 14),
+    info:  () => svgIc([s("circle", { cx: 12, cy: 12, r: 10 }), s("line", { x1: 12, y1: 16, x2: 12, y2: 12 }), s("line", { x1: 12, y1: 8, x2: 12.01, y2: 8 })], 14),
+  };
+
+  function jumpToArtifact(slug, id, artifacts, matchRe) {
+    const list = Array.isArray(artifacts) ? artifacts : [];
+    const idx = list.findIndex((a) => a.previewable && matchRe.test(String(a.label || "") + " " + String(a.value || "")));
+    if (idx < 0) return false;
+    const art = list[idx];
+    if (art.format === "html") {
+      handoffSel = { key: mkey(slug, id), idx };
+      tab = "handoffs";
+      render();
+      return true;
+    }
+    tab = "artifacts";
+    selectArtifact(slug, id, idx, art);
+    return true;
+  }
+
+  function renderMissionHero(r, m, d, workers) {
+    const hero = $("m-hero");
+    const stCls = m.stage === "done" || m.stage === "ready" ? "st-ok" : m.stage === "aborted" ? "st-fail" : m.waiting ? "st-wait" : "";
+    hero.className = "m-hero " + stCls;
+
+    const pr = d && m.pr && safeUrl(m.pr.url);
+    const epicObj = m.epic ? ((state && state.epics) || []).find((x) => x.repo_slug === m.repo_slug && x.id === m.epic) : null;
+    const git = (d && d.git) || {};
+    const branchText = git.branch ? (git.base_branch ? git.branch + " → " + git.base_branch : git.branch) : null;
+    const termBtn = m.attention && m.attention.terminal
+      ? h("button", { type: "button", class: "btn sm", onclick: () => copyText("orca terminal switch --terminal " + m.attention.terminal, "Copied terminal switch command") }, "Terminal: " + str(m.attention.terminal))
+      : null;
+
+    const actToggle = h("button", {
+      type: "button",
+      class: "btn sm" + (actCollapsed ? "" : " pri"),
+      title: "Toggle Activity rail ([)",
+      onclick: () => { actCollapsed = !actCollapsed; render(); },
+    }, IC.panel(), actCollapsed ? "Show activity" : "Activity");
+
+    const topRow = h("div", { class: "m-hero-top" },
+      h("a", { class: "m-back", href: "#/missions" }, "← Missions"),
+      h("span", { class: "m-sep" }, "/"),
+      h("span", { class: "m-repo-tag" }, str(m.repo_slug)),
+      m.epic ? h("a", { class: "c2 acc", href: ehref(m.repo_slug, m.epic) }, "epic " + str(epicObj?.ticket || m.epic)) : null,
+      branchText ? h("button", {
+        type: "button", class: "m-branch-pill", title: "Copy branch: " + git.branch,
+        onclick: () => copyText(git.branch, "Copied branch name"),
+      }, IC.branch(), h("span", { class: "bn" }, branchText)) : null,
+      h("div", { class: "m-hero-acts" },
+        pr ? h("a", { class: "btn sm", href: pr, target: "_blank", rel: "noopener noreferrer" }, IC.pr(), "PR #" + str(m.pr.number) + " ↗") : null,
+        termBtn,
+        !m.terminal ? autopilotBtn("missions", m.repo_slug, m.id, Boolean(m.autopilot)) : null,
+        actToggle));
+
+    const pillCls = m.stage === "done" || m.stage === "ready" ? "ok" : m.stage === "aborted" ? "fail" : m.waiting ? "wait" : "live";
+    const noteClean = str(m.note).trim();
+    const stageStr = str(m.stage);
+    const noteRedundant = noteClean && stageStr && noteClean.toLowerCase().startsWith(stageStr.toLowerCase());
+    const statusLabel = m.waiting ? "Waiting for you" : m.stage === "done" ? (m.merged ? "Merged" : "Done") : m.stage === "aborted" ? "Aborted" : (noteRedundant ? noteClean : stageStr + (noteClean ? " · " + noteClean : m.status ? " · " + str(m.status) : ""));
+
+    const liveWorkers = (workers || []).filter((w) => isLive(w) && w.mission_id === m.id);
+    const openLanes = (d && Array.isArray(d.lanes) ? d.lanes : []).filter((l) => !l.end);
+    const activeCount = Math.max(liveWorkers.length, openLanes.length);
+
+    const createdMs = Date.parse(m.created);
+    const endMs = m.terminal ? Date.parse(m.updated) : Date.now();
+    const elapsed = Number.isFinite(createdMs) && Number.isFinite(endMs) && endMs >= createdMs ? dur(endMs - createdMs) : null;
+
+    const ds = d && d.quality && d.quality.diff_check && d.quality.diff_check.stats;
+    let diffKpi = null;
+    if (ds && (typeof ds.lines_added === "number" || typeof ds.files_changed === "number")) {
+      const add = Number(ds.lines_added || 0);
+      const del = Number(ds.lines_deleted || 0);
+      const tot = Math.max(add + del, 1);
+      const addPct = Math.round((add / tot) * 100);
+      diffKpi = h("div", {
+        class: "m-kpi clickable",
+        title: (ds.files_changed || 0) + " files (" + (ds.prod_files || 0) + " prod, " + (ds.test_files || 0) + " test) — click to view diff check",
+        onclick: () => jumpToArtifact(r.slug, r.id, d.artifacts, /diff check/i),
+      },
+        h("span", { class: "m-diff-mini" },
+          h("span", { class: "add" }, "+" + add.toLocaleString()),
+          h("span", { class: "del" }, "−" + del.toLocaleString())),
+        h("span", { class: "m-diff-bar" },
+          h("span", { class: "ba", style: "width:" + addPct + "%" }),
+          h("span", { class: "bd", style: "width:" + (100 - addPct) + "%" })),
+        ds.files_changed ? h("span", { class: "kl" }, ds.files_changed + " files") : null);
+    }
+
+    const kpis = h("div", { class: "m-kpis" },
+      activeCount > 0 ? h("button", {
+        type: "button", class: "m-kpi clickable",
+        onclick: () => { tab = "agents"; render(); },
+      }, h("span", { class: "pulse-dot live" }), h("span", { class: "kv2" }, String(activeCount)), h("span", { class: "kl" }, activeCount === 1 ? "agent live" : "agents live")) : null,
+      elapsed ? h("div", { class: "m-kpi", title: "Created " + str(m.created) },
+        h("span", { class: "kl" }, m.terminal ? "Total" : "Elapsed"),
+        h("span", { class: "kv2" }, elapsed)) : null,
+      diffKpi);
+
+    const mainRow = h("div", { class: "m-hero-main" },
+      h("div", { class: "m-title-block" },
+        h("div", { class: "m-title-row" },
+          h("button", {
+            type: "button", class: "m-ticket-btn", title: "Copy " + str(m.ticket || m.id),
+            onclick: () => copyText(str(m.ticket || m.id), "Copied " + str(m.ticket || m.id)),
+          }, str(m.ticket || m.id)),
+          h("span", { class: "m-status-pill " + pillCls }, h("span", { class: "sdot" }), statusLabel),
+          m.updated ? h("span", { class: "m-hero-note", title: str(m.updated) }, "Updated " + age(m.updated)) : null),
+        h("h1", { class: "m-hero-title" }, str(m.title || m.id))),
+      kpis);
+
+    hero.replaceChildren(topRow, mainRow);
+  }
+
+  function renderStepper(r, m, d) {
     const curIdx = PIPELINE_STAGES.indexOf(m.stage);
     const sum = m.stages_summary || {};
-    $("stepper").replaceChildren(...PIPELINE_STAGES.map((st, idx) => {
+    const arts = (d && d.artifacts) || [];
+    const stageAction = (st) => {
+      if (st === "read") return () => jumpToArtifact(r.slug, r.id, arts, /^reading /i) || (tab = "artifacts", render());
+      if (st === "validate") return () => jumpToArtifact(r.slug, r.id, arts, /validate/i) || (tab = "artifacts", render());
+      if (st === "spec") return () => jumpToArtifact(r.slug, r.id, arts, /^spec$/i) || (tab = "artifacts", render());
+      if (st === "plan") return () => jumpToArtifact(r.slug, r.id, arts, /^plan$/i) || (tab = "artifacts", render());
+      if (st === "build") return () => { tab = "timeline"; render(); };
+      if (st === "review") return () => jumpToArtifact(r.slug, r.id, arts, /^review(-\d+)?$/i) || jumpToArtifact(r.slug, r.id, arts, /diff check/i) || (tab = "artifacts", render());
+      if (st === "pr") return () => jumpToArtifact(r.slug, r.id, arts, /PR body|greptile/i) || (m.pr && safeUrl(m.pr.url) && window.open(safeUrl(m.pr.url), "_blank", "noopener,noreferrer"));
+      if (st === "ready") return () => jumpToArtifact(r.slug, r.id, arts, /owner page|QA handoff/i) || (tab = "handoffs", render());
+      return () => { tab = "metadata"; render(); };
+    };
+    const nodes = PIPELINE_STAGES.map((st, idx) => {
       const info = sum[st] || {};
-      let cls = "step";
+      let stateKind = "pending";
       let sub = info.status || "pending";
-      if (m.stage === "done" || info.status === "done") { cls += " done"; sub = "done"; }
-      else if (info.status === "skipped") { cls += " done"; sub = "skipped"; }
-      else if (info.status === "failed") { cls += " fail"; sub = "failed"; }
-      else if (info.status === "waiting_user") { cls += " wait"; sub = "waiting"; }
-      else if (st === m.stage) { cls += m.waiting ? " wait" : " active"; sub = m.waiting ? "waiting" : "active"; }
-      else if (curIdx > idx) { cls += " done"; sub = "done"; }
+      if (m.stage === "done" || info.status === "done") { stateKind = "done"; sub = "done"; }
+      else if (info.status === "skipped") { stateKind = "skip"; sub = "skipped"; }
+      else if (info.status === "failed") { stateKind = "fail"; sub = "failed"; }
+      else if (info.status === "waiting_user") { stateKind = "wait"; sub = "waiting"; }
+      else if (st === m.stage) { stateKind = m.waiting ? "wait" : "active"; sub = m.waiting ? "waiting" : "active"; }
+      else if (curIdx > idx) { stateKind = "done"; sub = "done"; }
       if (st === "review" && info.rounds) sub = "r" + info.rounds + " · " + sub;
       if (st === "validate" && info.verdict) sub = info.verdict;
       if (st === "pr" && m.greptile) sub = "G " + m.greptile;
-      return h("div", { class: cls }, h("span", { class: "sn" }, st), h("span", { class: "sv" }, sub));
-    }));
+      const ic = stateKind === "done" ? IC.check() : stateKind === "active" ? IC.pulse() : stateKind === "wait" ? IC.warn() : stateKind === "fail" ? IC.x() : stateKind === "skip" ? IC.skip() : IC.dot();
+      const lineCls = idx === 0 ? "" : (stateKind === "done" || stateKind === "skip" ? "done" : stateKind === "active" ? "active" : "");
+      return h("div", { class: "m-st-wrap" },
+        idx > 0 ? h("div", { class: "m-st-line " + lineCls }) : null,
+        h("button", {
+          type: "button",
+          class: "m-step " + stateKind,
+          title: "Inspect " + st + " stage",
+          onclick: stageAction(st),
+        },
+          h("div", { class: "m-step-top" }, h("span", { class: "sn" }, st), h("span", { class: "stic" }, ic)),
+          h("span", { class: "sv" }, sub)));
+    });
+    $("stepper").replaceChildren(...nodes);
   }
 
-  function renderQualityStrip(q) {
+  function renderQualityStrip(r, m, d) {
     const host = $("qstrip");
-    if (!q) { host.hidden = true; return; }
+    const drawer = $("m-gate-drawer");
+    const q = d && d.quality;
+    if (!q) { host.hidden = true; drawer.hidden = true; return; }
+    const arts = (d && d.artifacts) || [];
+    const chip = (cls, label, val, onClick, title) => h(onClick ? "button" : "div", {
+      ...(onClick ? { type: "button", onclick: onClick } : {}),
+      class: "m-qchip " + cls,
+      title: title || "",
+    }, h("span", { class: "ql" }, label), h("span", { class: "qv" }, val));
+
     const badges = [];
     if (q.spec_check) {
       const sc = q.spec_check;
-      badges.push(h("div", { class: "qbadge " + (sc.ok && !sc.high_risk_assumptions ? "ok" : "warn") },
-        h("span", { class: "ql" }, "Spec"), h("span", { class: "qv" }, sc.ac_count + " ACs" + (sc.high_risk_assumptions ? " · " + sc.high_risk_assumptions + " high-risk" : ""))));
+      badges.push(chip(sc.ok && !sc.high_risk_assumptions ? "ok" : "warn", "Spec",
+        sc.ac_count + " ACs" + (sc.high_risk_assumptions ? " · " + sc.high_risk_assumptions + " high-risk" : ""),
+        () => jumpToArtifact(r.slug, r.id, arts, /spec check|^spec$/i), "Open spec check"));
     }
     if (q.diff_check) {
       const dc = q.diff_check;
-      badges.push(h("div", { class: "qbadge " + (dc.ok ? "ok" : "err") },
-        h("span", { class: "ql" }, "Diff"), h("span", { class: "qv" }, dc.ok ? "clean" : dc.errors + " error(s)")));
+      badges.push(chip(dc.ok ? "ok" : "err", "Diff",
+        dc.ok ? "clean" : dc.errors + " error" + (dc.errors === 1 ? "" : "s") + (dc.warnings ? " · " + dc.warnings + " warn" : ""),
+        () => jumpToArtifact(r.slug, r.id, arts, /diff check/i), "Open diff check report"));
     }
     if (q.review_rounds != null) {
-      badges.push(h("div", { class: "qbadge " + (q.review_rounds <= 1 ? "ok" : "warn") },
-        h("span", { class: "ql" }, "Review"), h("span", { class: "qv" }, q.review_rounds + (q.review_rounds === 1 ? " round" : " rounds"))));
+      badges.push(chip(q.review_rounds <= 1 ? "ok" : "warn", "Review",
+        q.review_rounds + (q.review_rounds === 1 ? " round" : " rounds"),
+        () => jumpToArtifact(r.slug, r.id, arts, /^review(-\d+)?$/i), "Open review notes"));
     }
     if (q.greptile) {
-      badges.push(h("div", { class: "qbadge " + (q.greptile.startsWith("5") || q.greptile.startsWith("4") ? "ok" : "warn") },
-        h("span", { class: "ql" }, "Greptile"), h("span", { class: "qv" }, q.greptile)));
+      badges.push(chip(q.greptile.startsWith("5") || q.greptile.startsWith("4") ? "ok" : "warn", "Greptile", q.greptile,
+        () => jumpToArtifact(r.slug, r.id, arts, /greptile/i), "Open Greptile review"));
     }
     if (q.precheck_gate) {
-      badges.push(h("div", { class: "qbadge " + (q.precheck_gate === "GREEN" || q.precheck_gate === "skipped" ? "ok" : "warn") },
-        h("span", { class: "ql" }, "Precheck"), h("span", { class: "qv" }, q.precheck_gate)));
+      badges.push(chip(q.precheck_gate === "GREEN" || q.precheck_gate === "skipped" ? "ok" : "warn", "Precheck", q.precheck_gate,
+        () => jumpToArtifact(r.slug, r.id, arts, /precheck/i), "Open precheck report"));
     }
     if (q.ui_review_verdict) {
-      badges.push(h("div", { class: "qbadge " + (q.ui_review_verdict === "APPROVED" ? "ok" : "warn") },
-        h("span", { class: "ql" }, "UI/UX"), h("span", { class: "qv" }, q.ui_review_verdict)));
+      badges.push(chip(q.ui_review_verdict === "APPROVED" ? "ok" : "warn", "UI/UX", q.ui_review_verdict,
+        () => jumpToArtifact(r.slug, r.id, arts, /ui\/ux review|ui-review/i), "Open UI/UX review"));
     }
     if (q.handoff_risk) {
-      badges.push(h("div", { class: "qbadge " + (q.handoff_risk === "Low" ? "ok" : q.handoff_risk === "High" ? "err" : "warn") },
-        h("span", { class: "ql" }, "Risk"), h("span", { class: "qv" }, q.handoff_risk + (q.handoff_score ? " · " + q.handoff_score : ""))));
+      badges.push(chip(q.handoff_risk === "Low" ? "ok" : q.handoff_risk === "High" ? "err" : "warn", "Risk",
+        q.handoff_risk + (q.handoff_score ? " · " + q.handoff_score : ""),
+        () => jumpToArtifact(r.slug, r.id, arts, /owner page/i), "Open owner handoff page"));
     }
-    if (Array.isArray(q.gate_blocks) && q.gate_blocks.length) {
-      badges.push(h("div", { class: "qbadge warn" },
-        h("span", { class: "ql" }, "Gate blocks"), h("span", { class: "qv" }, String(q.gate_blocks.length))));
+    const gblocks = Array.isArray(q.gate_blocks) ? q.gate_blocks : [];
+    const showDrawer = gblocks.length > 0 && (gateDrawerOpen === null ? !m.terminal : gateDrawerOpen);
+    if (gblocks.length) {
+      badges.push(h("button", {
+        type: "button",
+        class: "m-qchip warn",
+        title: "Toggle gate block details",
+        onclick: () => { gateDrawerOpen = !showDrawer; render(); },
+      }, h("span", { class: "ql" }, "Gate blocks"), h("span", { class: "qv" }, String(gblocks.length)), h("span", { class: "qchev" }, showDrawer ? "▲" : "▼")));
     }
     host.hidden = badges.length === 0;
     host.replaceChildren(...badges);
+
+    drawer.hidden = !showDrawer;
+    if (showDrawer) {
+      drawer.replaceChildren(...gblocks.map((gb) => {
+        const fixIdx = gb.fix_request ? arts.findIndex((a) => a.value === gb.fix_request || /fix-request/i.test(a.label)) : -1;
+        return h("div", { class: "m-gate-row" },
+          h("span", { class: "chip warn" }, str(gb.gate || "gate") + (gb.round ? " · r" + gb.round : "")),
+          h("span", { class: "m-gate-msg" }, str(gb.line)),
+          gb.at ? h("span", { class: "m-gate-time", title: str(gb.at) }, clock(gb.at)) : null,
+          fixIdx >= 0 ? h("button", {
+            type: "button", class: "btn sm",
+            onclick: () => { tab = "artifacts"; selectArtifact(r.slug, r.id, fixIdx, arts[fixIdx]); },
+          }, "View fix request →") : null);
+      }));
+    }
   }
 
+  // ---------- Activity Stream ----------
+  function classifyEvent(text) {
+    const t = String(text || "");
+    if (/^released\s+/i.test(t)) return { kind: "quiet", cat: "agents" };
+    if (/\b(failed|error|conflict|conflicts|blocked|aborted|rejected|red|broken|stuck|stopped)\b/i.test(t)) return { kind: "err", cat: "alerts" };
+    if (/\b(waiting|warn|warning|recheck|risk_gate|gate)\b/i.test(t)) return { kind: "warn", cat: "alerts" };
+    if (/\b(succeeded|done|clear|approved|green|merged|written|ready)\b/i.test(t)) return { kind: "ok", cat: "milestones" };
+    if (/\b(started|worker)\b/i.test(t)) return { kind: "acc", cat: "agents" };
+    return { kind: "acc", cat: "milestones" };
+  }
+
+  function formatEventText(text) {
+    const parts = [];
+    const re = /\b((?:ctx|term|run|disp|msg)_[A-Za-z0-9_-]{6,})\b/g;
+    let last = 0, match;
+    while ((match = re.exec(text)) !== null) {
+      if (match.index > last) parts.push(text.slice(last, match.index));
+      const full = match[1];
+      const short = full.length > 12 ? full.slice(0, 10) + "…" : full;
+      parts.push(h("span", {
+        class: "m-id-chip",
+        title: "Click to copy: " + full,
+        onclick: () => copyText(full, "Copied " + short),
+      }, short));
+      last = match.index + full.length;
+    }
+    if (last < text.length) parts.push(text.slice(last));
+    return parts.length ? parts : [text];
+  }
+
+  function renderActivityFeed(events) {
+    const raw = (Array.isArray(events) ? events : []).filter((x) => !x.lane);
+    const filters = [
+      ["all", "All"],
+      ["milestones", "Milestones"],
+      ["agents", "Agents"],
+      ["alerts", "Alerts"],
+    ];
+    $("m-act-filters").replaceChildren(...filters.map(([k, lbl]) => h("button", {
+      type: "button", class: "m-act-f" + (actFilter === k ? " on" : ""),
+      onclick: () => { actFilter = k; render(); },
+    }, lbl)));
+    $("m-act-order").textContent = actNewest ? "Newest ↓" : "Oldest ↑";
+
+    let list = raw.map((e) => ({ ...e, meta: classifyEvent(e.text) }));
+    if (actFilter === "milestones") list = list.filter((e) => e.meta.cat === "milestones" || e.meta.cat === "alerts");
+    else if (actFilter === "agents") list = list.filter((e) => e.meta.cat === "agents");
+    else if (actFilter === "alerts") list = list.filter((e) => e.meta.cat === "alerts");
+    if (actSearch) list = list.filter((e) => String(e.text || "").toLowerCase().includes(actSearch));
+    if (actNewest) list = list.reverse();
+
+    $("m-act-cnt").textContent = list.length === raw.length ? String(raw.length) : list.length + "/" + raw.length;
+
+    const rows = [];
+    let day = "";
+    for (const e of list) {
+      const dd = dayOf(e.at);
+      if (dd && dd !== day) { rows.push(h("div", { class: "m-day" }, dd)); day = dd; }
+      rows.push(h("div", { class: "m-ev " + e.meta.kind },
+        h("span", { class: "edot" }),
+        h("span", { class: "eat", title: str(e.at) }, clock(e.at)),
+        h("span", { class: "etxt" }, ...formatEventText(str(e.text)))));
+    }
+    $("feed").replaceChildren(...(rows.length ? rows : [h("p", { class: "empty", style: "padding:10px 0" }, raw.length ? "No events match this filter." : "No events yet.")]));
+  }
+
+  // ---------- Safe Client-Side Markdown & Diff Renderers ----------
+  function mdInline(text) {
+    const out = [];
+    const re = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/g;
+    let last = 0, m;
+    while ((m = re.exec(text)) !== null) {
+      if (m.index > last) out.push(text.slice(last, m.index));
+      const tok = m[0];
+      if (tok.startsWith("**")) out.push(h("strong", {}, tok.slice(2, -2)));
+      else if (tok.startsWith("`")) out.push(h("code", {}, tok.slice(1, -1)));
+      else if (tok.startsWith("[")) {
+        const lm = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(tok);
+        const u = lm && safeUrl(lm[2]);
+        if (u) out.push(h("a", { href: u, target: "_blank", rel: "noopener noreferrer" }, lm[1]));
+        else out.push(lm ? lm[1] : tok);
+      }
+      last = m.index + tok.length;
+    }
+    if (last < text.length) out.push(text.slice(last));
+    return out;
+  }
+
+  function renderMarkdown(md) {
+    const lines = String(md || "").replace(/\r\n/g, "\n").split("\n");
+    const root = h("div", { class: "m-art-md" });
+    let i = 0;
+    while (i < lines.length) {
+      const ln = lines[i];
+      if (!ln.trim()) { i++; continue; }
+      if (ln.trim().startsWith("```")) {
+        const code = []; i++;
+        while (i < lines.length && !lines[i].trim().startsWith("```")) { code.push(lines[i]); i++; }
+        i++;
+        root.append(h("pre", {}, h("code", {}, code.join("\n"))));
+        continue;
+      }
+      const hm = /^(#{1,4})\s+(.+)$/.exec(ln);
+      if (hm) { root.append(h("h" + hm[1].length, {}, ...mdInline(hm[2]))); i++; continue; }
+      if (/^---+$|^\*\*\*+$/.test(ln.trim())) { root.append(h("hr")); i++; continue; }
+      if (ln.startsWith(">")) {
+        const bq = [];
+        while (i < lines.length && lines[i].startsWith(">")) { bq.push(lines[i].replace(/^>\s?/, "")); i++; }
+        root.append(h("blockquote", {}, ...mdInline(bq.join("\n"))));
+        continue;
+      }
+      if (/^\|.+\|$/.test(ln.trim()) && i + 1 < lines.length && /^\|[\s:|-]+\|$/.test(lines[i + 1].trim())) {
+        const parseRow = (r) => r.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+        const hdr = parseRow(ln);
+        i += 2;
+        const bodyRows = [];
+        while (i < lines.length && /^\|.+\|$/.test(lines[i].trim())) { bodyRows.push(parseRow(lines[i])); i++; }
+        root.append(h("div", { class: "tw" }, h("table", {},
+          h("thead", {}, h("tr", {}, hdr.map((c) => h("th", {}, ...mdInline(c))))),
+          h("tbody", {}, bodyRows.map((r) => h("tr", {}, r.map((c) => h("td", {}, ...mdInline(c)))))))));
+        continue;
+      }
+      if (/^\s*[-*+]\s+/.test(ln)) {
+        const ul = h("ul");
+        while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+          ul.append(h("li", {}, ...mdInline(lines[i].replace(/^\s*[-*+]\s+/, ""))));
+          i++;
+        }
+        root.append(ul);
+        continue;
+      }
+      if (/^\s*\d+\.\s+/.test(ln)) {
+        const ol = h("ol");
+        while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+          ol.append(h("li", {}, ...mdInline(lines[i].replace(/^\s*\d+\.\s+/, ""))));
+          i++;
+        }
+        root.append(ol);
+        continue;
+      }
+      const p = [];
+      while (i < lines.length && lines[i].trim() && !/^(#{1,4}\s|```|>|\s*[-*+]\s|\s*\d+\.\s|---+$|\|.+\|$)/.test(lines[i])) {
+        p.push(lines[i]); i++;
+      }
+      root.append(h("p", {}, ...mdInline(p.join(" "))));
+    }
+    return root;
+  }
+
+  function renderColoredDiff(text) {
+    const lines = String(text || "").split("\n").map((ln) => {
+      const cls = ln.startsWith("+++") || ln.startsWith("---") || ln.startsWith("diff ") ? "meta"
+        : ln.startsWith("@@") ? "hunk"
+        : ln.startsWith("+") ? "add"
+        : ln.startsWith("-") ? "del" : "";
+      return h("div", { class: "diff-line " + cls }, ln || " ");
+    });
+    return h("div", { class: "diff-pre", style: "max-height:calc(100vh - 350px)" }, lines);
+  }
+
+  // ---------- Artifacts Browser ----------
   async function selectArtifact(slug, id, idx, art) {
     const key = mkey(slug, id);
     if (art.format === "html") {
@@ -1625,6 +2508,15 @@ svg.dag .ah { fill: var(--text-dim); }
     }
   }
 
+  function artifactCategory(a) {
+    const l = String(a.label || "").toLowerCase();
+    if (a.kind === "url" || !a.previewable) return "Links & Directories";
+    if (a.format === "html") return "Pages & Handoffs";
+    if (/^(spec|plan|mission brief|reading |validate|factory lessons)/.test(l)) return "Specs & Context";
+    if (/(review|check|greptile|precheck|pr body)/.test(l)) return "Reviews & Checks";
+    return "Fixes & Logs";
+  }
+
   function artifactsBrowser(slug, id, list) {
     if (!Array.isArray(list) || !list.length) return h("p", { class: "empty" }, "No files or links recorded yet.");
     const key = mkey(slug, id);
@@ -1632,40 +2524,72 @@ svg.dag .ah { fill: var(--text-dim); }
       const firstIdx = list.findIndex((a) => a.previewable);
       if (firstIdx >= 0) selectArtifact(slug, id, firstIdx, list[firstIdx]);
     }
-    const nav = h("div", { class: "art-list" }, list.map((a, idx) => {
-      const isUrl = a.kind === "url";
-      const on = artSel && artSel.key === key && artSel.idx === idx;
-      const b = h("button", { type: "button", class: "art-item" + (on ? " on" : "") },
-        h("span", {}, str(a.label)),
-        h("span", { class: "kbd" }, isUrl ? "↗" : a.format === "html" ? "HTML" : a.previewable ? "TXT" : "DIR"));
-      b.addEventListener("click", () => {
-        if (isUrl) { const u = safeUrl(a.value); if (u) window.open(u, "_blank", "noopener,noreferrer"); return; }
-        if (a.previewable) selectArtifact(slug, id, idx, a);
-        else copyText(str(a.value), "Copied path: " + a.label);
-      });
-      return b;
-    }));
+    const q = artSearchQ.toLowerCase();
+    const indexed = list.map((a, idx) => ({ a, idx, cat: artifactCategory(a) }))
+      .filter(({ a }) => !q || (str(a.label) + " " + str(a.value)).toLowerCase().includes(q));
+    const catOrder = ["Pages & Handoffs", "Specs & Context", "Reviews & Checks", "Fixes & Logs", "Links & Directories"];
+    const groupsEl = h("div", { class: "m-art-groups" });
+    for (const cat of catOrder) {
+      const items = indexed.filter((x) => x.cat === cat);
+      if (!items.length) continue;
+      groupsEl.append(h("div", { class: "m-art-grp" }, cat + " (" + items.length + ")"));
+      for (const { a, idx } of items) {
+        const isUrl = a.kind === "url";
+        const on = artSel && artSel.key === key && artSel.idx === idx;
+        const ext = isUrl ? "↗" : a.format === "html" ? "HTML" : /\.md$/i.test(a.value) ? "MD" : /\.diff$/i.test(a.value) ? "DIFF" : /\.json$/i.test(a.value) ? "JSON" : a.previewable ? "TXT" : "DIR";
+        const b = h("button", { type: "button", class: "art-item" + (on ? " on" : "") },
+          h("span", {}, str(a.label)),
+          h("span", { class: "kbd" }, ext));
+        b.addEventListener("click", () => {
+          if (isUrl) { const u = safeUrl(a.value); if (u) window.open(u, "_blank", "noopener,noreferrer"); return; }
+          if (a.previewable) selectArtifact(slug, id, idx, a);
+          else copyText(str(a.value), "Copied path: " + a.label);
+        });
+        groupsEl.append(b);
+      }
+    }
+    if (!groupsEl.children.length) groupsEl.append(h("p", { class: "empty", style: "padding:12px" }, "No matching artifacts."));
+
+    const searchIn = h("input", { type: "search", class: "m-art-search", placeholder: "Filter artifacts…", value: artSearchQ });
+    searchIn.addEventListener("input", (e) => { artSearchQ = e.target.value; render(); });
+    const nav = h("div", { class: "m-art-side" }, h("div", { class: "m-art-search-wrap" }, searchIn), groupsEl);
+
     const cur = artSel && artSel.key === key ? list[artSel.idx] : null;
     let viewer;
     if (!cur) {
       viewer = h("div", { class: "art-viewer" }, h("p", { class: "empty", style: "padding:18px" }, "Select an artifact on the left to preview it inline."));
     } else {
       const rawUrl = "/api/missions/" + encodeURIComponent(slug) + "/" + encodeURIComponent(id) + "/artifact?idx=" + artSel.idx + "&t=" + encodeURIComponent(token);
-      const copyBtn = h("button", { type: "button", class: "btn sm" }, "Copy path");
-      copyBtn.addEventListener("click", () => copyText(str(cur.value), "Copied path"));
+      const isMd = /\.md$/i.test(String(cur.value || ""));
+      const isDiff = /\.diff$/i.test(String(cur.value || ""));
+      const isJson = /\.json$/i.test(String(cur.value || ""));
+      const copyBtn = h("button", { type: "button", class: "btn sm", onclick: () => copyText(str(cur.value), "Copied path") }, "Copy path");
+      const mdToggle = isMd && !artSel.loading && !artSel.error ? h("button", {
+        type: "button", class: "btn sm",
+        onclick: () => { artViewMode = artViewMode === "rendered" ? "raw" : "rendered"; render(); },
+      }, artViewMode === "rendered" ? "Raw" : "Rendered") : null;
+      const expandBtn = artSel.format === "html" ? h("button", { type: "button", class: "btn sm", onclick: () => openReader(cur.label, rawUrl) }, "Expand") : null;
       const head = h("div", { class: "art-vhead" },
         h("b", {}, str(cur.label)),
         h("code", { title: str(cur.value) }, str(cur.value)),
+        mdToggle,
+        expandBtn,
         copyBtn,
         h("a", { class: "btn sm", href: rawUrl, target: "_blank", rel: "noopener noreferrer" }, "Open ↗"));
       let body;
-      if (artSel.format === "html") body = h("iframe", { class: "art-iframe", src: artSel.url, sandbox: "allow-scripts", title: str(cur.label) });
+      if (artSel.format === "html") body = h("iframe", { class: "art-iframe", style: "height:calc(100vh - 350px);min-height:520px", src: artSel.url, sandbox: "allow-scripts", title: str(cur.label) });
       else if (artSel.loading) body = h("p", { class: "empty", style: "padding:16px" }, "Loading…");
       else if (artSel.error) body = h("p", { class: "msg err", style: "padding:16px" }, "Could not load artifact: " + artSel.error);
-      else body = h("pre", { class: "art-pre" }, artSel.text);
+      else if (isMd && artViewMode === "rendered") body = renderMarkdown(artSel.text);
+      else if (isDiff) body = renderColoredDiff(artSel.text);
+      else if (isJson) {
+        let pretty = artSel.text;
+        try { pretty = JSON.stringify(JSON.parse(artSel.text), null, 2); } catch {}
+        body = h("pre", { class: "art-pre", style: "max-height:calc(100vh - 350px)" }, pretty);
+      } else body = h("pre", { class: "art-pre", style: "max-height:calc(100vh - 350px)" }, artSel.text);
       viewer = h("div", { class: "art-viewer" }, head, body);
     }
-    return h("div", { class: "art-split" }, nav, viewer);
+    return h("div", { class: "m-art-split" }, nav, viewer);
   }
 
   function simpleArtifacts(list) {
@@ -1693,77 +2617,120 @@ svg.dag .ah { fill: var(--text-dim); }
     const cur = htmlArts.find((a) => a.idx === handoffSel.idx) || htmlArts[0];
     const u = "/api/missions/" + encodeURIComponent(slug) + "/" + encodeURIComponent(id) + "/artifact?idx=" + cur.idx + "&t=" + encodeURIComponent(token);
     return h("div", {},
-      h("div", { class: "hpills" },
+      h("div", { class: "m-handoff-bar" },
         ...htmlArts.map((a) => h("button", {
-          type: "button", class: "hpill" + (a.idx === cur.idx ? " on" : ""),
-          onclick: () => { handoffSel = { key, idx: a.idx }; render(); },
+          type: "button", class: "m-hpill" + (a.idx === cur.idx ? " on" : ""),
+          onclick: () => { handoffSel = { key, idx: a.idx }; lastHandoffKey = ""; render(); },
         }, str(a.label))),
-        h("button", { type: "button", class: "btn sm", style: "margin-left:auto", onclick: () => openReader(cur.label, u) }, "Expand")),
+        h("div", { style: "margin-left:auto;display:flex;gap:6px;align-items:center" },
+          h("button", { type: "button", class: "btn sm", onclick: () => copyText(str(cur.value), "Copied path") }, "Copy path"),
+          h("button", { type: "button", class: "btn sm", onclick: () => openReader(cur.label, u) }, "Expand"),
+          h("a", { class: "btn sm", href: u, target: "_blank", rel: "noopener noreferrer" }, "Open ↗"))),
       h("div", { class: "art-viewer" },
-        h("div", { class: "art-vhead" },
-          h("b", {}, str(cur.label)),
-          h("code", { title: str(cur.value) }, str(cur.value)),
-          h("a", { class: "btn sm", href: u, target: "_blank", rel: "noopener noreferrer" }, "Open ↗")),
-        h("iframe", { class: "art-iframe", style: "height:600px", src: u, sandbox: "allow-scripts", title: str(cur.label) })));
+        h("iframe", { class: "m-handoff-frame", src: u, sandbox: "allow-scripts", title: str(cur.label) })));
+  }
+
+  function decisionsHistory(items) {
+    const list = Array.isArray(items) ? items : [];
+    if (!list.length) return h("div", { class: "empty-box" }, h("strong", {}, "No human stops recorded"), "This mission has not required any manual decisions yet.");
+    return h("div", { class: "m-dec-list" }, list.map((it) => {
+      const isOpen = it.status === "open" || it.status === "delivery_failed" || it.status === "sending";
+      const chipCls = isOpen ? "warn" : it.status === "answered" ? "ok" : "";
+      const thread = Array.isArray(it.thread) ? it.thread : [];
+      return h("article", { class: "m-dec-card" + (isOpen ? " open" : "") },
+        h("div", { class: "ch" },
+          h("span", { class: "chip " + chipCls }, str(it.status) + " · " + (STATION[it.station] || str(it.station))),
+          h("span", { class: "age", title: str(it.created) }, age(it.created))),
+        h("p", { class: "q", style: "margin:2px 0" }, str(it.question)),
+        thread.length ? h("div", { class: "thread", style: "margin:4px 0" }, thread.map((tm) =>
+          h("div", { class: "tmsg " + (tm.role === "user" ? "user" : "agent") },
+            h("div", { class: "th" }, h("span", {}, tm.role === "user" ? "You" : "Agent"), tm.at ? h("span", {}, age(tm.at)) : null),
+            str(tm.text)))) : null,
+        it.answer && it.answer.text ? h("div", { class: "m-dec-ans" }, h("b", {}, "Decision"), str(it.answer.text)) : null,
+        !it.answer && it.closed_reason ? h("p", { class: "meta", style: "margin:0" }, "Closed: " + str(it.closed_reason)) : null);
+    }));
   }
 
   function renderMission(r, workers) {
     const key = mkey(r.slug, r.id);
-    if (!detail || detail.key !== key) { detail = { key, data: null, error: null, loading: false }; loadDetail(false); }
+    if (!detail || detail.key !== key) {
+      detail = { key, data: null, error: null, loading: false };
+      gateDrawerOpen = null;
+      lastHandoffKey = "";
+      lastTabKey = "";
+      loadDetail(false);
+    }
     const d = detail.data;
     const m = d ? d.mission : (state.missions || []).find((x) => mkey(x.repo_slug, x.id) === key) || { id: r.id, repo_slug: r.slug };
-    const pr = d && m.pr && safeUrl(m.pr.url);
-    const termBtn = m.attention && m.attention.terminal
-      ? h("button", { type: "button", class: "btn sm", onclick: () => copyText("orca terminal switch --terminal " + m.attention.terminal, "Copied terminal switch command") }, "Terminal: " + str(m.attention.terminal))
-      : null;
-    $("crumb").replaceChildren(...[
-      h("a", { class: "back", href: "#/missions" }, "← Missions"),
-      statusIcon(m),
-      h("b", {}, str(m.ticket || m.id)),
-      h("span", { class: "t2" }, str(m.title)),
-      m.epic ? h("a", { class: "c2 acc", href: ehref(m.repo_slug, m.epic) }, "epic " + str(((state && state.epics) || []).find((x) => x.repo_slug === m.repo_slug && x.id === m.epic)?.ticket || m.epic)) : null,
-      pr ? h("a", { class: "c2", href: pr, target: "_blank", rel: "noopener noreferrer" }, "PR #" + str(m.pr.number) + " ↗") : null,
-      termBtn,
-      !m.terminal ? autopilotBtn("missions", m.repo_slug, m.id, Boolean(m.autopilot)) : null,
-    ].filter(Boolean));
-    renderStepper(m);
-    renderQualityStrip(d && d.quality);
+    renderMissionHero(r, m, d, workers);
+    renderStepper(r, m, d);
+    renderQualityStrip(r, m, d);
+    $("m-workspace").classList.toggle("collapsed", actCollapsed);
+
     if (!d) {
-      $("feed").replaceChildren(h("p", { class: detail.error ? "msg err" : "empty" }, detail.error || "Loading…"));
-      $("stops").hidden = true; $("tabs").replaceChildren(); $("tabbody").replaceChildren(); return;
+      $("feed").replaceChildren(h("p", { class: detail.error ? "msg err" : "empty", style: "padding:10px 0" }, detail.error || "Loading…"));
+      $("stops").hidden = true; $("tabs").replaceChildren(); $("tabbody").replaceChildren();
+      lastHandoffKey = ""; lastTabKey = "";
+      return;
     }
-    const rows = []; let day = "";
-    for (const e of d.events.filter((x) => !x.lane)) {
-      const dd = dayOf(e.at);
-      if (dd && dd !== day) { rows.push(h("p", { class: "day" }, dd)); day = dd; }
-      rows.push(h("p", { class: "ev" }, h("span", { class: "at", title: str(e.at) }, clock(e.at)), str(e.text)));
-    }
+
+    renderActivityFeed(d.events);
+
     const open = (state.items || []).filter((i) => i.mission && mkey(i.mission.repo_slug, i.mission.id) === key &&
       (i.status === "open" || i.status === "delivery_failed" || i.status === "sending" || pending.has(i.id)));
-    $("feed").replaceChildren(...(rows.length ? rows : [h("p", { class: "empty" }, "No events yet.")]));
     $("stops").hidden = !open.length;
-    if (open.length) renderWaiting(open, $("stopcards"));
+    if (open.length) {
+      $("stops-head").replaceChildren(IC.warn(), "Action required · " + open.length + (open.length === 1 ? " decision waiting for you" : " decisions waiting for you"));
+      renderWaiting(open, $("stopcards"));
+    }
 
     const htmlCount = (d.artifacts || []).filter((a) => a.previewable && a.format === "html").length;
+    const itemsCount = (d.items || []).length;
+    const lanesCount = (d.lanes || []).length;
     const TABS = [
-      ...(htmlCount ? [["handoffs", "Handoffs (" + htmlCount + ")"]] : []),
-      ["timeline", "Timeline"],
-      ["artifacts", "Artifacts (" + (d.artifacts || []).length + ")"],
-      ["agents", "Agents"],
-      ["metadata", "Metadata"],
+      ...(htmlCount ? [["handoffs", "Handoffs", htmlCount, IC.doc]] : []),
+      ["timeline", "Timeline", null, IC.clock],
+      ["artifacts", "Artifacts", (d.artifacts || []).length, IC.folder],
+      ["agents", "Agents", lanesCount, IC.cpu],
+      ["decisions", "Decisions", itemsCount, IC.chat],
+      ["metadata", "Metadata", null, IC.info],
     ];
     if (tab === "handoffs" && !htmlCount) tab = "timeline";
-    $("tabs").replaceChildren(...TABS.map(([k, label]) => {
-      const b = h("button", { type: "button", role: "tab", "aria-selected": String(tab === k), class: tab === k ? "on" : "" }, label);
-      b.addEventListener("click", () => { tab = k; render(); });
+    if (!lastTabKey && htmlCount && tab === "timeline") tab = "handoffs";
+
+    $("tabs").replaceChildren(...TABS.map(([k, label, count, icFn]) => {
+      const b = h("button", { type: "button", role: "tab", "aria-selected": String(tab === k), class: "m-tab" + (tab === k ? " on" : "") },
+        icFn(), label, count ? h("span", { class: "tc" }, String(count)) : null);
+      b.addEventListener("click", () => { tab = k; lastHandoffKey = ""; render(); });
       return b;
     }));
+
     const body = $("tabbody");
-    if (tab === "handoffs") body.replaceChildren(handoffsViewer(r.slug, r.id, d.artifacts));
-    else if (tab === "timeline") body.replaceChildren(timeline(d.timeline));
-    else if (tab === "artifacts") body.replaceChildren(artifactsBrowser(r.slug, r.id, d.artifacts));
-    else if (tab === "agents") body.replaceChildren(agentsTable(d.lanes, workers));
-    else body.replaceChildren(metadata(m));
+    if (tab === "handoffs") {
+      const hKey = key + ":" + (handoffSel ? handoffSel.idx : "auto") + ":" + htmlCount;
+      if (lastTabKey !== "handoffs" || lastHandoffKey !== hKey) {
+        body.replaceChildren(handoffsViewer(r.slug, r.id, d.artifacts));
+        lastHandoffKey = key + ":" + (handoffSel ? handoffSel.idx : "auto") + ":" + htmlCount;
+      }
+    } else if (tab === "timeline") {
+      body.replaceChildren(timeline(d.timeline, d));
+    } else if (tab === "artifacts") {
+      const activeEl = document.activeElement;
+      const keepFocus = activeEl && activeEl.classList && activeEl.classList.contains("m-art-search");
+      const selStart = keepFocus ? activeEl.selectionStart : null;
+      body.replaceChildren(artifactsBrowser(r.slug, r.id, d.artifacts));
+      if (keepFocus) {
+        const nextIn = body.querySelector(".m-art-search");
+        if (nextIn) { nextIn.focus(); if (selStart != null) nextIn.setSelectionRange(selStart, selStart); }
+      }
+    } else if (tab === "agents") {
+      body.replaceChildren(agentsTable(d.lanes, workers));
+    } else if (tab === "decisions") {
+      body.replaceChildren(decisionsHistory(d.items));
+    } else {
+      body.replaceChildren(metadata(m, d.git, d.artifacts));
+    }
+    lastTabKey = tab;
   }
 
   // ---------- health and improve ----------
@@ -1980,50 +2947,191 @@ svg.dag .ah { fill: var(--text-dim); }
   }
 
   // ---------- timeline, agents, metadata ----------
-  function timeline(t) {
-    if (!t || !Array.isArray(t.columns) || !t.columns.length) return h("p", { class: "empty" }, "No timeline recorded yet.");
-    const LEFT = 52, SLOT = 48, GAP = 10, TOP = 30;
+  function showTlTip(ev, b) {
+    const tip = $("tl-tip");
+    if (!tip) return;
+    const rc = roleColor(b.role);
+    const status = b.open ? "Running" : (b.outcome || "Ended");
+    tip.replaceChildren(
+      h("div", { class: "tt-h" },
+        h("span", { style: "width:8px;height:8px;border-radius:3px;background:" + rc.fg + ";flex-shrink:0" }),
+        h("span", {}, str(b.role) + " · " + str(b.name))),
+      h("div", { class: "tt-r" }, h("span", {}, "Duration"), h("b", {}, str(b.duration))),
+      h("div", { class: "tt-r" }, h("span", {}, "Window"), h("b", {}, clock(b.start) + " → " + (b.end ? clock(b.end) : "now"))),
+      h("div", { class: "tt-r" }, h("span", {}, "Status"), h("b", {}, status)),
+      b.dispatch ? h("div", { class: "tt-r" }, h("span", {}, "Dispatch"), h("b", { style: "font-family:var(--mono);font-size:10.5px" }, str(b.dispatch).slice(0, 14))) : null);
+    tip.hidden = false;
+    const x = Math.min(window.innerWidth - 260, ev.clientX + 14);
+    const y = Math.min(window.innerHeight - 130, ev.clientY + 14);
+    tip.style.left = Math.max(8, x) + "px";
+    tip.style.top = Math.max(8, y) + "px";
+  }
+  function hideTlTip() { const tip = $("tl-tip"); if (tip) tip.hidden = true; }
+
+  function timeline(t, d) {
+    if (!t || !Array.isArray(t.columns) || !t.columns.length) return h("div", { class: "empty-box" }, h("strong", {}, "No timeline yet"), "Agent execution lanes will appear here once workers start.");
+    const now = Date.now();
+    const lanes = (d && Array.isArray(d.lanes)) ? d.lanes : [];
+    const waits = (d && Array.isArray(d.waits)) ? d.waits : [];
+    let totalAgentMs = 0, minS = Infinity, maxE = 0;
+    for (const l of lanes) {
+      const s0 = Date.parse(l.start), e0 = l.end ? Date.parse(l.end) : now;
+      if (Number.isFinite(s0) && Number.isFinite(e0) && e0 >= s0) {
+        totalAgentMs += (e0 - s0);
+        if (s0 < minS) minS = s0;
+        if (e0 > maxE) maxE = e0;
+      }
+    }
+    let totalWaitMs = 0;
+    for (const w of waits) {
+      const s0 = Date.parse(w.start), e0 = w.end ? Date.parse(w.end) : now;
+      if (Number.isFinite(s0) && Number.isFinite(e0) && e0 >= s0) totalWaitMs += (e0 - s0);
+    }
+    const wallMs = Number.isFinite(minS) && maxE >= minS ? maxE - minS : 0;
+
+    const kpiStrip = h("div", { class: "m-tl-kpis" },
+      h("div", { class: "m-tl-kpi" }, h("span", { class: "tlk-l" }, "Wall Time"), h("span", { class: "tlk-v" }, wallMs ? dur(wallMs) : "—")),
+      h("div", { class: "m-tl-kpi" }, h("span", { class: "tlk-l" }, "Agent Compute"), h("span", { class: "tlk-v" }, totalAgentMs ? dur(totalAgentMs) : "—")),
+      h("div", { class: "m-tl-kpi" }, h("span", { class: "tlk-l" }, "Human Wait"), h("span", { class: "tlk-v" }, totalWaitMs ? dur(totalWaitMs) : "0m")),
+      h("div", { class: "m-tl-kpi" }, h("span", { class: "tlk-l" }, "Agent Runs"), h("span", { class: "tlk-v" }, String(lanes.length || t.bars.length))));
+
+    const legend = h("div", { class: "m-tl-legend" }, ...t.columns.map((c) => {
+      const rc = roleColor(c.role);
+      return h("span", { class: "m-tl-leg" }, h("i", { style: "background:" + rc.fg }), str(c.role));
+    }));
+
+    const LEFT = 56, SLOT = 62, GAP = 12, TOP = 34;
     const colX = []; let x = LEFT;
     for (const c of t.columns) { colX.push(x); x += c.slots * SLOT + GAP; }
-    const W = Math.max(x + 6, 340), H = t.height + TOP + 6;
+    const W = Math.max(x + 8, 420), H = t.height + TOP + 10;
     const svg = s("svg", { class: "tl", width: W, height: H, viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": "Agent timeline" });
     for (const tk of t.ticks) svg.append(s("line", { class: "grid", x1: LEFT - 4, y1: tk.y + TOP, x2: W, y2: tk.y + TOP }), s("text", { x: 6, y: tk.y + TOP + 4 }, tk.label));
-    for (const b of t.bands) svg.append(s("rect", { class: "band " + b.kind, x: LEFT - 4, y: b.y1 + TOP, width: W - LEFT + 2, height: b.y2 - b.y1, rx: 4 }), s("text", { class: "bl", x: (LEFT + W) / 2, y: (b.y1 + b.y2) / 2 + TOP + 4 }, b.label));
-    t.columns.forEach((c, i) => svg.append(s("text", { class: "colh", x: colX[i] + (c.slots * SLOT) / 2, y: 16 }, c.role)));
+    for (const b of t.bands) svg.append(s("rect", { class: "band " + b.kind, x: LEFT - 4, y: b.y1 + TOP, width: W - LEFT + 2, height: b.y2 - b.y1, rx: 5 }), s("text", { class: "bl", x: (LEFT + W) / 2, y: (b.y1 + b.y2) / 2 + TOP + 4 }, b.label));
+    t.columns.forEach((c, i) => {
+      const rc = roleColor(c.role);
+      svg.append(s("text", { class: "colh", x: colX[i] + (c.slots * SLOT) / 2, y: 18, style: "fill:" + rc.fg }, c.role));
+    });
     for (const b of t.bars) {
       const ci = t.columns.findIndex((c) => c.role === b.role);
       const bx = colX[ci] + b.slot * SLOT + 3;
-      const cls = "bar" + (b.open ? " open" : "") + (b.outcome === "failed" ? " failed" : "");
-      const g = s("g", {}, s("title", {}, b.role + " " + b.name + " · " + b.duration + (b.open ? " · running" : b.outcome ? " · " + b.outcome : "")),
-        s("rect", { class: cls, x: bx, y: b.y1 + TOP, width: SLOT - 6, height: b.y2 - b.y1, rx: 4 }));
-      if (b.y2 - b.y1 >= 16) g.append(s("text", { class: "bn", x: bx + 4, y: b.y1 + TOP + 12 }, b.name.length > 7 ? b.name.slice(0, 6) + "…" : b.name));
+      const rc = roleColor(b.role);
+      const failed = b.outcome === "failed";
+      const cls = "bar" + (b.open ? " open" : "") + (failed ? " failed" : "");
+      const styleStr = failed ? "" : (b.open ? "stroke:" + rc.fg + ";fill:" + rc.bg : "fill:" + rc.bg + ";stroke:" + rc.border);
+      const g = s("g", { style: "cursor:pointer" },
+        s("rect", { class: cls, style: styleStr, x: bx, y: b.y1 + TOP, width: SLOT - 6, height: b.y2 - b.y1, rx: 5 }));
+      if (b.y2 - b.y1 >= 15) {
+        const lbl = b.name.length > 9 ? b.name.slice(0, 8) + "…" : b.name;
+        g.append(s("text", { class: "bn", x: bx + 5, y: b.y1 + TOP + 12 }, lbl));
+      }
+      g.addEventListener("mouseenter", (ev) => showTlTip(ev, b));
+      g.addEventListener("mousemove", (ev) => showTlTip(ev, b));
+      g.addEventListener("mouseleave", hideTlTip);
       svg.append(g);
     }
-    return h("div", { class: "tlwrap" }, svg);
+    return h("div", {}, kpiStrip, legend, h("div", { class: "tlwrap" }, svg));
   }
+
   function agentsTable(lanes, workers) {
-    if (!Array.isArray(lanes) || !lanes.length) return h("p", { class: "empty" }, "No agent lanes recorded for this mission.");
+    if (!Array.isArray(lanes) || !lanes.length) return h("div", { class: "empty-box" }, h("strong", {}, "No agent lanes recorded"), "Workers spawned for this mission will appear here.");
     const byD = new Map((workers || []).map((w) => [w.dispatch_id, w]));
     const now = Date.now();
-    const rows = lanes.map((l) => {
+    const enriched = lanes.map((l) => {
       const s0 = Date.parse(l.start), e0 = l.end ? Date.parse(l.end) : now;
+      const ms = Number.isFinite(s0) && Number.isFinite(e0) ? Math.max(0, e0 - s0) : 0;
       const w = l.dispatch ? byD.get(l.dispatch) : null;
-      return h("tr", {}, h("td", {}, h("span", { class: "chip acc" }, str(l.role))), h("td", {}, str(l.name)), h("td", { class: "num" }, clock(l.start)),
-        h("td", { class: "num" }, Number.isFinite(s0) && Number.isFinite(e0) ? dur(e0 - s0) : "—"),
-        h("td", {}, l.end ? str(l.outcome || "ended") : "running"),
-        h("td", {}, w ? [h("span", { class: "dot" + (isLive(w) ? " on" : "") }), str(w.liveness || w.state)] : "—"));
+      return { ...l, ms, w, live: !l.end || (w && isLive(w)) };
     });
-    return h("div", { class: "tw panel" }, h("table", {}, h("thead", {}, h("tr", {}, ["Role", "Name", "Start", "Time", "Result", "Orca"].map((c) => h("th", {}, c)))), h("tbody", {}, rows)));
+    const maxMs = Math.max(...enriched.map((x) => x.ms), 60000);
+    const liveOnes = enriched.filter((x) => x.live);
+
+    const liveSection = liveOnes.length ? h("div", {},
+      h("p", { class: "label" }, "Active workers (" + liveOnes.length + ")"),
+      h("div", { class: "m-live-agents" }, liveOnes.map((l) => {
+        const rc = roleColor(l.role);
+        return h("div", { class: "m-agent-card" },
+          h("div", { class: "m-agent-card-top" },
+            h("span", { class: "pulse-dot live" }),
+            h("span", { class: "chip", style: "background:" + rc.bg + ";color:" + rc.fg + ";border-color:" + rc.border }, str(l.role)),
+            h("b", { style: "font-size:13px" }, str(l.name))),
+          h("div", { class: "m-agent-card-sub" },
+            h("span", {}, "Running · " + dur(l.ms)),
+            l.w && l.w.terminal ? h("button", { type: "button", class: "btn sm", onclick: () => copyText("orca terminal switch --terminal " + l.w.terminal, "Copied terminal switch") }, "Terminal") : null));
+      }))) : null;
+
+    const rows = enriched.map((l) => {
+      const rc = roleColor(l.role);
+      const pct = Math.max(3, Math.round((l.ms / maxMs) * 100));
+      const resChip = !l.end
+        ? h("span", { class: "chip acc" }, "running")
+        : l.outcome === "failed"
+          ? h("span", { class: "chip err" }, "failed")
+          : h("span", { class: "chip ok" }, str(l.outcome || "done"));
+      return h("tr", {},
+        h("td", {}, h("span", { class: "chip", style: "background:" + rc.bg + ";color:" + rc.fg + ";border-color:" + rc.border }, str(l.role))),
+        h("td", { style: "font-weight:500" }, str(l.name)),
+        h("td", { class: "num", style: "color:var(--text-dim)" }, clock(l.start)),
+        h("td", {}, h("div", { class: "m-dur-bar" },
+          h("span", { class: "num", style: "min-width:44px" }, dur(l.ms)),
+          h("div", { class: "m-dur-track" }, h("div", { class: "m-dur-fill", style: "width:" + pct + "%;background:" + rc.fg })))),
+        h("td", {}, resChip),
+        h("td", {}, l.w ? [h("span", { class: "dot" + (isLive(l.w) ? " on" : "") }), str(l.w.liveness || l.w.state)] : "—"));
+    });
+    return h("div", {},
+      liveSection,
+      h("div", { class: "tw panel" },
+        h("table", {},
+          h("thead", {}, h("tr", {}, ["Role", "Task", "Started", "Duration", "Outcome", "Orca"].map((c) => h("th", {}, c)))),
+          h("tbody", {}, rows))));
   }
-  function metadata(m) {
-    const rows = [
-      ["Mission", str(m.id)], ["Ticket", str(m.ticket) || "—"], ["Repo", str(m.repo_slug)],
-      ["Stage", str(m.stage) + (m.status ? " · " + str(m.status) : "")], ["Run", str(m.run_id) || "—"],
-      ["Created", str(m.created) || "—"], ["Updated", m.updated ? str(m.updated) + " (" + age(m.updated) + ")" : "—"],
+
+  function metadata(m, git, artifacts) {
+    const g = git || {};
+    const wtArt = (Array.isArray(artifacts) ? artifacts : []).find((a) => a.label === "worktree");
+    const wtPath = g.worktree_path || (wtArt && wtArt.value) || null;
+    const copyVal = (v, lbl) => v && v !== "—"
+      ? h("span", { class: "m-copy-val", title: "Click to copy", onclick: () => copyText(v, "Copied " + lbl) }, v)
+      : "—";
+    const idRows = [
+      ["Mission ID", copyVal(str(m.id), "mission ID")],
+      ["Ticket", copyVal(str(m.ticket) || "—", "ticket")],
+      ["Repository", copyVal(str(m.repo_slug), "repo")],
+      ["Stage", str(m.stage) + (m.status ? " · " + str(m.status) : "")],
       ["Note", str(m.note) || "—"],
+      ["Created", str(m.created) || "—"],
+      ["Updated", m.updated ? str(m.updated) + " (" + age(m.updated) + ")" : "—"],
+    ];
+    const gitRows = [
+      ["Branch", copyVal(str(g.branch) || "—", "branch")],
+      ["Base Branch", copyVal(str(g.base_branch) || "—", "base branch")],
+      ["Pull Request", m.pr && safeUrl(m.pr.url) ? h("a", { href: safeUrl(m.pr.url), target: "_blank", rel: "noopener noreferrer" }, "PR #" + str(m.pr.number) + " ↗") : "—"],
+      ["Worktree", copyVal(str(wtPath) || "—", "worktree path")],
+      ["Run ID", copyVal(str(m.run_id) || "—", "run ID")],
+      ["Autopilot", m.autopilot ? "ON" : "OFF"],
       ["Attention", m.attention ? (typeof m.attention === "string" ? m.attention : JSON.stringify(m.attention)) : "—"],
     ];
-    return h("div", { class: "panel" }, h("dl", { class: "kv" }, rows.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])));
+    const sum = m.stages_summary || {};
+    const stageKeys = (Array.isArray(m.stages_order) && m.stages_order.length) ? m.stages_order : Object.keys(sum);
+    const stageTable = stageKeys.length ? h("div", { class: "m-meta-card" },
+      h("h3", {}, "Stage Breakdown (" + stageKeys.length + ")"),
+      h("div", { class: "tw" }, h("table", {},
+        h("thead", {}, h("tr", {}, ["Stage", "Status", "Verdict / Gate", "Rounds", "Risk / Score"].map((c) => h("th", {}, c)))),
+        h("tbody", {}, stageKeys.map((sk) => {
+          const info = sum[sk] || {};
+          const stCls = info.status === "done" ? "ok" : info.status === "active" ? "acc" : info.status === "failed" ? "err" : info.status === "waiting_user" ? "warn" : "";
+          return h("tr", {},
+            h("td", { style: "font-family:var(--mono);font-size:12px;font-weight:600" }, sk),
+            h("td", {}, info.status ? h("span", { class: "chip " + stCls }, str(info.status)) : "—"),
+            h("td", {}, [info.verdict, info.gate].filter(Boolean).join(" · ") || "—"),
+            h("td", { class: "num" }, info.rounds != null ? String(info.rounds) : "—"),
+            h("td", {}, [info.risk, info.score].filter(Boolean).join(" · ") || "—"));
+        }))))) : null;
+
+    return h("div", {},
+      h("div", { class: "m-meta-grid" },
+        h("div", { class: "m-meta-card" }, h("h3", {}, "Identity & Lifecycle"), h("dl", { class: "kv" }, idRows.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]))),
+        h("div", { class: "m-meta-card" }, h("h3", {}, "Git & Execution"), h("dl", { class: "kv" }, gitRows.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])))),
+      stageTable);
   }
 
   // ---------- inbox decision cards ----------
@@ -2397,6 +3505,7 @@ svg.dag .ah { fill: var(--text-dim); }
     if (e.key === "/") { e.preventDefault(); openCmdK(); return; }
     if (e.key === "?") { e.preventDefault(); $("help-modal").hidden = false; return; }
     if (e.key === "n") { e.preventDefault(); openLaunchModal(); return; }
+    if (e.key === "[" && route().view === "mission") { e.preventDefault(); actCollapsed = !actCollapsed; render(); return; }
     if (e.key === "r") { e.preventDefault(); load(); loadDetail(true); loadEpic(true); loadPhase2(); toast("Refreshed"); return; }
     if (gMode) {
       gMode = false;

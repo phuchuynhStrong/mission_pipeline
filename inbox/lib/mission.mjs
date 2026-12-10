@@ -317,10 +317,17 @@ export async function missionDetail(slug, id, { home = pipelineHome(), listItems
     } : null,
     gate_blocks: gateBlocks,
   };
+  const git = {
+    branch: typeof st.worktree?.branch === 'string' && st.worktree.branch ? st.worktree.branch : null,
+    base_branch: typeof m.base_branch === 'string' && m.base_branch ? m.base_branch : null,
+    worktree_path: typeof st.worktree?.path === 'string' && st.worktree.path ? st.worktree.path : null,
+    repo: typeof m.repo === 'string' && m.repo ? m.repo : null,
+  };
   return {
     mission: view, events, lanes, waits, items,
     artifacts,
     quality,
+    git,
     timeline: layoutTimeline({ lanes, waits, to }),
   };
 }

@@ -158,3 +158,21 @@ test('layout: a long busy mission (30 overlapping lanes) stays under 900 px; lon
   assert.ok(one.ticks.length >= 4, JSON.stringify(one.ticks));
   assert.equal(one.ticks.at(-1).label.slice(3), '50');
 });
+
+test('missionDetail: includes git branch, base_branch, worktree_path, and repo', async () => {
+  putMission('APP', {
+    id: 'm2', ticket: 'WBS-2', title: 'branch test', repo: '/repos/APP', repo_slug: 'APP',
+    base_branch: 'VNEXT_DEV', stage: 'build', updated: T('14:00'),
+    stages: {
+      worktree: { status: 'done', path: '/ws/APP/m2', branch: 'feature/wbs-2' },
+    },
+    events: [],
+  });
+  const d = await missionDetail('APP', 'm2', { home, listItems: async () => [] });
+  assert.deepEqual(d.git, {
+    branch: 'feature/wbs-2',
+    base_branch: 'VNEXT_DEV',
+    worktree_path: '/ws/APP/m2',
+    repo: '/repos/APP',
+  });
+});
