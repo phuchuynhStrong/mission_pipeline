@@ -242,3 +242,24 @@ test('multi-turn inbox discussion keeps item open, streams replies, and carries 
   });
   assert.equal(after.status, 409);
 });
+
+test('embedded pages reader modal overrides base modal width and keeps focus in-app', async () => {
+  const { readFileSync } = await import('node:fs');
+  const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+
+  // .modal.reader-modal must be declared after .modal so it is not capped at 540px
+  const baseModalIdx = html.indexOf('.modal {');
+  const readerModalIdx = html.indexOf('.modal.reader-modal {');
+  assert.ok(baseModalIdx > 0 && readerModalIdx > baseModalIdx, 'reader-modal CSS must appear after .modal');
+  assert.match(html, /\.modal\.reader-modal\s*\{[^}]*max-width:\s*none/);
+
+  // In-app reader controls (zoom, full-screen, page switcher, context subtitle) & strict sandbox
+  for (const id of ['reader-tabs', 'reader-zoom-out', 'reader-zoom-reset', 'reader-zoom-in', 'reader-full', 'reader-sub', 'reader-stage', 'reader-frame']) {
+    assert.ok(html.includes(`id="${id}"`), `expected #${id} in index.html`);
+  }
+  assert.doesNotMatch(html, /sandbox="[^"]*allow-same-origin/);
+
+  // Mission wide view toggle and SSE-safe handoffs signature
+  assert.ok(html.includes('id="msplit"'));
+  assert.ok(html.includes('data-handoffs-sig'));
+});
