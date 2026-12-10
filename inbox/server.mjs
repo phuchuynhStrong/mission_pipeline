@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 import { getItem, listItems, claimAnswer, recordDelivery, closeItem, appendDiscuss, recordDiscussDelivery } from './lib/items.mjs';
 import { deliver, deliverDiscuss } from './lib/deliver.mjs';
-import { overview, defaultWorkerList, clearNotice } from './lib/overview.mjs';
+import { overview, defaultWorkerList, clearNotice, resumeWatchdog } from './lib/overview.mjs';
 import { missionDetail } from './lib/mission.mjs';
 import { epicDetail } from './lib/epic.mjs';
 import { health, setMetric, listProposals, decideProposal, evalsDir } from './lib/health.mjs';
@@ -18,6 +18,9 @@ import {
   createSchedule, claimStartNow, recordScheduleDelivery, cancelSchedule, updateSchedule,
   launchBody, sendOutsideAsk, defaultRepoList,
 } from './lib/schedules.mjs';
+import { fetchLinearIssue, fetchLinearList, fetchLinearSearch } from './lib/linear.mjs';
+import { focusTerminal, peekTerminalScreen } from './lib/terminals.mjs';
+import { readDefaults, updateDefault, listStaleWorktrees, removeStaleWorktree, defaultWorktreeRmRun } from './lib/qol.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const INDEX_HTML = path.join(HERE, 'public', 'index.html');
@@ -182,7 +185,10 @@ export async function recoverStuck({ now = Date.now() } = {}) {
 
 // senderHandle: the Orca terminal outside_ask sends go out from; empty means those sends fail at once.
 export async function createServer({ home = defaultHome(), deliverRun, workerList = defaultWorkerList,
-  repoList = defaultRepoList, senderHandle = process.env.ORCA_TERMINAL_HANDLE, evals = evalsDir() } = {}) {
+  repoList = defaultRepoList, linearIssue = fetchLinearIssue, linearList = fetchLinearList,
+  linearSearch = fetchLinearSearch, terminalFocus = focusTerminal, terminalPeek = peekTerminalScreen,
+  worktreeRmRun = defaultWorktreeRmRun, workspacesRoot,
+  senderHandle = process.env.ORCA_TERMINAL_HANDLE, evals = evalsDir() } = {}) {
   const hasSender = typeof senderHandle === 'string' && senderHandle.trim() !== '';
   home = path.resolve(home);
   // lib/items.mjs reads PIPELINE_HOME from the environment on every call.
@@ -349,11 +355,116 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
     if (method === 'GET' && p === '/api/state') {
       return sendJson(res, 200, await overview({ workerList, listItems, home }));
     }
+    if (method === 'POST' && p === '/api/watchdog/resume') {
+      return sendJson(res, 200, await resumeWatchdog(home));
+    }
+    if (p === '/api/defaults') {
+      if (method === 'GET') return sendJson(res, 200, await readDefaults(home));
+      if (method === 'POST') {
+        const body = await readBody(req);
+        try {
+          const next = await updateDefault({
+            prefix: body.prefix,
+            repo: body.repo,
+            base_branch: body.base_branch,
+            remove: body.remove === true,
+          }, home);
+          return sendJson(res, 200, next);
+        } catch (err) {
+          if (err?.code === 'BAD_VALUE') return sendJson(res, 400, { error: String(err.message) });
+          throw err;
+        }
+      }
+      return sendJson(res, 405, { error: 'method_not_allowed' });
+    }
+    if (method === 'GET' && p === '/api/worktrees/stale') {
+      const opts = workspacesRoot ? { home, workspacesRoot } : { home };
+      return sendJson(res, 200, { worktrees: await listStaleWorktrees(opts) });
+    }
+    if (method === 'POST' && p === '/api/worktrees/cleanup') {
+      const body = await readBody(req);
+      const wtPath = typeof body.path === 'string' ? body.path.trim() : '';
+      if (!wtPath) return sendJson(res, 400, { error: 'path_required' });
+      try {
+        const opts = workspacesRoot ? { home, workspacesRoot, run: worktreeRmRun } : { home, run: worktreeRmRun };
+        return sendJson(res, 200, await removeStaleWorktree(wtPath, opts));
+      } catch (err) {
+        if (err?.code === 'NOT_FOUND') return sendJson(res, 404, { error: String(err.message) });
+        if (err?.code === 'FORBIDDEN') return sendJson(res, 403, { error: String(err.message) });
+        return sendJson(res, 502, { error: String(err?.message || err) });
+      }
+    }
     if (method === 'GET' && p === '/api/repos') {
       try {
         return sendJson(res, 200, { repos: await repoList() });
       } catch (err) {
         return sendJson(res, 502, { error: String(err?.message || err) });
+      }
+    }
+    if (method === 'GET' && p === '/api/linear/list') {
+      try {
+        const filter = url.searchParams.get('filter') || 'assigned';
+        const team = url.searchParams.get('team') || '';
+        const limit = Number(url.searchParams.get('limit') || 30);
+        const refresh = url.searchParams.get('refresh') === '1';
+        return sendJson(res, 200, await linearList({ filter, team, limit, refresh }));
+      } catch (err) {
+        return sendJson(res, 502, { error: String(err?.message || err) });
+      }
+    }
+    if (method === 'GET' && p === '/api/linear/search') {
+      const q = (url.searchParams.get('q') || '').trim();
+      if (!q) return sendJson(res, 400, { error: 'query_required' });
+      try {
+        const limit = Number(url.searchParams.get('limit') || 20);
+        return sendJson(res, 200, await linearSearch(q, { limit }));
+      } catch (err) {
+        return sendJson(res, 502, { error: String(err?.message || err) });
+      }
+    }
+    const li = /^\/api\/linear\/issue\/([^/]+)$/.exec(p);
+    if (li) {
+      if (method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' });
+      let lid;
+      try {
+        lid = decodeURIComponent(li[1]);
+      } catch {
+        return sendJson(res, 404, { error: 'not_found' });
+      }
+      try {
+        const refresh = url.searchParams.get('refresh') === '1';
+        return sendJson(res, 200, await linearIssue(lid, { refresh }));
+      } catch (err) {
+        if (err?.code === 'BAD_ID') return sendJson(res, 400, { error: 'invalid_linear_id' });
+        if (err?.code === 'NOT_FOUND') return sendJson(res, 404, { error: 'not_found' });
+        return sendJson(res, 502, { error: String(err?.message || err) });
+      }
+    }
+    const tm = /^\/api\/terminals\/([^/]+)\/(focus|screen)$/.exec(p);
+    if (tm) {
+      let handle;
+      try {
+        handle = decodeURIComponent(tm[1]);
+      } catch {
+        return sendJson(res, 404, { error: 'not_found' });
+      }
+      if (tm[2] === 'focus') {
+        if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+        try {
+          return sendJson(res, 200, await terminalFocus(handle));
+        } catch (err) {
+          if (err?.code === 'BAD_HANDLE') return sendJson(res, 400, { error: 'invalid_handle' });
+          return sendJson(res, 502, { error: String(err?.message || err) });
+        }
+      }
+      if (tm[2] === 'screen') {
+        if (method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' });
+        try {
+          return sendJson(res, 200, await terminalPeek(handle));
+        } catch (err) {
+          if (err?.code === 'BAD_HANDLE') return sendJson(res, 400, { error: 'invalid_handle' });
+          return sendJson(res, 502, { error: String(err?.message || err) });
+        }
       }
     }
     if (method === 'POST' && p === '/api/launch') {
@@ -467,6 +578,28 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
       });
       if (!result.ok) return sendJson(res, 502, { ok: false, error: result.error });
       return sendJson(res, 200, { ok: true, message_id: result.message_id, autopilot: body.autopilot });
+    }
+    const rt = /^\/api\/missions\/([^/]+)\/([^/]+)\/retry$/.exec(p);
+    if (rt) {
+      if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+      if (!hasSender) return sendJson(res, 409, { error: NO_SENDER_ERROR });
+      let slug, tid;
+      try {
+        slug = decodeURIComponent(rt[1]);
+        tid = decodeURIComponent(rt[2]);
+      } catch {
+        return sendJson(res, 404, { error: 'not_found' });
+      }
+      const body = await readBody(req);
+      const stage = typeof body.stage === 'string' && body.stage.trim() ? body.stage.trim() : 'current';
+      const result = await sendOutsideAsk({
+        home,
+        subject: `Retry ${stage} for ${tid}`,
+        body: `Retry stage ${stage} for mission ${slug}/${tid}.`,
+        ...deliverOpts,
+      });
+      if (!result.ok) return sendJson(res, 502, { ok: false, error: result.error });
+      return sendJson(res, 200, { ok: true, message_id: result.message_id, stage });
     }
     if (method === 'GET' && p === '/api/events') return handleEvents(req, res);
 
