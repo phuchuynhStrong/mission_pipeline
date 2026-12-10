@@ -257,6 +257,51 @@ export async function recordDelivery(id, { ok, message_id = null, error = null }
     item.delivery = { ok: Boolean(ok), message_id: message_id ?? null, error: error ?? null, at: isoNow() };
     // Only a send in flight changes status; a closed item stays closed.
     if (item.status === 'sending') item.status = ok ? 'answered' : 'delivery_failed';
+    if (ok) item.discussing = false;
+  });
+}
+
+/** Append a user follow-up message to an open item's thread without closing the stop. */
+export async function appendDiscuss(id, text) {
+  if (!validId(id) || !fs.existsSync(itemPath(id))) return { ok: false, reason: 'not_found' };
+  const res = await withLock(id, async () => {
+    const item = await readItem(id);
+    if (!item) return { ok: false, reason: 'not_found' };
+    if (!CLAIMABLE.has(item.status)) return { ok: false, reason: 'not_discussable', item };
+    const at = isoNow();
+    const msg = { id: 'msg-' + crypto.randomBytes(3).toString('hex'), role: 'user', text: String(text), at, status: 'sending', error: null };
+    if (!Array.isArray(item.thread)) item.thread = [];
+    item.thread.push(msg);
+    item.discussing = true;
+    item.updated = at;
+    await writeAtomic(itemPath(id), item);
+    return { ok: true, item, message: msg };
+  });
+  if (!res.locked) return { ok: false, reason: 'locked' };
+  return res.value;
+}
+
+/** Record delivery outcome for a specific user follow-up message in item.thread. */
+export async function recordDiscussDelivery(id, msgId, { ok, message_id = null, error = null } = {}) {
+  return mutate(id, (item) => {
+    const thread = Array.isArray(item.thread) ? item.thread : [];
+    const msg = thread.find((m) => m && m.id === msgId);
+    if (msg) {
+      msg.status = ok ? 'sent' : 'failed';
+      msg.message_id = message_id ?? null;
+      msg.error = error ?? null;
+    }
+    if (!ok) item.discussing = false;
+  });
+}
+
+/** Append an agent (or user) reply directly to an item's thread. */
+export async function appendThreadReply(id, text, role = 'agent') {
+  return mutate(id, (item) => {
+    if (!Array.isArray(item.thread)) item.thread = [];
+    const at = isoNow();
+    item.thread.push({ id: 'msg-' + crypto.randomBytes(3).toString('hex'), role, text: String(text), at, status: 'sent' });
+    if (role === 'agent') item.discussing = false;
   });
 }
 

@@ -893,6 +893,50 @@ def cmd_escalate_close(a):
         sys.exit(4)
 
 
+def cmd_escalate_reply(a):
+    """Append a conversational reply to an open escalation item's thread (triggers live SSE update)."""
+    iid = a.item
+    if not iid or "/" in iid or "\\" in iid or ".." in iid:
+        sys.exit("bad item id")
+    p = os.path.join(ROOT, ESCALATIONS, f"{iid}.json")
+    if not os.path.isfile(p):
+        sys.exit(f"item not found: {iid}")
+    if a.file:
+        with open(a.file, encoding="utf-8") as f:
+            text = f.read().strip()
+    elif a.stdin:
+        text = sys.stdin.read().strip()
+    elif a.text is not None:
+        text = a.text.strip()
+    else:
+        sys.exit("provide --text, --file, or --stdin")
+    if not text:
+        sys.exit("empty reply text")
+    lock = lock_item(p)
+    if lock is None:
+        sys.exit(4)
+    try:
+        with open(p, encoding="utf-8") as f:
+            item = json.load(f)
+        thread = item.get("thread")
+        if not isinstance(thread, list):
+            thread = []
+        at = now()
+        mid = f"msg-{os.urandom(3).hex()}"
+        thread.append({"id": mid, "role": a.role, "text": text, "at": at, "status": "sent"})
+        item["thread"] = thread
+        if a.role == "agent":
+            item["discussing"] = False
+        item["updated"] = at
+        write_item(p, item)
+        print(mid)
+    finally:
+        try:
+            os.remove(lock)
+        except OSError:
+            pass
+
+
 def cmd_owner(a):
     hits = []
     for s, m in open_missions():
@@ -1454,6 +1498,10 @@ def main():
     es.add_argument("--resolved-by"); es.add_argument("--decision"); es.set_defaults(fn=cmd_escalate)
     ec = sub.add_parser("escalate-close"); ec.add_argument("slug"); ec.add_argument("id"); ec.add_argument("--reason")
     ec.add_argument("--item"); ec.set_defaults(fn=cmd_escalate_close)
+    er = sub.add_parser("escalate-reply"); er.add_argument("item")
+    er.add_argument("--role", default="agent", choices=["agent", "user"])
+    er.add_argument("--text"); er.add_argument("--file"); er.add_argument("--stdin", action="store_true")
+    er.set_defaults(fn=cmd_escalate_reply)
     ln = sub.add_parser("lane"); ln.add_argument("slug"); ln.add_argument("id"); ln.add_argument("action", choices=["start", "end"])
     ln.add_argument("--role"); ln.add_argument("--name"); ln.add_argument("--dispatch")
     ln.add_argument("--outcome", choices=["succeeded", "failed"]); ln.set_defaults(fn=cmd_lane)

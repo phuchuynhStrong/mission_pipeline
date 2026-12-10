@@ -180,3 +180,65 @@ test('proposal diff & epic order.html embedded artifact endpoints with strict sa
   assert.match(ea.headers.get('content-security-policy'), /sandbox allow-scripts/);
   assert.match(await ea.text(), /Epic Order/);
 });
+
+test('multi-turn inbox discussion keeps item open, streams replies, and carries thread into final decision', async () => {
+  const { createItem, appendThreadReply } = await import('../lib/items.mjs');
+  const item = await createItem({
+    mission: { repo_slug: 'APP', id: 'wbs-77', ticket: 'WBS-77', title: 'Owner page check' },
+    station: 'risk_gate',
+    question: 'Risk Medium: check owner page',
+    options: ['I will merge', 'Fix first'],
+    route: { kind: 'outside_ask', run_id: 'run_1' },
+  });
+  await start();
+
+  // Turn 1: user asks a follow-up — item stays open & discussing=true
+  const d1 = await fetch(base + '/api/items/' + item.id + '/discuss', {
+    method: 'POST',
+    headers: { 'X-Inbox-Token': token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: 'Does this affect offline sync when token expires?' }),
+  });
+  assert.equal(d1.status, 200);
+  const b1 = await d1.json();
+  assert.equal(b1.item.status, 'open');
+  assert.equal(b1.item.discussing, true);
+  assert.equal(b1.item.thread.length, 1);
+  assert.equal(b1.item.thread[0].status, 'sent');
+  assert.match(sent[0].body, /Discuss inbox item:/);
+  assert.match(sent[0].body, /offline sync/);
+
+  // Agent replies (simulating state.py escalate-reply)
+  await appendThreadReply(item.id, 'Offline sync retries with refreshed token at sync.dart:88, but we should add a unit test.');
+
+  // Turn 2: second follow-up includes prior thread
+  const d2 = await fetch(base + '/api/items/' + item.id + '/discuss', {
+    method: 'POST',
+    headers: { 'X-Inbox-Token': token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: 'Great, let us add that unit test in fix round.' }),
+  });
+  assert.equal(d2.status, 200);
+  assert.match(sent[1].body, /Thread so far:/);
+  assert.match(sent[1].body, /sync\.dart:88/);
+
+  // Finalize decision: closes stop and embeds discussion thread in final body
+  const fin = await fetch(base + '/api/items/' + item.id + '/answer', {
+    method: 'POST',
+    headers: { 'X-Inbox-Token': token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: 'Fix first' }),
+  });
+  assert.equal(fin.status, 200);
+  const bf = await fin.json();
+  assert.equal(bf.item.status, 'answered');
+  assert.equal(bf.item.discussing, false);
+  assert.match(sent[2].body, /Decision for mission wbs-77/);
+  assert.match(sent[2].body, /Discussion thread before final decision:/);
+  assert.match(sent[2].body, /sync\.dart:88/);
+
+  // Discussing after finalized returns 409
+  const after = await fetch(base + '/api/items/' + item.id + '/discuss', {
+    method: 'POST',
+    headers: { 'X-Inbox-Token': token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: 'One more thing' }),
+  });
+  assert.equal(after.status, 409);
+});

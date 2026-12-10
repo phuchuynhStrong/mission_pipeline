@@ -34,6 +34,7 @@ must be able to type into a brainstorm senior's terminal, and only Orca workers 
 | plan re-check (epic) | claude | opus | medium | mission worktree | spec + plan + the merges it waited for | body `PLAN_OK`, `PLAN_UPDATED` + `tasks:` line, `SPEC_STALE: <line>` or `FAILED: <line>` |
 | qa draft | claude | opus | medium | mission worktree | ticket, PR, diff | body `PUBLISHED: <url>` (page published, ticket comment posted) or `CONFIRM: <n>` (not published); `--report-path` the page |
 | advisor (autopilot) | claude | claude-fable-5-2 | medium | `path:<repo>` (`--keep-open`, reused via `--terminal`) | mission/epic, spec, plan, detail page, `advisor-log.md` | body `DECISION: <option or answer>` or `ESCALATE_HUMAN: <reason>`; `--report-path` decision note |
+| discuss (inbox Q&A) | claude | opus | medium | worktree or `path:<repo>` (`--keep-open`, reused via `--terminal`) | detail page, spec, diff, inbox thread | body `REPLIED: <summary>`; `--report-path` reply text |
 
 Task-spec templates: `references/roles.md`. Fill every `{placeholder}`; a worker sees only
 its spec.
@@ -769,9 +770,26 @@ and do what it asks, as if the user typed it, then `orca orchestration reply --i
   or decline, implementer `failed`, `escalation`, an existing plan-mode folder, or Abort. Act on
   it exactly as on the user's chat reply. An ask is also the user's approval for a push, a PR
   and a Linear or GitHub call, the same way "run this mission" is.
+- **Inbox discussions.** An ask whose subject starts with `Discuss ` and whose body starts with
+  `Discuss inbox item: <item id>` is a multi-turn follow-up on an open stop. Do **not** close the
+  inbox item, do **not** clear `attention`, and do **not** advance the mission stage.
+  1. Reply immediately to the ask (`discussing <item id>`) and `handled answer`.
+  2. Start or reuse the mission's read-only `discuss` worker (`roles.md "discuss"`, `--keep-open`;
+     reuse `discuss.terminal` via `--terminal <handle>` if still live, else spawn fresh in the
+     worktree or `path:<repo>` and record `discuss.terminal=<handle>`). Pass `{reply_path}` =
+     `<files>/discuss-reply-<n>.md`, `{detail_path}`, `{thread}`, and `{user_message}`. Record
+     `dispatches+=<dispatchId>` and a lane `discuss <station>`.
+  3. On its `worker_done` (body starts `REPLIED:`): settle `settled+=<dispatchId>`, keep the
+     `discuss` terminal open for follow-up turns (close it on Finish or Abort), and write the reply
+     straight into the inbox item so SSE pushes it live to the user's card:
+     `python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py escalate-reply <item id> --role agent --file <reply_path>`,
+     plus `events+="discussed <station>"`. On `failed`: run `escalate-reply <item id> --role agent
+     --text 'Could not answer: <error line>'`.
 - **Inbox answers.** An ask whose subject starts with `Inbox ` comes from the factory inbox
   page. Its body starts with the line `Inbox item: <item id>`, then names the mission, the
-  station and the user's decision. **Already decided guard**, before any action: `state.py show`
+  station and the user's decision (plus any `Discussion thread before final decision:` block —
+  pass that thread context into `--user-text` when dispatching a fix round so the implementer
+  follows what was agreed). **Already decided guard**, before any action: `state.py show`
   the mission. Act only when the mission still has `attention` set AND the latest `events`
   entry of the form `inbox item <id>` names this same item id. Otherwise (attention cleared, a
   newer item, the mission done or aborted, or no item id in the body) do nothing and reply

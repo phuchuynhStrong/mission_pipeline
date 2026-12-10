@@ -521,3 +521,27 @@ Observable acceptance, one of:
 - worker_done --outcome succeeded --report-path {decision_path}, body starts `DECISION: <exact option or answer text>`
 - worker_done --outcome succeeded --report-path {decision_path}, body starts `ESCALATE_HUMAN: <one-line reason>`
 ```
+
+## discuss
+
+Multi-turn Q&A assistant for an open Factory Inbox stop. Runs in a reusable read-only Claude
+terminal (`--agent claude --model opus --effort medium --keep-open`), reused via `--terminal <handle>`
+for follow-up turns on the same mission until Finish or Abort.
+
+```
+Target: {worktree_or_repo} (read-only discussion assistant; make no code changes).
+Mission: {mission_path}. Spec: {spec_path}. Plan: {plan_path}.
+Station: {station}. Detail file: {detail_path}.
+Original question: {question}
+Discussion thread so far:
+{thread}
+Latest user message: {user_message}
+Change: read {detail_path}, {spec_path}, and any relevant code or `git diff` in {worktree_or_repo}
+to answer the user's latest message directly and accurately. Cite exact `path:line` when referencing
+code or diffs. If the user is weighing options or asking for a fix proposal, give a concrete,
+grounded recommendation with clear trade-offs so they can either ask another follow-up or click a
+final decision. Write your reply (plain concise markdown, no workflow jargon) to {reply_path}.
+Ownership: only {reply_path}. No code changes, no push, no merge.
+Observable acceptance: {reply_path} exists; worker_done --outcome succeeded --report-path {reply_path},
+body starts `REPLIED: <one-line summary>`.
+```

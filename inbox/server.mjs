@@ -8,8 +8,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
-import { getItem, listItems, claimAnswer, recordDelivery, closeItem } from './lib/items.mjs';
-import { deliver } from './lib/deliver.mjs';
+import { getItem, listItems, claimAnswer, recordDelivery, closeItem, appendDiscuss, recordDiscussDelivery } from './lib/items.mjs';
+import { deliver, deliverDiscuss } from './lib/deliver.mjs';
 import { overview, defaultWorkerList, clearNotice } from './lib/overview.mjs';
 import { missionDetail } from './lib/mission.mjs';
 import { epicDetail } from './lib/epic.mjs';
@@ -250,6 +250,29 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
       if (err?.code === 'NOT_CLOSABLE') return sendJson(res, 409, { reason: 'not_closable', item: err.item });
       throw err;
     }
+  }
+
+  async function handleDiscuss(id, req, res) {
+    const body = await readBody(req);
+    const text = typeof body.text === 'string' ? body.text.trim() : '';
+    if (!text) return sendJson(res, 400, { error: 'empty_text' });
+    const app = await appendDiscuss(id, text);
+    if (!app.ok) {
+      if (app.reason === 'not_found') return sendJson(res, 404, { error: 'not_found' });
+      return sendJson(res, 409, { reason: app.reason, item: app.item || await getItem(id) });
+    }
+    let result;
+    if (!hasSender) {
+      result = { ok: false, message_id: null, error: NO_SENDER_ERROR };
+    } else {
+      try {
+        result = await deliverDiscuss(app.item, text, deliverOpts);
+      } catch (err) {
+        result = { ok: false, message_id: null, error: String(err?.message || err) };
+      }
+    }
+    const item = await recordDiscussDelivery(id, app.message.id, result);
+    return sendJson(res, 200, { item, message: app.message });
   }
 
   async function handleDetail(id, res) {
@@ -622,7 +645,7 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
       return d ? sendJson(res, 200, d) : sendJson(res, 404, { error: 'not_found' });
     }
 
-    const m = /^\/api\/items\/([^/]+)\/(answer|close|detail)$/.exec(p);
+    const m = /^\/api\/items\/([^/]+)\/(answer|close|detail|discuss)$/.exec(p);
     if (m) {
       let id;
       try {
@@ -631,6 +654,7 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
         return sendJson(res, 404, { error: 'not_found' });
       }
       if (method === 'POST' && m[2] === 'answer') return handleAnswer(id, req, res);
+      if (method === 'POST' && m[2] === 'discuss') return handleDiscuss(id, req, res);
       if (method === 'POST' && m[2] === 'close') return handleClose(id, req, res);
       if (method === 'GET' && m[2] === 'detail') return handleDetail(id, res);
       return sendJson(res, 405, { error: 'method_not_allowed' });

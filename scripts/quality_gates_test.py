@@ -188,6 +188,31 @@ class LessonsAndCliTest(unittest.TestCase):
             dc_out = json.loads(r_dc.stdout)
             self.assertTrue(dc_out["ok"])
 
+            # escalate + escalate-reply multi-turn thread
+            r_es = subprocess.run(
+                [sys.executable, "-I", os.path.join(SCRIPTS, "state.py"), "escalate", "APP", "wbs-9",
+                 "--station", "risk_gate", "--question", "Risk Medium: check owner page",
+                 "--option", "I will merge", "--option", "Fix first"],
+                env=env, capture_output=True, text=True, check=True,
+            )
+            iid = r_es.stdout.strip()
+            reply_file = os.path.join(home, "reply.md")
+            with open(reply_file, "w") as f:
+                f.write("Verified line 42: null guard is safe.")
+            r_rp = subprocess.run(
+                [sys.executable, "-I", os.path.join(SCRIPTS, "state.py"), "escalate-reply", iid,
+                 "--role", "agent", "--file", reply_file],
+                env=env, capture_output=True, text=True, check=True,
+            )
+            self.assertTrue(r_rp.stdout.strip().startswith("msg-"))
+            with open(os.path.join(home, "escalations", f"{iid}.json")) as f:
+                item = json.load(f)
+            self.assertEqual(item["status"], "open")
+            self.assertFalse(item["discussing"])
+            self.assertEqual(len(item["thread"]), 1)
+            self.assertEqual(item["thread"][0]["role"], "agent")
+            self.assertIn("Verified line 42", item["thread"][0]["text"])
+
 
 if __name__ == "__main__":
     unittest.main()
