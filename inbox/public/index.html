@@ -1278,47 +1278,98 @@ body.modal-open { overflow: hidden; }
 .toast.ok { border-color: var(--ok); }
 .toast.err { border-color: var(--err); color: var(--err); }
 
-/* Linear ticket viewer & triage view */
+/* Linear-style ticket viewer, inline tab & triage list */
 .lin-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
-.lin-list { display: flex; flex-direction: column; gap: 6px; }
+.lin-list {
+  display: flex; flex-direction: column; border: 1px solid var(--border);
+  border-radius: 10px; overflow: hidden; background: var(--surface);
+}
 .lin-row {
-  display: grid; grid-template-columns: 14px 96px minmax(0, 1fr) auto; gap: 10px; align-items: center;
-  padding: 10px 12px; border-radius: var(--radius); background: var(--surface);
-  border: 1px solid var(--border); cursor: pointer; transition: border-color .12s, background .12s;
+  display: grid; grid-template-columns: 18px 18px 86px minmax(0, 1fr) auto; gap: 10px; align-items: center;
+  padding: 9px 14px; border-bottom: 1px solid var(--border); cursor: pointer;
+  transition: background .1s;
 }
-.lin-row:hover { border-color: var(--border-bright); background: var(--surface-elevated); }
+.lin-row:last-child { border-bottom: 0; }
+.lin-row:hover { background: var(--surface-elevated); }
 .lin-dot { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto; background: var(--text-dim); }
-.lin-key { font-family: var(--mono); font-size: 12px; font-weight: 600; color: var(--accent); }
-.lin-title { font-size: 13.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lin-sub { font-size: 11.5px; color: var(--text-dim); margin-top: 2px; display: flex; gap: 8px; flex-wrap: wrap; }
+.lin-key { font-family: var(--mono); font-size: 12px; font-weight: 500; color: var(--text-dim); letter-spacing: -.01em; }
+.lin-row:hover .lin-key { color: var(--text); }
+.lin-title { font-size: 13.5px; font-weight: 500; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lin-sub { font-size: 11.5px; color: var(--text-dim); margin-top: 2px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .lin-acts { display: flex; gap: 6px; align-items: center; }
-.lin-modal { width: min(920px, 95vw); max-height: 90vh; display: flex; flex-direction: column; padding: 0; overflow: hidden; }
-.lin-mhead {
-  padding: 14px 18px; border-bottom: 1px solid var(--border); background: var(--bg-subtle);
-  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+.lin-ic { width: 15px; height: 15px; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; }
+.lin-ic svg { width: 14px; height: 14px; display: block; }
+.lin-av {
+  width: 18px; height: 18px; border-radius: 50%; flex: 0 0 auto;
+  background: linear-gradient(135deg, #5e6ad2, #8b5cf6); color: #fff;
+  font-size: 9.5px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center;
+  text-transform: uppercase; overflow: hidden;
 }
-.lin-mbody { padding: 18px 20px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 16px; }
-.lin-title-h { margin: 0; font-size: 18px; font-weight: 650; line-height: 1.3; }
-.lin-meta-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.lin-badge {
+.lin-av img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.lin-pill {
   display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px;
-  font-size: 11.5px; font-weight: 500; border: 1px solid var(--border); background: var(--surface); color: var(--text);
+  font-size: 11.5px; font-weight: 500; border: 1px solid var(--border); background: var(--bg-subtle); color: var(--text-dim);
+  white-space: nowrap;
 }
-.lin-badge .dot { width: 7px; height: 7px; border-radius: 50%; }
-.lin-sec { border-top: 1px solid var(--border); padding-top: 12px; }
-.lin-sec-h { font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--text-dim); margin: 0 0 8px; }
+.lin-pill .dot { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 auto; }
+
+/* Two-column Linear issue shell (used both inline in Mission tab and in modal) */
+.lin-modal { width: min(1080px, 95vw); max-height: 90vh; display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+.lin-shell {
+  display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--surface); overflow: hidden;
+}
+.lin-modal .lin-shell { border: 0; border-radius: 0; flex: 1; min-height: 0; }
+.lin-topbar {
+  padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--bg-subtle);
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 44px;
+}
+.lin-crumb { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-dim); min-width: 0; }
+.lin-crumb .sep { opacity: .45; }
+.lin-crumb .id { font-family: var(--mono); color: var(--text); font-weight: 600; }
+.lin-cols {
+  display: grid; grid-template-columns: minmax(0, 1fr) 256px; flex: 1; min-height: 0;
+}
+.lin-main {
+  padding: 22px 26px 28px; overflow-y: auto; display: flex; flex-direction: column; gap: 18px; min-width: 0;
+}
+.lin-modal .lin-main { max-height: calc(90vh - 52px); }
+.lin-props {
+  padding: 16px 18px; border-left: 1px solid var(--border); background: var(--bg-subtle);
+  overflow-y: auto; display: flex; flex-direction: column; gap: 14px; font-size: 12.5px;
+}
+.lin-modal .lin-props { max-height: calc(90vh - 52px); }
+.lin-props-h { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--text-dim); margin: 0; }
+.lin-prop-list { display: flex; flex-direction: column; gap: 10px; }
+.lin-prop { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 8px; align-items: start; }
+.lin-prop-k { color: var(--text-dim); font-size: 12px; padding-top: 2px; }
+.lin-prop-v { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--text); font-weight: 500; min-width: 0; word-break: break-word; }
+.lin-title-h { margin: 0; font-size: 21px; font-weight: 650; line-height: 1.3; letter-spacing: -.02em; color: var(--text); }
+.lin-desc { font-size: 14px; line-height: 1.6; color: var(--text); }
+.lin-sec { border-top: 1px solid var(--border); padding-top: 14px; }
+.lin-sec-head { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; }
+.lin-sec-h { font-size: 12px; font-weight: 600; color: var(--text-dim); margin: 0; }
+.lin-prog-bar { width: 72px; height: 4px; border-radius: 999px; background: var(--border); overflow: hidden; }
+.lin-prog-bar i { display: block; height: 100%; background: #5e6ad2; border-radius: 999px; }
+.lin-sub-list { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--bg-subtle); }
 .lin-rel-row {
-  display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 6px;
-  border: 1px solid var(--border); background: var(--bg-subtle); margin-bottom: 5px; font-size: 12.5px;
+  display: flex; align-items: center; gap: 8px; padding: 8px 11px;
+  border-bottom: 1px solid var(--border); font-size: 12.5px; transition: background .1s;
 }
+.lin-rel-row:last-child { border-bottom: 0; }
 .lin-rel-row.clickable { cursor: pointer; }
-.lin-rel-row.clickable:hover { border-color: var(--accent); }
+.lin-rel-row.clickable:hover { background: var(--surface-elevated); }
 .lin-comment {
-  border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; background: var(--bg-subtle); margin-bottom: 8px;
+  border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
+  background: var(--bg-subtle); margin-bottom: 10px;
 }
-.lin-comment.reply { margin-left: 20px; border-left: 2px solid var(--accent); }
-.lin-ch { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--text-dim); margin-bottom: 6px; }
+.lin-comment.reply { margin-left: 24px; border-left: 2px solid #5e6ad2; }
+.lin-ch { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--text-dim); margin-bottom: 8px; }
 .lin-ch b { color: var(--text); font-weight: 600; }
+@media (max-width: 820px) {
+  .lin-cols { grid-template-columns: minmax(0, 1fr); }
+  .lin-props { border-left: 0; border-top: 1px solid var(--border); }
+}
 .lm-ticket-row { display: flex; gap: 6px; align-items: center; }
 .lm-ticket-row input { flex: 1; }
 
@@ -1649,20 +1700,7 @@ body.modal-open { overflow: hidden; }
 
 <!-- Linear ticket viewer modal -->
 <div class="modal-bg" id="linear-modal" hidden role="dialog" aria-modal="true" aria-labelledby="lin-m-title">
-  <div class="modal lin-modal">
-    <div class="lin-mhead">
-      <button class="btn sm ghost" id="lin-m-back" type="button" hidden>← Back</button>
-      <span class="lin-key" id="lin-m-key"></span>
-      <span class="lin-badge" id="lin-m-state" hidden></span>
-      <span style="flex:1"></span>
-      <button class="btn sm" id="lin-m-refresh" type="button" title="Refresh from Linear">Refresh</button>
-      <button class="btn sm" id="lin-m-copy" type="button" title="Copy ticket ID">Copy ID</button>
-      <button class="btn sm pri" id="lin-m-launch" type="button" title="Launch mission for this ticket">Launch mission</button>
-      <a class="btn sm ghost" id="lin-m-ext" href="#" target="_blank" rel="noopener noreferrer" hidden>Linear ↗</a>
-      <button class="btn sm" id="lin-m-close" type="button" title="Close (Esc)">Close</button>
-    </div>
-    <div class="lin-mbody" id="lin-m-body"></div>
-  </div>
+  <div class="modal lin-modal" id="lin-m-root"></div>
 </div>
 
 <!-- Terminal screen peek modal -->
@@ -2387,14 +2425,18 @@ body.modal-open { overflow: hidden; }
       rows.push(h("p", { class: "ev" }, h("span", { class: "at", title: str(ev.at) }, clock(ev.at)), str(ev.text)));
     }
     $("efeed").replaceChildren(...rows);
-    const TABS = [["order", "Build Order"], ["order_page", "Order Page"], ["missions", "Missions"], ["files", "Files"], ["metadata", "Metadata"]];
+    const TABS = [
+      ...(linearKeyOf(e.ticket || e.id) ? [["linear", "Linear"]] : []),
+      ["order", "Build Order"], ["order_page", "Order Page"], ["missions", "Missions"], ["files", "Files"], ["metadata", "Metadata"],
+    ];
     $("etabs").replaceChildren(...TABS.map(([k, label]) => {
       const b = h("button", { type: "button", role: "tab", "aria-selected": String(etab === k), class: etab === k ? "on" : "" }, label);
       b.addEventListener("click", () => { etab = k; render(); });
       return b;
     }));
     const body = $("etabbody");
-    if (etab === "order") body.replaceChildren(orderGraph(d));
+    if (etab === "linear" && linearKeyOf(e.ticket || e.id)) body.replaceChildren(inlineLinearTab(linearKeyOf(e.ticket || e.id), { isMission: true }));
+    else if (etab === "order") body.replaceChildren(orderGraph(d));
     else if (etab === "order_page") {
       const idx = (d.artifacts || []).findIndex((a) => a.format === "html");
       if (idx < 0) body.replaceChildren(h("p", { class: "empty" }, "Order page (order.html) not generated yet."));
@@ -2501,6 +2543,7 @@ body.modal-open { overflow: hidden; }
     pr:    () => svgIc([s("circle", { cx: 18, cy: 18, r: 3 }), s("circle", { cx: 6, cy: 6, r: 3 }), s("path", { d: "M13 6h3a2 2 0 0 1 2 2v7" }), s("line", { x1: 6, y1: 9, x2: 6, y2: 21 })], 13),
     panel: () => svgIc([s("rect", { x: 3, y: 3, width: 18, height: 18, rx: 2 }), s("line", { x1: 9, y1: 3, x2: 9, y2: 21 })], 13),
     doc:   () => svgIc([s("path", { d: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" }), s("polyline", { points: "14 2 14 8 20 8" })], 14),
+    linear:() => svgIc([s("circle", { cx: 12, cy: 12, r: 9 }), s("path", { d: "M6 14l4 4M5 10l9 9M9 5l10 10" })], 14),
     clock: () => svgIc([s("circle", { cx: 12, cy: 12, r: 9 }), s("polyline", { points: "12 7 12 12 15 15" })], 14),
     folder:() => svgIc([s("path", { d: "M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" })], 14),
     cpu:   () => svgIc([s("rect", { x: 4, y: 4, width: 16, height: 16, rx: 2 }), s("rect", { x: 9, y: 9, width: 6, height: 6 })], 14),
@@ -2556,7 +2599,7 @@ body.modal-open { overflow: hidden; }
         onclick: () => copyText(git.branch, "Copied branch name"),
       }, IC.branch(), h("span", { class: "bn" }, branchText)) : null,
       h("div", { class: "m-hero-acts" },
-        linearKeyOf(m.ticket || m.id) ? h("button", { type: "button", class: "btn sm", title: "View Linear ticket in app", onclick: () => openLinearModal(linearKeyOf(m.ticket || m.id)) }, "Linear: " + linearKeyOf(m.ticket || m.id)) : null,
+        linearKeyOf(m.ticket || m.id) ? h("button", { type: "button", class: "btn sm" + (tab === "linear" ? " pri" : ""), title: "View Linear ticket inline", onclick: () => { tab = "linear"; lastHandoffKey = ""; render(); } }, IC.linear(), linearKeyOf(m.ticket || m.id)) : null,
         pr ? h("a", { class: "btn sm", href: pr, target: "_blank", rel: "noopener noreferrer" }, IC.pr(), "PR #" + str(m.pr.number) + " ↗") : null,
         pr ? h("button", { type: "button", class: "btn sm ghost", title: "Copy PR URL", onclick: () => copyText(pr, "Copied PR #" + str(m.pr.number) + " link") }, "Copy PR") : null,
         termBtn,
@@ -3152,8 +3195,10 @@ body.modal-open { overflow: hidden; }
     const htmlCount = (d.artifacts || []).filter((a) => a.previewable && a.format === "html").length;
     const itemsCount = (d.items || []).length;
     const lanesCount = (d.lanes || []).length;
+    const mLinKey = linearKeyOf(m.ticket || m.id);
     const TABS = [
       ...(htmlCount ? [["handoffs", "Handoffs", htmlCount, IC.doc]] : []),
+      ...(mLinKey ? [["linear", "Linear", null, IC.linear]] : []),
       ["timeline", "Timeline", null, IC.clock],
       ["artifacts", "Artifacts", (d.artifacts || []).length, IC.folder],
       ["agents", "Agents", lanesCount, IC.cpu],
@@ -3161,6 +3206,7 @@ body.modal-open { overflow: hidden; }
       ["metadata", "Metadata", null, IC.info],
     ];
     if (tab === "handoffs" && !htmlCount) tab = "timeline";
+    if (tab === "linear" && !mLinKey) tab = "timeline";
     if (!lastTabKey && htmlCount && tab === "timeline") tab = "handoffs";
 
     $("tabs").replaceChildren(...TABS.map(([k, label, count, icFn]) => {
@@ -3169,7 +3215,7 @@ body.modal-open { overflow: hidden; }
       b.addEventListener("click", () => { tab = k; lastHandoffKey = ""; render(); });
       return b;
     }));
-    $("msplit").classList.toggle("collapsed", actCollapsed || (tab === "handoffs" && missionWide));
+    $("msplit").classList.toggle("collapsed", actCollapsed || ((tab === "handoffs" || tab === "linear") && missionWide));
     const body = $("tabbody");
     if (tab === "handoffs") {
       const sig = handoffsSignature(r.slug, r.id, d.artifacts);
@@ -3177,6 +3223,8 @@ body.modal-open { overflow: hidden; }
       if (!curRoot || curRoot.getAttribute("data-handoffs-sig") !== sig) {
         body.replaceChildren(handoffsViewer(r.slug, r.id, d.artifacts));
       }
+    } else if (tab === "linear" && mLinKey) {
+      body.replaceChildren(inlineLinearTab(mLinKey, { isMission: true }));
     } else if (tab === "timeline") {
       body.replaceChildren(timeline(d.timeline, d));
     } else if (tab === "artifacts") {
@@ -4039,7 +4087,7 @@ body.modal-open { overflow: hidden; }
     } finally { $("lm-submit").disabled = false; }
   });
 
-  // ---------- In-App Linear Ticket Viewer & Triage View ----------
+  // ---------- In-App Linear-style Ticket Viewer, Inline Tab & Triage View ----------
   let linFilter = "assigned";
   let linQuery = "";
   let linIssues = [];
@@ -4049,6 +4097,257 @@ body.modal-open { overflow: hidden; }
   let linHistory = [];
   let linCurrentId = null;
   const linCache = new Map();
+  const linInflight = new Map();
+
+  function linStatusSvg(st) {
+    const type = (st && st.type) || "";
+    const color = (st && st.color) || (type === "completed" ? "#5e6ad2" : type === "started" ? "#f2c94c" : type === "canceled" ? "#95a2b3" : "#95a2b3");
+    const el = h("span", { class: "lin-ic", title: str(st && st.name || type || "Status") });
+    if (type === "completed") {
+      el.append(s("svg", { viewBox: "0 0 16 16" },
+        s("circle", { cx: 8, cy: 8, r: 6.5, fill: color }),
+        s("path", { d: "M5.2 8.2l1.9 1.9 3.8-4", fill: "none", stroke: "#fff", "stroke-width": 1.7, "stroke-linecap": "round", "stroke-linejoin": "round" })));
+    } else if (type === "canceled") {
+      el.append(s("svg", { viewBox: "0 0 16 16" },
+        s("circle", { cx: 8, cy: 8, r: 6.5, fill: "none", stroke: color, "stroke-width": 1.5 }),
+        s("path", { d: "M5.5 5.5l5 5M10.5 5.5l-5 5", stroke: color, "stroke-width": 1.5, "stroke-linecap": "round" })));
+    } else if (type === "started") {
+      el.append(s("svg", { viewBox: "0 0 16 16" },
+        s("circle", { cx: 8, cy: 8, r: 6.5, fill: "none", stroke: color, "stroke-width": 1.5 }),
+        s("path", { d: "M8 2.5a5.5 5.5 0 0 1 0 11z", fill: color })));
+    } else if (type === "backlog" || type === "triage") {
+      el.append(s("svg", { viewBox: "0 0 16 16" },
+        s("circle", { cx: 8, cy: 8, r: 6.2, fill: "none", stroke: color, "stroke-width": 1.5, "stroke-dasharray": "2.4 2.2" })));
+    } else {
+      el.append(s("svg", { viewBox: "0 0 16 16" },
+        s("circle", { cx: 8, cy: 8, r: 6.2, fill: "none", stroke: color, "stroke-width": 1.5 })));
+    }
+    return el;
+  }
+
+  function linPrioritySvg(priority, label) {
+    const p = Number(priority || 0);
+    const lbl = str(label || (p === 1 ? "Urgent" : p === 2 ? "High" : p === 3 ? "Medium" : p === 4 ? "Low" : "No priority"));
+    const el = h("span", { class: "lin-ic", title: "Priority: " + lbl });
+    if (p === 1) {
+      el.append(s("svg", { viewBox: "0 0 16 16" },
+        s("rect", { x: 1.5, y: 1.5, width: 13, height: 13, rx: 3, fill: "#ef4444" }),
+        s("path", { d: "M8 4.2v4.6M8 11.4v.4", stroke: "#fff", "stroke-width": 1.9, "stroke-linecap": "round" })));
+    } else if (p >= 2 && p <= 4) {
+      const bars = p === 2 ? 3 : p === 3 ? 2 : 1;
+      const col = p === 2 ? "#f97316" : "currentColor";
+      el.append(s("svg", { viewBox: "0 0 16 16" },
+        s("rect", { x: 2.5, y: 10, width: 2.4, height: 4, rx: 0.7, fill: col }),
+        s("rect", { x: 6.8, y: 7, width: 2.4, height: 7, rx: 0.7, fill: bars >= 2 ? col : "currentColor", opacity: bars >= 2 ? 1 : 0.25 }),
+        s("rect", { x: 11.1, y: 3.5, width: 2.4, height: 10.5, rx: 0.7, fill: bars >= 3 ? col : "currentColor", opacity: bars >= 3 ? 1 : 0.25 })));
+    } else {
+      el.append(s("svg", { viewBox: "0 0 16 16" },
+        s("path", { d: "M3 8h2M7 8h2M11 8h2", stroke: "currentColor", "stroke-width": 1.6, "stroke-linecap": "round", opacity: 0.4 })));
+    }
+    return el;
+  }
+
+  function linAvatar(user) {
+    if (!user) return null;
+    const name = str(user.displayName || user.name || "U");
+    const initials = name.split(/[\s._-]+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join("").toUpperCase() || "?";
+    const av = h("span", { class: "lin-av", title: name });
+    const imgUrl = safeUrl(user.avatarUrl);
+    if (imgUrl) {
+      const img = h("img", { src: imgUrl, alt: initials });
+      img.addEventListener("error", () => { av.textContent = initials; });
+      av.append(img);
+    } else av.textContent = initials;
+    return av;
+  }
+
+  async function openLinearInOrca(url) {
+    if (!url) return;
+    const r = await api("/api/linear/open-browser", { method: "POST", body: JSON.stringify({ url }) });
+    if (r.ok) toast("Opened Linear in Orca browser");
+    else toast("Orca browser failed: " + str(r.body && r.body.error || r.status), "err");
+  }
+
+  async function ensureLinearIssue(key, refresh = false) {
+    const k = str(key).trim().toUpperCase();
+    if (!refresh && linCache.has(k)) return { ok: true, data: linCache.get(k) };
+    if (!refresh && linInflight.has(k)) return linInflight.get(k);
+    const p = (async () => {
+      const r = await api("/api/linear/issue/" + encodeURIComponent(k) + (refresh ? "?refresh=1" : ""));
+      if (!r.ok) return { ok: false, error: str(r.body && r.body.error || ("HTTP " + r.status)) };
+      linCache.set(k, r.body);
+      return { ok: true, data: r.body };
+    })();
+    linInflight.set(k, p);
+    try { return await p; } finally { linInflight.delete(k); }
+  }
+
+  function buildLinearIssueView(data, { modal = false, isMission = false, onOpenKey = null, onRefresh = null, onClose = null, onBack = null } = {}) {
+    const iss = data.issue || {};
+    const key = str(iss.identifier || "");
+    const extUrl = safeUrl(iss.url);
+    const openKey = onOpenKey || ((k) => openLinearModal(k));
+
+    const crumbParts = [];
+    if (iss.team && iss.team.name) { crumbParts.push(h("span", {}, str(iss.team.name))); crumbParts.push(h("span", { class: "sep" }, "›")); }
+    if (iss.project && iss.project.name) { crumbParts.push(h("span", {}, str(iss.project.name))); crumbParts.push(h("span", { class: "sep" }, "›")); }
+    crumbParts.push(h("span", { class: "id" }, key));
+
+    const topbar = h("div", { class: "lin-topbar" },
+      onBack ? h("button", { type: "button", class: "btn sm ghost", onclick: onBack }, "← Back") : null,
+      h("div", { class: "lin-crumb" }, ...crumbParts),
+      h("span", { style: "flex:1" }),
+      onRefresh ? h("button", { type: "button", class: "btn sm", title: "Refresh from Linear", onclick: onRefresh }, "Refresh") : null,
+      h("button", { type: "button", class: "btn sm", title: "Copy ticket ID", onclick: () => copyText(key, "Copied " + key) }, "Copy ID"),
+      extUrl ? h("button", { type: "button", class: "btn sm", title: "Open live Linear page in Orca's built-in browser", onclick: () => openLinearInOrca(extUrl) }, "Open in Orca") : null,
+      extUrl ? h("a", { class: "btn sm ghost", href: extUrl, target: "_blank", rel: "noopener noreferrer" }, "Linear ↗") : null,
+      !isMission ? h("button", { type: "button", class: "btn sm pri", onclick: () => { if (onClose) onClose(); openLaunchModal({ ticket: key }); } }, "Launch mission") : null,
+      isMission && !modal ? h("button", {
+        type: "button", class: "btn sm", "aria-pressed": String(missionWide),
+        onclick: () => { missionWide = !missionWide; render(); },
+      }, missionWide ? "Show events" : "Wide view") : null,
+      onClose ? h("button", { type: "button", class: "btn sm", title: "Close (Esc)", onclick: onClose }, "Close") : null);
+
+    // Left main column
+    const mainParts = [
+      h("h2", { class: "lin-title-h", id: modal ? "lin-m-title" : null }, str(iss.title)),
+      iss.description
+        ? h("div", { class: "lin-desc" }, renderMarkdown(iss.description))
+        : h("p", { class: "empty" }, "Add description… (none set in Linear)"),
+    ];
+
+    const children = Array.isArray(data.children) ? data.children : [];
+    if (children.length) {
+      const doneCount = children.filter((c) => c.state && c.state.type === "completed").length;
+      const pct = Math.round((doneCount / children.length) * 100);
+      mainParts.push(h("div", { class: "lin-sec" },
+        h("div", { class: "lin-sec-head" },
+          h("p", { class: "lin-sec-h" }, "Sub-issues"),
+          h("span", { class: "lin-pill" }, doneCount + "/" + children.length),
+          h("span", { class: "lin-prog-bar" }, h("i", { style: "width:" + pct + "%" }))),
+        h("div", { class: "lin-sub-list" }, ...children.map((ch) => h("div", { class: "lin-rel-row clickable", onclick: () => openKey(ch.identifier) },
+          linPrioritySvg(ch.priority, ch.priorityLabel),
+          linStatusSvg(ch.state),
+          h("span", { class: "lin-key" }, str(ch.identifier)),
+          h("span", { style: "flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" }, str(ch.title)),
+          ch.assignee ? linAvatar(ch.assignee) : null)))));
+    }
+
+    const rels = Array.isArray(data.relations) ? data.relations : [];
+    if (rels.length) {
+      mainParts.push(h("div", { class: "lin-sec" },
+        h("div", { class: "lin-sec-head" }, h("p", { class: "lin-sec-h" }, "Relations (" + rels.length + ")")),
+        h("div", { class: "lin-sub-list" }, ...rels.map((rel) => {
+          const ri = rel.relatedIssue || {};
+          return h("div", { class: "lin-rel-row" + (ri.identifier ? " clickable" : ""), onclick: ri.identifier ? () => openKey(ri.identifier) : null },
+            h("span", { class: "lin-pill" }, str(rel.relationship || rel.type)),
+            ri.identifier ? h("span", { class: "lin-key" }, str(ri.identifier)) : null,
+            h("span", { style: "flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" }, str(ri.title || ri.url || "")));
+        }))));
+    }
+
+    const atts = Array.isArray(data.attachments) ? data.attachments : [];
+    if (atts.length) {
+      mainParts.push(h("div", { class: "lin-sec" },
+        h("div", { class: "lin-sec-head" }, h("p", { class: "lin-sec-h" }, "Links & PRs (" + atts.length + ")")),
+        h("div", { class: "lin-sub-list" }, ...atts.map((a) => {
+          const u = safeUrl(a.url);
+          return h("div", { class: "lin-rel-row" },
+            a.source && a.source.type ? h("span", { class: "lin-pill" }, str(a.source.type)) : null,
+            u ? h("a", { href: u, target: "_blank", rel: "noopener noreferrer", style: "flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" }, str(a.title || u) + " ↗") : h("span", {}, str(a.title)));
+        }))));
+    }
+
+    const comments = Array.isArray(data.comments) ? data.comments : [];
+    const topC = comments.filter((c) => !c.parentId);
+    const repBy = new Map();
+    for (const c of comments) if (c.parentId) { if (!repBy.has(c.parentId)) repBy.set(c.parentId, []); repBy.get(c.parentId).push(c); }
+    const renderC = (c, isReply) => h("div", { class: "lin-comment" + (isReply ? " reply" : "") },
+      h("div", { class: "lin-ch" },
+        linAvatar(c.user || { displayName: "User" }),
+        h("b", {}, str(c.user && c.user.displayName || "User")),
+        c.createdAt ? h("span", { title: str(c.createdAt) }, age(c.createdAt)) : null),
+      renderMarkdown(c.body || ""));
+    const cNodes = [];
+    for (const c of topC) {
+      cNodes.push(renderC(c, false));
+      for (const rep of repBy.get(c.id) || []) cNodes.push(renderC(rep, true));
+    }
+    mainParts.push(h("div", { class: "lin-sec" },
+      h("div", { class: "lin-sec-head" }, h("p", { class: "lin-sec-h" }, "Activity (" + comments.length + ")")),
+      ...(cNodes.length ? cNodes : [h("p", { class: "empty" }, "No comments yet.")])));
+
+    // Right Properties sidebar (Linear inspector)
+    const propRow = (k, val) => h("div", { class: "lin-prop" }, h("span", { class: "lin-prop-k" }, k), h("div", { class: "lin-prop-v" }, val));
+    const propRows = [
+      propRow("Status", [linStatusSvg(iss.state), h("span", {}, str(iss.state && iss.state.name || "—"))]),
+      propRow("Priority", [linPrioritySvg(iss.priority, iss.priorityLabel), h("span", {}, str(iss.priorityLabel && iss.priorityLabel !== "none" ? iss.priorityLabel : "No priority"))]),
+      propRow("Assignee", iss.assignee ? [linAvatar(iss.assignee), h("span", {}, str(iss.assignee.displayName))] : h("span", { style: "color:var(--text-dim)" }, "Unassigned")),
+    ];
+    const labels = Array.isArray(iss.labels) ? iss.labels : [];
+    propRows.push(propRow("Labels", labels.length
+      ? labels.map((lb) => h("span", { class: "lin-pill" }, h("span", { class: "dot", style: lb.color ? "background:" + lb.color : "" }), str(lb.name)))
+      : h("span", { style: "color:var(--text-dim)" }, "None")));
+    if (iss.project && iss.project.name) {
+      propRows.push(propRow("Project", h("span", { class: "lin-pill" }, h("span", { class: "dot", style: iss.project.color ? "background:" + iss.project.color : "" }), str(iss.project.name))));
+    }
+    if (iss.cycle && iss.cycle.name) propRows.push(propRow("Cycle", str(iss.cycle.name)));
+    if (iss.estimate != null) propRows.push(propRow("Estimate", str(iss.estimate) + " pt"));
+    if (iss.dueDate) propRows.push(propRow("Due date", str(iss.dueDate)));
+    if (iss.branchName) {
+      propRows.push(propRow("Branch", h("button", {
+        type: "button", class: "btn sm ghost", style: "max-width:100%;overflow:hidden;text-overflow:ellipsis",
+        title: "Copy " + iss.branchName,
+        onclick: () => copyText(iss.branchName, "Copied branch name"),
+      }, IC.branch(), str(iss.branchName))));
+    }
+    if (iss.createdAt) propRows.push(propRow("Created", h("span", { title: str(iss.createdAt), style: "color:var(--text-dim)" }, age(iss.createdAt))));
+    if (iss.updatedAt) propRows.push(propRow("Updated", h("span", { title: str(iss.updatedAt), style: "color:var(--text-dim)" }, age(iss.updatedAt))));
+
+    return h("div", { class: "lin-shell" },
+      topbar,
+      h("div", { class: "lin-cols" },
+        h("div", { class: "lin-main" }, ...mainParts),
+        h("aside", { class: "lin-props" },
+          h("p", { class: "lin-props-h" }, "Properties"),
+          h("div", { class: "lin-prop-list" }, ...propRows))));
+  }
+
+  let inlineLinErr = new Map();
+  function inlineLinearTab(key, { isMission = true } = {}) {
+    const k = str(key).toUpperCase();
+    const cached = linCache.get(k);
+    if (cached) {
+      return buildLinearIssueView(cached, {
+        modal: false,
+        isMission,
+        onOpenKey: (other) => openLinearModal(other),
+        onRefresh: async () => {
+          inlineLinErr.delete(k);
+          linCache.delete(k);
+          render();
+          const res = await ensureLinearIssue(k, true);
+          if (!res.ok) inlineLinErr.set(k, res.error);
+          render();
+        },
+      });
+    }
+    const err = inlineLinErr.get(k);
+    if (err) {
+      return h("div", { class: "panel" },
+        h("p", { class: "msg err" }, "Could not load Linear ticket " + k + ": " + err),
+        h("button", { type: "button", class: "btn sm", onclick: async () => { inlineLinErr.delete(k); render(); const r = await ensureLinearIssue(k, true); if (!r.ok) inlineLinErr.set(k, r.error); render(); } }, "Retry"));
+    }
+    if (!linInflight.has(k)) {
+      ensureLinearIssue(k, false).then((res) => {
+        if (!res.ok) inlineLinErr.set(k, res.error);
+        render();
+      });
+    }
+    return h("div", { class: "lin-shell" },
+      h("div", { class: "lin-topbar" }, h("span", { class: "lin-key" }, k)),
+      h("p", { class: "empty", style: "padding:24px" }, h("span", { class: "spin", "aria-hidden": "true" }), "Loading " + k + " from Linear…"));
+  }
 
   async function loadLinearList(refresh = false, filterOverride = null) {
     if (filterOverride) linFilter = filterOverride;
@@ -4116,20 +4415,17 @@ body.modal-open { overflow: hidden; }
     }
     $("lin-list").replaceChildren(...list.map((iss) => {
       const key = str(iss.identifier);
-      const st = iss.state || {};
       const linked = openMissionByTicket.get(key.toUpperCase());
       return h("div", { class: "lin-row", onclick: () => openLinearModal(key) },
-        h("span", { class: "lin-dot", style: st.color ? "background:" + st.color : "", title: str(st.name) }),
+        linPrioritySvg(iss.priority, iss.priorityLabel),
+        linStatusSvg(iss.state),
         h("span", { class: "lin-key" }, key),
         h("div", { style: "min-width:0" },
-          h("div", { class: "lin-title" }, str(iss.title)),
-          h("div", { class: "lin-sub" },
-            st.name ? h("span", {}, str(st.name)) : null,
-            iss.project && iss.project.name ? h("span", {}, "· " + str(iss.project.name)) : null,
-            iss.priorityLabel && iss.priorityLabel !== "none" ? h("span", {}, "· " + str(iss.priorityLabel)) : null,
-            iss.assignee && iss.assignee.displayName ? h("span", {}, "· @" + str(iss.assignee.displayName)) : null,
-            iss.updatedAt ? h("span", {}, "· " + age(iss.updatedAt)) : null)),
+          h("div", { class: "lin-title" }, str(iss.title))),
         h("div", { class: "lin-acts", onclick: (ev) => ev.stopPropagation() },
+          iss.project && iss.project.name ? h("span", { class: "lin-pill" }, h("span", { class: "dot", style: iss.project.color ? "background:" + iss.project.color : "" }), str(iss.project.name)) : null,
+          iss.assignee ? linAvatar(iss.assignee) : null,
+          iss.updatedAt ? h("span", { style: "font-size:11.5px;color:var(--text-dim);min-width:44px;text-align:right" }, age(iss.updatedAt)) : null,
           linked ? h("a", { class: "btn sm", href: mhref(linked), title: "Open linked mission" }, str(linked.stage)) : null,
           h("button", { type: "button", class: "btn sm pri", onclick: () => openLaunchModal({ ticket: key }) }, "Launch")));
     }));
@@ -4152,131 +4448,42 @@ body.modal-open { overflow: hidden; }
   });
 
   async function openLinearModal(id, { pushHistory = true, refresh = false } = {}) {
-    const key = str(id).trim();
+    const key = str(id).trim().toUpperCase();
     if (!key) return;
-    if (pushHistory && linCurrentId && linCurrentId.toUpperCase() !== key.toUpperCase()) linHistory.push(linCurrentId);
+    if (pushHistory && linCurrentId && linCurrentId !== key) linHistory.push(linCurrentId);
     linCurrentId = key;
-    $("lin-m-back").hidden = linHistory.length === 0;
-    $("lin-m-key").textContent = key.toUpperCase();
-    $("lin-m-state").hidden = true;
-    $("lin-m-ext").hidden = true;
     $("linear-modal").hidden = false;
-    const hit = !refresh && linCache.get(key.toUpperCase());
-    if (hit) { renderLinearModal(hit); return; }
-    $("lin-m-body").replaceChildren(h("p", { class: "empty", style: "padding:18px" }, h("span", { class: "spin", "aria-hidden": "true" }), "Loading " + key.toUpperCase() + " from Linear…"));
-    const qs = refresh ? "?refresh=1" : "";
-    const r = await api("/api/linear/issue/" + encodeURIComponent(key) + qs);
+    const renderView = (data) => {
+      $("lin-m-root").replaceChildren(buildLinearIssueView(data, {
+        modal: true,
+        isMission: false,
+        onOpenKey: (k) => openLinearModal(k),
+        onRefresh: () => openLinearModal(key, { pushHistory: false, refresh: true }),
+        onClose: closeLinearModal,
+        onBack: linHistory.length ? () => { const prev = linHistory.pop(); if (prev) openLinearModal(prev, { pushHistory: false }); } : null,
+      }));
+    };
+    const hit = !refresh && linCache.get(key);
+    if (hit) { renderView(hit); return; }
+    $("lin-m-root").replaceChildren(h("div", { class: "lin-shell" },
+      h("div", { class: "lin-topbar" },
+        h("span", { class: "lin-key" }, key),
+        h("span", { style: "flex:1" }),
+        h("button", { type: "button", class: "btn sm", onclick: closeLinearModal }, "Close")),
+      h("p", { class: "empty", style: "padding:24px" }, h("span", { class: "spin", "aria-hidden": "true" }), "Loading " + key + " from Linear…")));
+    const res = await ensureLinearIssue(key, refresh);
     if (linCurrentId !== key) return;
-    if (!r.ok) {
-      $("lin-m-body").replaceChildren(h("p", { class: "msg err" }, "Could not load Linear ticket: " + str(r.body && r.body.error || ("HTTP " + r.status))));
+    if (!res.ok) {
+      $("lin-m-root").replaceChildren(h("div", { class: "lin-shell" },
+        h("div", { class: "lin-topbar" }, h("span", { class: "lin-key" }, key), h("span", { style: "flex:1" }), h("button", { type: "button", class: "btn sm", onclick: closeLinearModal }, "Close")),
+        h("p", { class: "msg err", style: "padding:20px" }, "Could not load Linear ticket: " + res.error)));
       return;
     }
-    linCache.set(key.toUpperCase(), r.body);
-    renderLinearModal(r.body);
-  }
-
-  function renderLinearModal(data) {
-    const iss = data.issue || {};
-    const key = str(iss.identifier || linCurrentId);
-    $("lin-m-key").textContent = key;
-    const st = iss.state;
-    if (st && st.name) {
-      $("lin-m-state").hidden = false;
-      $("lin-m-state").replaceChildren(h("span", { class: "dot", style: st.color ? "background:" + st.color : "" }), str(st.name));
-    }
-    const extUrl = safeUrl(iss.url);
-    if (extUrl) { $("lin-m-ext").href = extUrl; $("lin-m-ext").hidden = false; }
-
-    const badges = [];
-    if (iss.team && iss.team.name) badges.push(h("span", { class: "lin-badge" }, "Team: " + str(iss.team.name)));
-    if (iss.project && iss.project.name) badges.push(h("span", { class: "lin-badge" }, h("span", { class: "dot", style: iss.project.color ? "background:" + iss.project.color : "" }), str(iss.project.name)));
-    if (iss.cycle && iss.cycle.name) badges.push(h("span", { class: "lin-badge" }, "Cycle: " + str(iss.cycle.name)));
-    if (iss.priorityLabel && iss.priorityLabel !== "none") badges.push(h("span", { class: "lin-badge" }, "Priority: " + str(iss.priorityLabel)));
-    if (iss.assignee && iss.assignee.displayName) badges.push(h("span", { class: "lin-badge" }, "Assignee: @" + str(iss.assignee.displayName)));
-    if (iss.estimate != null) badges.push(h("span", { class: "lin-badge" }, "Estimate: " + str(iss.estimate)));
-    if (iss.dueDate) badges.push(h("span", { class: "lin-badge" }, "Due: " + str(iss.dueDate)));
-    for (const lb of Array.isArray(iss.labels) ? iss.labels : []) {
-      badges.push(h("span", { class: "lin-badge" }, h("span", { class: "dot", style: lb.color ? "background:" + lb.color : "" }), str(lb.name)));
-    }
-    if (iss.branchName) {
-      badges.push(h("button", { type: "button", class: "btn sm ghost", title: "Copy suggested git branch", onclick: () => copyText(iss.branchName, "Copied branch name") }, "Branch: " + str(iss.branchName)));
-    }
-
-    const parts = [
-      h("h2", { class: "lin-title-h", id: "lin-m-title" }, str(iss.title)),
-      h("div", { class: "lin-meta-row" }, ...badges),
-    ];
-
-    if (iss.description) {
-      parts.push(h("div", { class: "lin-sec" }, h("p", { class: "lin-sec-h" }, "Description"), renderMarkdown(iss.description)));
-    } else {
-      parts.push(h("p", { class: "empty" }, "No description."));
-    }
-
-    const children = Array.isArray(data.children) ? data.children : [];
-    if (children.length) {
-      parts.push(h("div", { class: "lin-sec" },
-        h("p", { class: "lin-sec-h" }, "Sub-issues (" + children.length + ")"),
-        ...children.map((ch) => h("div", { class: "lin-rel-row clickable", onclick: () => openLinearModal(ch.identifier) },
-          h("span", { class: "lin-dot", style: ch.state && ch.state.color ? "background:" + ch.state.color : "" }),
-          h("span", { class: "lin-key" }, str(ch.identifier)),
-          h("span", { style: "flex:1" }, str(ch.title)),
-          ch.state && ch.state.name ? h("span", { class: "c2" }, str(ch.state.name)) : null))));
-    }
-
-    const rels = Array.isArray(data.relations) ? data.relations : [];
-    if (rels.length) {
-      parts.push(h("div", { class: "lin-sec" },
-        h("p", { class: "lin-sec-h" }, "Relations (" + rels.length + ")"),
-        ...rels.map((rel) => {
-          const ri = rel.relatedIssue || {};
-          return h("div", { class: "lin-rel-row" + (ri.identifier ? " clickable" : ""), onclick: ri.identifier ? () => openLinearModal(ri.identifier) : null },
-            h("span", { class: "chip" }, str(rel.relationship || rel.type)),
-            ri.identifier ? h("span", { class: "lin-key" }, str(ri.identifier)) : null,
-            h("span", { style: "flex:1" }, str(ri.title || ri.url || "")));
-        })));
-    }
-
-    const atts = Array.isArray(data.attachments) ? data.attachments : [];
-    if (atts.length) {
-      parts.push(h("div", { class: "lin-sec" },
-        h("p", { class: "lin-sec-h" }, "Attachments (" + atts.length + ")"),
-        ...atts.map((a) => {
-          const u = safeUrl(a.url);
-          return h("div", { class: "lin-rel-row" },
-            a.source && a.source.type ? h("span", { class: "chip" }, str(a.source.type)) : null,
-            u ? h("a", { href: u, target: "_blank", rel: "noopener noreferrer", style: "flex:1" }, str(a.title || u) + " ↗") : h("span", {}, str(a.title)));
-        })));
-    }
-
-    const comments = Array.isArray(data.comments) ? data.comments : [];
-    if (comments.length) {
-      const top = comments.filter((c) => !c.parentId);
-      const repliesBy = new Map();
-      for (const c of comments) if (c.parentId) { if (!repliesBy.has(c.parentId)) repliesBy.set(c.parentId, []); repliesBy.get(c.parentId).push(c); }
-      const renderC = (c, isReply) => h("div", { class: "lin-comment" + (isReply ? " reply" : "") },
-        h("div", { class: "lin-ch" },
-          h("b", {}, str(c.user && c.user.displayName || "User")),
-          c.createdAt ? h("span", { title: str(c.createdAt) }, age(c.createdAt)) : null),
-        renderMarkdown(c.body || ""));
-      const cNodes = [];
-      for (const c of top) {
-        cNodes.push(renderC(c, false));
-        for (const rep of repliesBy.get(c.id) || []) cNodes.push(renderC(rep, true));
-      }
-      parts.push(h("div", { class: "lin-sec" }, h("p", { class: "lin-sec-h" }, "Comments (" + comments.length + ")"), ...cNodes));
-    }
-
-    $("lin-m-body").replaceChildren(...parts);
+    renderView(res.data);
   }
 
   function closeLinearModal() { $("linear-modal").hidden = true; linHistory = []; linCurrentId = null; }
-  $("lin-m-close").addEventListener("click", closeLinearModal);
   $("linear-modal").addEventListener("click", (e) => { if (e.target === $("linear-modal")) closeLinearModal(); });
-  $("lin-m-back").addEventListener("click", () => { const prev = linHistory.pop(); if (prev) openLinearModal(prev, { pushHistory: false }); });
-  $("lin-m-refresh").addEventListener("click", () => { if (linCurrentId) openLinearModal(linCurrentId, { pushHistory: false, refresh: true }); });
-  $("lin-m-copy").addEventListener("click", () => { if (linCurrentId) copyText(linCurrentId.toUpperCase(), "Copied " + linCurrentId.toUpperCase()); });
-  $("lin-m-launch").addEventListener("click", () => { const k = linCurrentId; closeLinearModal(); openLaunchModal({ ticket: k }); });
 
   // ---------- command palette (⌘K) & keyboard shortcuts ----------
   let cmdSel = 0, cmdItems = [];

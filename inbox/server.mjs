@@ -18,7 +18,7 @@ import {
   createSchedule, claimStartNow, recordScheduleDelivery, cancelSchedule, updateSchedule,
   launchBody, sendOutsideAsk, defaultRepoList,
 } from './lib/schedules.mjs';
-import { fetchLinearIssue, fetchLinearList, fetchLinearSearch } from './lib/linear.mjs';
+import { fetchLinearIssue, fetchLinearList, fetchLinearSearch, openLinearInOrcaBrowser } from './lib/linear.mjs';
 import { focusTerminal, peekTerminalScreen } from './lib/terminals.mjs';
 import { readDefaults, updateDefault, listStaleWorktrees, removeStaleWorktree, defaultWorktreeRmRun } from './lib/qol.mjs';
 
@@ -186,7 +186,8 @@ export async function recoverStuck({ now = Date.now() } = {}) {
 // senderHandle: the Orca terminal outside_ask sends go out from; empty means those sends fail at once.
 export async function createServer({ home = defaultHome(), deliverRun, workerList = defaultWorkerList,
   repoList = defaultRepoList, linearIssue = fetchLinearIssue, linearList = fetchLinearList,
-  linearSearch = fetchLinearSearch, terminalFocus = focusTerminal, terminalPeek = peekTerminalScreen,
+  linearSearch = fetchLinearSearch, linearOpenBrowser = openLinearInOrcaBrowser,
+  terminalFocus = focusTerminal, terminalPeek = peekTerminalScreen,
   worktreeRmRun = defaultWorktreeRmRun, workspacesRoot,
   senderHandle = process.env.ORCA_TERMINAL_HANDLE, evals = evalsDir() } = {}) {
   const hasSender = typeof senderHandle === 'string' && senderHandle.trim() !== '';
@@ -419,6 +420,15 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
         const limit = Number(url.searchParams.get('limit') || 20);
         return sendJson(res, 200, await linearSearch(q, { limit }));
       } catch (err) {
+        return sendJson(res, 502, { error: String(err?.message || err) });
+      }
+    }
+    if (method === 'POST' && p === '/api/linear/open-browser') {
+      const body = await readBody(req);
+      try {
+        return sendJson(res, 200, await linearOpenBrowser(body.url));
+      } catch (err) {
+        if (err?.code === 'BAD_URL') return sendJson(res, 400, { error: String(err.message) });
         return sendJson(res, 502, { error: String(err?.message || err) });
       }
     }

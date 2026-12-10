@@ -6,7 +6,7 @@ import path from 'node:path';
 
 import {
   fetchLinearIssue, fetchLinearList, fetchLinearSearch,
-  isValidLinearId, resetLinearCache,
+  isValidLinearId, isLinearWebUrl, openLinearInOrcaBrowser, resetLinearCache,
 } from '../lib/linear.mjs';
 import { createServer } from '../server.mjs';
 
@@ -94,6 +94,21 @@ test('fetchLinearSearch validates query', async () => {
     },
   });
   assert.equal(res.issues.length, 1);
+});
+
+test('openLinearInOrcaBrowser only allows https://linear.app URLs', async () => {
+  assert.equal(isLinearWebUrl('https://linear.app/workbuddy/issue/WBS-15469'), true);
+  assert.equal(isLinearWebUrl('https://evil.example/linear.app'), false);
+  assert.equal(isLinearWebUrl('javascript:alert(1)'), false);
+
+  const seen = [];
+  const res = await openLinearInOrcaBrowser('https://linear.app/workbuddy/issue/WBS-15469', {
+    run: async (args) => { seen.push(args); return { tabId: 'tab_1' }; },
+  });
+  assert.equal(res.ok, true);
+  assert.deepEqual(seen[0], ['tab', 'create', '--url', 'https://linear.app/workbuddy/issue/WBS-15469', '--focus', '--json']);
+
+  await assert.rejects(() => openLinearInOrcaBrowser('https://evil.example/x', { run: async () => ({}) }), (e) => e.code === 'BAD_URL');
 });
 
 test('server exposes /api/linear/issue/:id, /api/linear/list, and /api/linear/search with auth', async () => {

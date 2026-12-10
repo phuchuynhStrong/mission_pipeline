@@ -137,3 +137,25 @@ export async function fetchLinearSearch(rawQuery, { limit = 20, run = defaultLin
     fetched_at: new Date(now).toISOString(),
   };
 }
+
+export function isLinearWebUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
+  try {
+    const u = new URL(rawUrl.trim());
+    return u.protocol === 'https:' && (u.hostname === 'linear.app' || u.hostname.endsWith('.linear.app'));
+  } catch {
+    return false;
+  }
+}
+
+/** Open a linear.app URL inside Orca's built-in browser tab. */
+export async function openLinearInOrcaBrowser(rawUrl, { run = defaultLinearRun } = {}) {
+  const url = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+  if (!isLinearWebUrl(url)) {
+    const e = new Error('only https://linear.app URLs are allowed');
+    e.code = 'BAD_URL';
+    throw e;
+  }
+  const result = await run(['tab', 'create', '--url', url, '--focus', '--json']);
+  return { ok: true, url, result };
+}
