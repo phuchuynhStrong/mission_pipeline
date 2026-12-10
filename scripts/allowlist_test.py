@@ -99,6 +99,12 @@ class AllowlistTest(unittest.TestCase):
         bad = [f"{os.path.basename(p)}: {l}" for p, l in code_lines() if not l.startswith(CHECKED)]
         self.assertEqual(bad, [])
 
+    def test_own_terminal_handle_echo_allowed(self):
+        # the Binding check (SKILL.md step 1) compares a terminal with $ORCA_TERMINAL_HANDLE; a prompt here stalls a restart
+        s = coordinator_setup.settings(ROOT)
+        self.assertTrue(allowed("echo $ORCA_TERMINAL_HANDLE", s))
+        self.assertFalse(allowed("echo $HOME", s))
+
     def test_terminal_list_and_send_allowed(self):
         s = coordinator_setup.settings(ROOT)
         self.assertTrue(allowed("orca terminal list --limit 1000 --json", s))
