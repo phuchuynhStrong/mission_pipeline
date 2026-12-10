@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 import { getItem, listItems, claimAnswer, recordDelivery, closeItem } from './lib/items.mjs';
 import { deliver } from './lib/deliver.mjs';
-import { overview, defaultWorkerList } from './lib/overview.mjs';
+import { overview, defaultWorkerList, clearNotice } from './lib/overview.mjs';
 import { missionDetail } from './lib/mission.mjs';
 import { epicDetail } from './lib/epic.mjs';
 import { health, setMetric, listProposals, decideProposal, evalsDir } from './lib/health.mjs';
@@ -128,24 +128,27 @@ async function realOrNull(p) {
   }
 }
 
-// Allowed roots for an item's detail file: <home>/files, ~/brain, and the mission worktree
-// (stages.worktree.path in the mission file) when it is under ~/orca/workspaces.
-async function allowedRoots(home, item) {
+// Allowed roots for a mission's files/artifacts: <home>/files, ~/brain, the mission repo,
+// and the mission worktree (when under ~/orca/workspaces).
+async function allowedMissionRoots(home, slug, mid) {
   const roots = [path.join(home, 'files'), path.join(os.homedir(), 'brain')];
-  const slug = item.mission?.repo_slug;
-  const mid = item.mission?.id;
   const safe = (s) => typeof s === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(s) && !s.includes('..');
   if (safe(slug) && safe(mid)) {
     try {
       const m = JSON.parse(await fsp.readFile(path.join(home, slug, mid + '.json'), 'utf8'));
       const wt = m?.stages?.worktree?.path;
+      const repo = m?.repo;
       if (typeof wt === 'string' && wt) {
         const realWt = await realOrNull(wt);
         const realWs = await realOrNull(path.join(os.homedir(), 'orca', 'workspaces'));
         if (realWt && realWs && isInside(realWt, realWs) && realWt !== realWs) roots.push(realWt);
       }
+      if (typeof repo === 'string' && repo) {
+        const realRepo = await realOrNull(repo);
+        if (realRepo) roots.push(realRepo);
+      }
     } catch {
-      // no mission file: no worktree root
+      // no mission file
     }
   }
   const out = [];
@@ -154,6 +157,10 @@ async function allowedRoots(home, item) {
     if (real) out.push(real);
   }
   return out;
+}
+
+async function allowedRoots(home, item) {
+  return allowedMissionRoots(home, item.mission?.repo_slug, item.mission?.id);
 }
 
 // Items left in "sending" by a server that stopped mid-send.
@@ -333,13 +340,14 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
       const repo = typeof body.repo === 'string' ? body.repo.trim() : '';
       const base_branch = typeof body.base_branch === 'string' ? body.base_branch.trim() : '';
       const autopilot = body.autopilot === true;
+      const mode = ['normal', 'plan', 'brainstorm'].includes(body.mode) ? body.mode : 'normal';
       const start_at = typeof body.start_at === 'string' && body.start_at.trim() ? body.start_at.trim() : null;
       if (!ticket && !prompt) return sendJson(res, 400, { error: 'ticket_or_prompt_required' });
       if (!repo) return sendJson(res, 400, { error: 'repo_required' });
       if (start_at) {
         const ms = Date.parse(start_at);
         if (Number.isNaN(ms)) return sendJson(res, 400, { error: 'bad_start_at' });
-        const schedule = await createSchedule({ home, ticket, prompt, repo, base_branch, start_at, autopilot });
+        const schedule = await createSchedule({ home, ticket, prompt, repo, base_branch, start_at, autopilot, mode });
         return sendJson(res, 200, { ok: true, mode: 'scheduled', schedule });
       }
       if (!hasSender) return sendJson(res, 409, { error: NO_SENDER_ERROR });
@@ -347,11 +355,28 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
       const result = await sendOutsideAsk({
         home,
         subject: 'Launch ' + label,
-        body: launchBody({ ticket, prompt, repo, base_branch, autopilot }),
+        body: launchBody({ ticket, prompt, repo, base_branch, autopilot, mode }),
         ...deliverOpts,
       });
       if (!result.ok) return sendJson(res, 502, { ok: false, error: result.error });
       return sendJson(res, 200, { ok: true, mode: 'now', message_id: result.message_id });
+    }
+    const nc = /^\/api\/notices\/([^/]+)\/clear$/.exec(p);
+    if (nc) {
+      if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+      let nid;
+      try {
+        nid = decodeURIComponent(nc[1]);
+      } catch {
+        return sendJson(res, 404, { error: 'not_found' });
+      }
+      try {
+        return sendJson(res, 200, await clearNotice(home, nid));
+      } catch (err) {
+        if (err?.code === 'NOT_FOUND') return sendJson(res, 404, { error: 'not_found' });
+        if (err?.code === 'BAD_VALUE') return sendJson(res, 400, { error: String(err.message) });
+        throw err;
+      }
     }
     const sc = /^\/api\/schedules\/([^/]+)\/(start-now|cancel|update)$/.exec(p);
     if (sc) {
@@ -450,6 +475,45 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
         throw err;
       }
       return sendJson(res, 404, { error: 'not_found' });
+    }
+
+    const ma = /^\/api\/missions\/([^/]+)\/([^/]+)\/artifact$/.exec(p);
+    if (ma) {
+      if (method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' });
+      let slug, mid;
+      try {
+        slug = decodeURIComponent(ma[1]);
+        mid = decodeURIComponent(ma[2]);
+      } catch {
+        return sendJson(res, 404, { error: 'not_found' });
+      }
+      const d = await missionDetail(slug, mid, { home, listItems });
+      if (!d) return sendJson(res, 404, { error: 'not_found' });
+      const idx = Number(url.searchParams.get('idx'));
+      if (!Number.isInteger(idx) || idx < 0 || idx >= d.artifacts.length) return sendJson(res, 404, { error: 'no_artifact' });
+      const art = d.artifacts[idx];
+      if (!art || art.kind !== 'path' || !art.previewable) return sendJson(res, 404, { error: 'not_previewable' });
+      const real = await realOrNull(art.value);
+      if (!real) return sendJson(res, 404, { error: 'artifact_missing' });
+      const roots = await allowedMissionRoots(home, slug, mid);
+      if (!roots.some((r) => isInside(real, r))) return sendJson(res, 403, { error: 'forbidden_path' });
+      let data;
+      try {
+        const st = await fsp.stat(real);
+        if (!st.isFile() || st.size > 2 * 1024 * 1024) return sendJson(res, 404, { error: 'artifact_missing' });
+        data = await fsp.readFile(real);
+      } catch {
+        return sendJson(res, 404, { error: 'artifact_missing' });
+      }
+      const html = /\.html?$/i.test(real);
+      res.writeHead(200, {
+        'content-type': (html ? 'text/html' : 'text/plain') + '; charset=utf-8',
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': DETAIL_CSP,
+        'referrer-policy': 'no-referrer',
+      });
+      return res.end(data);
     }
 
     const mm = /^\/api\/missions\/([^/]+)\/([^/]+)$/.exec(p);

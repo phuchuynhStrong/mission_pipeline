@@ -180,10 +180,11 @@ export async function listSchedules({ home = defaultHome(), now = Date.now } = {
 }
 
 export async function createSchedule({
-  home = defaultHome(), ticket = '', prompt = '', repo, base_branch = '', start_at, autopilot = false,
+  home = defaultHome(), ticket = '', prompt = '', repo, base_branch = '', start_at, autopilot = false, mode = 'normal',
 }) {
   const at = isoNow();
   const id = `sched-${compactStamp()}-${crypto.randomBytes(2).toString('hex')}`;
+  const validMode = ['normal', 'plan', 'brainstorm'].includes(mode) ? mode : 'normal';
   const sched = {
     id,
     ticket: String(ticket || '').trim(),
@@ -192,6 +193,7 @@ export async function createSchedule({
     repo_slug: path.basename(String(repo || '').trim()),
     base_branch: String(base_branch || '').trim(),
     autopilot: Boolean(autopilot),
+    mode: validMode,
     start_at: String(start_at),
     status: 'scheduled',
     created: at,
@@ -298,12 +300,14 @@ export async function updateSchedule(id, patch, { home = defaultHome(), now = Da
   });
 }
 
-export function launchBody({ id = '', ticket = '', prompt = '', repo = '', base_branch = '', autopilot = false }) {
+export function launchBody({ id = '', ticket = '', prompt = '', repo = '', base_branch = '', autopilot = false, mode = 'normal' }) {
   const lines = [id ? `Start pipeline from schedule ${id}:` : 'Start pipeline from Factory Inbox:'];
   if (ticket) lines.push(`ticket: ${ticket}`);
   if (prompt) lines.push(`prompt: ${prompt}`);
   if (repo) lines.push(`repo: ${repo}`);
   if (base_branch) lines.push(`base_branch: ${base_branch}`);
+  if (mode === 'plan') lines.push('mode: plan-only (--plan-only)');
+  else if (mode === 'brainstorm') lines.push('spec_mode: brainstorm');
   lines.push(`autopilot: ${autopilot ? 'true' : 'false'}`);
   return lines.join('\n');
 }

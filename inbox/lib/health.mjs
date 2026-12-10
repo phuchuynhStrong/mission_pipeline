@@ -136,8 +136,13 @@ export function summarize(lines, nowMs = Date.now()) {
   const paused = inWin.filter((l) => l.validate?.result === 'paused');
   const pausedRight = paused.filter((l) => l.validate?.phuc_verdict === 'right').length;
   const pausedWrong = paused.filter((l) => l.validate?.phuc_verdict === 'wrong').length;
+  const firstPass = inWin.filter((l) => (num(l.review_fix_rounds) ?? 0) === 0 && !l.reverted &&
+    (!l.precheck_gate || ['GREEN', 'skipped'].includes(l.precheck_gate))).length;
   const strip = [
     { key: 'open_to_merge', label: 'PR open → merge', value: round1(median(openH)), unit: 'h', detail: 'median of ' + openH.length, series: openH.map(round1) },
+    { key: 'first_pass', label: 'First-pass yield', value: inWin.length ? Math.round((firstPass / inWin.length) * 100) : null, unit: '%',
+      detail: inWin.length ? firstPass + ' of ' + inWin.length + ' clean merges' : 'no merges yet',
+      series: inWin.map((l) => ((num(l.review_fix_rounds) ?? 0) === 0 && !l.reverted ? 1 : 0)) },
     { key: 'risk_agreement', label: 'Risk agreement', value: both.length ? Math.round((agree / both.length) * 100) : null, unit: '%',
       detail: both.length ? 'agent vs Phuc, ' + agree + '/' + both.length : 'no risk levels yet', series: both.map((l) => (l.risk.agent === l.risk.phuc ? 1 : 0)) },
     { key: 'revert_rate', label: 'Revert rate', value: inWin.length ? Math.round((reverted / inWin.length) * 100) : null, unit: '%',
@@ -282,8 +287,41 @@ export async function decideProposal(home, id, decision, note = null) {
   }
 }
 
-/** health({home, evals, now}) -> {lines (newest first), summary, evals} */
+/** Read gate-blocks.jsonl in the 30-day window -> {total, by_gate:[{gate,count}], recent:[...]} */
+export async function readGateBlocks(home = pipelineHome(), nowMs = Date.now()) {
+  let text;
+  try {
+    text = await readFile(join(home, 'gate-blocks.jsonl'), 'utf8');
+  } catch {
+    return { total: 0, by_gate: [], recent: [] };
+  }
+  const rows = [];
+  for (const raw of text.split('\n')) {
+    if (!raw.trim()) continue;
+    try {
+      const r = JSON.parse(raw);
+      if (!r || typeof r !== 'object' || Array.isArray(r)) continue;
+      const at = t(r.at);
+      if (at !== null && nowMs - at > WINDOW_DAYS * DAY) continue;
+      rows.push(r);
+    } catch {
+      // skip bad row
+    }
+  }
+  const counts = new Map();
+  for (const r of rows) {
+    const g = typeof r.gate === 'string' && r.gate ? r.gate : 'unknown';
+    counts.set(g, (counts.get(g) || 0) + 1);
+  }
+  const by_gate = [...counts.entries()].map(([gate, count]) => ({ gate, count })).sort((a, b) => b.count - a.count || a.gate.localeCompare(b.gate));
+  const recent = [...rows].reverse().slice(0, 12);
+  return { total: rows.length, by_gate, recent };
+}
+
+/** health({home, evals, now}) -> {lines (newest first), summary, evals, gate_blocks} */
 export async function health({ home = pipelineHome(), evals = evalsDir(), now = Date.now } = {}) {
+  const nowMs = now();
   const lines = await readMetrics(home);
-  return { lines: [...lines].reverse(), summary: summarize(lines, now()), evals: await readEvals(evals) };
+  const [ev, gate_blocks] = await Promise.all([readEvals(evals), readGateBlocks(home, nowMs)]);
+  return { lines: [...lines].reverse(), summary: summarize(lines, nowMs), evals: ev, gate_blocks };
 }
