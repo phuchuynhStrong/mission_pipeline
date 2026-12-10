@@ -23,7 +23,7 @@ must be able to type into a brainstorm senior's terminal, and only Orca workers 
 | senior (auto) | claude | opus | high | `path:<repo>` | mission.md + readings + validate.md (+ answers) | `--report-path` spec path (spec has an Assumptions section) |
 | senior (brainstorm) | claude | opus | high | `path:<repo>` | mission.md + readings | `--report-path` spec path, after the user confirms it in its terminal |
 | planner (also plan only) | claude | opus | medium | `path:<repo>` | spec | `--report-path` plan path, body `tasks: N; parallel: yes/no; spec-is-plan: yes/no` |
-| implementer | claude | opus | low | mission worktree | plan (one task) or review report (fix round) | `--outcome`, `--files-modified` |
+| implementer | claude | opus | medium (high on fix round) | mission worktree | plan (one task) + factory-lessons.md, or review report (fix round) | `--outcome`, `--files-modified` |
 | reviewer | claude | opus | high | mission worktree | spec + plan + `git diff` | body `APPROVED` (+ writes pr-body.md), `FIX: <line>` or `NEEDS_USER: <line>` |
 | greptile reviewer | claude | opus | high | mission worktree | PR comments via `gh` + code | body `GREPTILE_OK: <score>` or `NEEDS_USER: <score> — <line>` |
 | precheck | claude | opus | medium | mission worktree | ticket + the app (/autogate --no-save-tests) | body `SKIPPED: no app code` or `GATE: <word> — <line>` (`--report-path` report.html) |
@@ -199,7 +199,10 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
      path, set `attention=null`, and close the senior's terminal (release, then `terminal close`
      on `retained`).
    Either way: `mode=plan` and the spec is outside `<prep_dir>` → Plan mode, Switch.
-4. **Plan.** Start the planner with the spec path and plan destination (`mode=plan`: roles.md
+4. **Plan.** Before starting the planner, run `mission_ops.py spec-check <repo-basename> <id>`
+   (records Intent Contract status; if `high_risk_assumptions > 0`, add `events+="spec has <n> high-risk assumptions"`
+   so the reviewer and owner see it) and `mission_ops.py lessons <repo-basename> <id>` →
+   `<files>/factory-lessons.md` (`{lessons_path}`). Start the planner with the spec path, `{lessons_path}`, and plan destination (`mode=plan`: roles.md
    "planner (plan only)", destination `<repo>/<prep_dir>/plan.html`, and `stages.plan.plan_only_ran=true` in the `set` that records the receipt), and end the turn. On `worker_done` parse
    the body line into `stages.plan.tasks`, `stages.plan.parallel`; if `spec-is-plan: yes`, the plan
    path is the spec path. Release the planner. Then `state.py show` the mission: `mode=plan` →
@@ -235,8 +238,9 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
    id>"` (the id it prints). Parallel implementers share this one item (one station): a second
    failure while it is still open prints the same id. When the user's word clears `attention`, run `state.py
    escalate-close <repo-basename> <id> --item <item id> --reason '<why>'` (Waiting: `--item`).
-7. **Review.** When `done == tasks`, start the reviewer in the worktree (round 1; report
-   `review.md`), `stages.review.rounds=1`, end the turn. Act on the first word of its body:
+7. **Review.** When `done == tasks`, run `mission_ops.py diff-check <repo-basename> <id>` →
+   `<files>/diff-check.md` (`{diff_check_path}`; static audit of debug artifacts, workflow leaks, test coverage, and AC traceability — non-zero exit does not block review, pass `{diff_check_path}` so the reviewer sees every finding). Then start the reviewer in the worktree (round 1; report
+   `review.md`, `{diff_check_path}`), `stages.review.rounds=1`, end the turn. Act on the first word of its body:
    - `APPROVED` → release the reviewer, `stages.review.status=done`, go to step 8 (a PR that is already
      open: the return path of step 8c). The reviewer
      has written `pr-body.md`; you pass its path on, you do not read it.
@@ -376,7 +380,7 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
    2. `stage=build stages.build.status=active note="back to build: <gate> #<n>"`
       `events+="back to build: <gate> #<n>"`, `attention=null`.
    3. Start a fix-round implementer (roles.md "implementer (fix round)", `--worktree name:<id> --agent claude
-      --model opus --effort low`, `{review_path}` = the fix request, `{decisions}` = their text or empty,
+      --model opus --effort high`, `{review_path}` = the fix request, `{decisions}` = their text or empty,
       `{round}` = n). End the turn.
    On its `succeeded`: release it, `stages.build.status=done`, then step 7 (the reviewer runs again, all
    earlier reports and fix requests listed as previous reports). After the reviewer's `APPROVED`: no PR yet
