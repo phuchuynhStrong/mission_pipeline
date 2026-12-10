@@ -144,3 +144,21 @@ test('server exposes /api/linear/issue/:id, /api/linear/list, and /api/linear/se
     await fsp.rm(home, { recursive: true, force: true });
   }
 });
+
+test('embedded Linear ticket viewer shares reader-modal mechanism and Linear-like layout', async () => {
+  const html = await fsp.readFile(new URL('../public/index.html', import.meta.url), 'utf8');
+
+  // Linear modal must share the embedded reader-bg / reader-modal shell (never capped at 540px)
+  assert.match(html, /<div class="modal-bg reader-bg" id="linear-modal"/);
+  assert.match(html, /<div class="modal reader-modal lin-modal" id="linear-dialog"/);
+  for (const id of ['lin-m-crumb', 'lin-zoom-out', 'lin-zoom-reset', 'lin-zoom-in', 'lin-m-full', 'lin-m-stage', 'lin-m-body']) {
+    assert.ok(html.includes(`id="${id}"`), `expected #${id} in index.html`);
+  }
+
+  // Linear-like two-pane layout (main canvas + right properties sidebar), icons, and threaded comments
+  for (const cls of ['.lin-layout', '.lin-main', '.lin-side', '.lin-prop', '.lin-thread', '.lin-replies']) {
+    assert.ok(html.includes(cls), `expected ${cls} style in index.html`);
+  }
+  assert.ok(html.includes('function linStatusIcon('), 'expected linStatusIcon helper');
+  assert.ok(html.includes('function linPriorityIcon('), 'expected linPriorityIcon helper');
+});
