@@ -26,7 +26,7 @@ import {
   hubOverview, hubMissionDetail, hubEpicDetail, hubHealth, hubProposals,
   hubRepos, findMachineForItem, findMachineForMission, findMachineForEpic,
   findMachineForNotice, createCommandRelay, isValidMachineId,
-  prepareMissionTransfer, readTransfers,
+  prepareMissionTransfer, readTransfers, createFleetScheduler,
 } from './lib/hub.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -238,6 +238,7 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
   const recovered = isHub ? [] : await recoverStuck();
   const relay = isHub ? createCommandRelay(home, { now, offlineAfterMs }) : null;
   const hubOpts = { now, offlineAfterMs };
+  const scheduler = isHub ? createFleetScheduler(home, relay, { ...hubOpts, onChange: () => scheduleChange() }) : null;
 
   async function dispatchHubCommand(res, spec, { timeoutMs = 15_000 } = {}) {
     try {
@@ -423,13 +424,17 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
         if (p === '/api/fleet/heartbeat') {
           const body = await readBody(req, MAX_BODY);
           const out = await ingestHeartbeat(home, body, hubOpts);
+          if (out.changed) {
+            scheduleChange();
+            scheduler.runAutoDispatch().catch(() => {});
+          }
           const pending_commands = await relay.claimPending(out.machine.id);
-          if (out.changed) scheduleChange();
           return sendJson(res, 200, { ...out, pending_commands });
         }
         const body = await readBody(req, MAX_SYNC_BODY);
         const out = await ingestSync(home, body, hubOpts);
         scheduleChange();
+        scheduler.runAutoDispatch().catch(() => {});
         return sendJson(res, 200, out);
       } catch (err) {
         if (err?.code === 'BAD_VALUE') return sendJson(res, 400, { error: String(err.message) });
@@ -475,6 +480,76 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
     if (method === 'GET' && p === '/api/fleet/transfers') {
       if (!isHub) return sendJson(res, 200, { transfers: {} });
       return sendJson(res, 200, { transfers: await readTransfers(home) });
+    }
+    if (p === '/api/fleet/scheduler') {
+      if (!isHub) return sendJson(res, 501, { error: 'hub_mode_only' });
+      if (method === 'GET') return sendJson(res, 200, { scheduler: await scheduler.getConfig() });
+      if (method === 'POST') {
+        const body = await readBody(req);
+        try {
+          const next = await scheduler.updateConfig(body);
+          let dispatched = [];
+          if (next.enabled || body.sweep === true) {
+            const sweep = await scheduler.runAutoDispatch({ force: body.sweep === true, wait: body.wait === true });
+            dispatched = sweep.dispatched || [];
+          }
+          return sendJson(res, 200, { ok: true, scheduler: next, dispatched });
+        } catch (err) {
+          if (err?.code === 'BAD_VALUE') return sendJson(res, 400, { error: String(err.message) });
+          throw err;
+        }
+      }
+      return sendJson(res, 405, { error: 'method_not_allowed' });
+    }
+    if (p === '/api/fleet/queue') {
+      if (!isHub) return sendJson(res, 501, { error: 'hub_mode_only' });
+      if (method === 'GET') {
+        const includeClosed = url.searchParams.get('all') === '1';
+        return sendJson(res, 200, {
+          scheduler: await scheduler.getConfig(),
+          queue: await scheduler.listQueue({ includeClosed }),
+        });
+      }
+      if (method === 'POST') {
+        const body = await readBody(req);
+        try {
+          const item = await scheduler.enqueueItem(body);
+          const sweep = await scheduler.runAutoDispatch({ wait: true });
+          const updated = (await scheduler.listQueue({ includeClosed: true })).find((x) => x.id === item.id) || item;
+          return sendJson(res, 200, { ok: true, item: updated, auto_dispatched: sweep.dispatched || [] });
+        } catch (err) {
+          if (err?.code === 'BAD_VALUE') return sendJson(res, 400, { error: String(err.message) });
+          throw err;
+        }
+      }
+      return sendJson(res, 405, { error: 'method_not_allowed' });
+    }
+    const qAct = /^\/api\/fleet\/queue\/([^/]+)\/(assign|cancel)$/.exec(p);
+    if (qAct) {
+      if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+      if (!isHub) return sendJson(res, 501, { error: 'hub_mode_only' });
+      let qid;
+      try {
+        qid = decodeURIComponent(qAct[1]);
+      } catch {
+        return sendJson(res, 404, { error: 'not_found' });
+      }
+      try {
+        if (qAct[2] === 'cancel') {
+          return sendJson(res, 200, { ok: true, item: await scheduler.cancelItem(qid) });
+        }
+        const body = await readBody(req);
+        const machineId = typeof body.machine_id === 'string' && body.machine_id.trim() ? body.machine_id.trim() : null;
+        const resAssign = await scheduler.assignItem(qid, { machineId, wait: true });
+        return sendJson(res, 200, { ok: true, item: resAssign.item, command_id: resAssign.command.id });
+      } catch (err) {
+        if (err?.code === 'NOT_FOUND') return sendJson(res, 404, { error: String(err.message) });
+        if (err?.code === 'BAD_VALUE') return sendJson(res, 400, { error: String(err.message) });
+        if (err?.code === 'CONFLICT' || err?.code === 'NO_CAPACITY' || err?.code === 'MACHINE_OFFLINE' || err?.code === 'MACHINE_DRAINING') {
+          return sendJson(res, 409, { error: err.code.toLowerCase(), message: String(err.message) });
+        }
+        throw err;
+      }
     }
     const mdDrain = /^\/api\/fleet\/machines\/([^/]+)\/drain$/.exec(p);
     if (mdDrain) {
@@ -637,6 +712,12 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
       if (!repo) return sendJson(res, 400, { error: 'repo_required' });
       if (isHub) {
         let targetId = typeof body.machine_id === 'string' ? body.machine_id.trim() : '';
+        if (body.queue === true || targetId === '__queue__') {
+          const item = await scheduler.enqueueItem({ ticket, prompt, repo, base_branch, autopilot, mode, priority: body.priority });
+          const sweep = await scheduler.runAutoDispatch({ wait: true });
+          const updated = (await scheduler.listQueue({ includeClosed: true })).find((x) => x.id === item.id) || item;
+          return sendJson(res, 200, { ok: true, mode: updated.status === 'dispatched' ? 'auto_dispatched' : 'queued', item: updated, auto_dispatched: sweep.dispatched || [] });
+        }
         if (!targetId) {
           const online = (await listMachines(home, hubOpts)).filter((m) => m.status === 'online');
           if (online.length === 1) targetId = online[0].id;

@@ -7,7 +7,7 @@ import path from 'node:path';
 
 import {
   isValidMachineId, isValidSyncRelPath, ingestHeartbeat, ingestSync,
-  listMachines, hubOverview, hubMissionDetail, hubHealth,
+  listMachines, hubOverview, hubMissionDetail, hubHealth, selectMachine,
 } from '../lib/hub.mjs';
 import { createServer } from '../server.mjs';
 import { createBridge, sanitizeMachineId } from '../bridge.mjs';
@@ -516,6 +516,156 @@ test('Phase 3 E2E: drain+checkpoint, cross-Mac mission transfer, and stale-owner
     const m50Rows = st.missions.filter((m) => m.id === 'm50');
     assert.equal(m50Rows.length, 1);
     assert.equal(m50Rows[0].machine_id, 'mac-2');
+  } finally {
+    if (b1) b1.stop();
+    if (b2) b2.stop();
+    if (srv) await new Promise((r) => srv.close(r));
+    await fsp.rm(hubHome, { recursive: true, force: true });
+    await fsp.rm(mac1Home, { recursive: true, force: true });
+    await fsp.rm(mac2Home, { recursive: true, force: true });
+  }
+});
+
+test('selectMachine policies: least_loaded, round_robin, prefer_machine, and capacity/status filtering', () => {
+  const fleet = [
+    { id: 'mac-off', status: 'offline', active_missions: 0, max_missions: 3, repos: [] },
+    { id: 'mac-drain', status: 'draining', active_missions: 0, max_missions: 3, repos: [] },
+    { id: 'mac-full', status: 'online', active_missions: 2, max_missions: 2, repos: [] },
+    { id: 'mac-a', status: 'online', active_missions: 1, max_missions: 3, repos: [] },
+    { id: 'mac-b', status: 'online', active_missions: 0, max_missions: 3, repos: [] },
+  ];
+
+  // least_loaded picks mac-b (0 active)
+  const p1 = selectMachine(fleet, { repo: 'app' }, { policy: 'least_loaded', default_max_missions: 3 });
+  assert.equal(p1.machine.id, 'mac-b');
+
+  // round_robin cycles mac-a -> mac-b
+  const r1 = selectMachine(fleet, { repo: 'app' }, { policy: 'round_robin', default_max_missions: 3 }, { rrIndex: 0 });
+  const r2 = selectMachine(fleet, { repo: 'app' }, { policy: 'round_robin', default_max_missions: 3 }, { rrIndex: r1.nextRrIndex });
+  assert.equal(r1.machine.id, 'mac-a');
+  assert.equal(r2.machine.id, 'mac-b');
+
+  // prefer_machine picks preferred mac-a when eligible, falls back if full
+  const pref1 = selectMachine(fleet, { repo: 'app' }, { policy: 'prefer_machine', preferred_machine_id: 'mac-a', default_max_missions: 3 });
+  assert.equal(pref1.machine.id, 'mac-a');
+  const pref2 = selectMachine(fleet, { repo: 'app' }, { policy: 'prefer_machine', preferred_machine_id: 'mac-full', default_max_missions: 3 });
+  assert.equal(pref2.machine.id, 'mac-b');
+});
+
+test('Phase 4 E2E: Fleet Queue, opt-in auto-dispatch respecting capacity, and auto-dispatch on freed slot', async () => {
+  const hubHome = await mkTmp('hub-p4-');
+  const mac1Home = await mkTmp('mac1-p4-');
+  const mac2Home = await mkTmp('mac2-p4-');
+  let srv;
+  let b1;
+  let b2;
+
+  try {
+    await fsp.writeFile(path.join(mac1Home, 'coordinator.json'), JSON.stringify({ run_id: 'run_mac1' }), 'utf8');
+    await fsp.writeFile(path.join(mac2Home, 'coordinator.json'), JSON.stringify({ run_id: 'run_mac2' }), 'utf8');
+
+    // Mac-1 starts busy with 1 active mission (at capacity 1/1); Mac-2 starts idle (0/1)
+    await fsp.mkdir(path.join(mac1Home, 'app'), { recursive: true });
+    await fsp.writeFile(
+      path.join(mac1Home, 'app', 'busy1.json'),
+      JSON.stringify(sampleMission('busy1', { slug: 'app', ticket: 'WBS-1', stage: 'build' }), null, 2),
+      'utf8',
+    );
+
+    const created = await createServer({ home: hubHome, mode: 'hub', offlineAfterMs: 60_000 });
+    srv = created.server;
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    const { port } = srv.address();
+    const base = 'http://127.0.0.1:' + port;
+
+    const mac1Dispatches = [];
+    const mac2Dispatches = [];
+    const fakeDeliver = (bucket, prefix) => async (cmd, args) => {
+      const idx = args.indexOf('--body-file');
+      const bodyText = idx >= 0 ? await fsp.readFile(args[idx + 1], 'utf8') : '';
+      bucket.push({ cmd, args, bodyText });
+      return { stdout: JSON.stringify({ ok: true, result: { messageId: prefix + '_' + bucket.length } }) };
+    };
+
+    b1 = createBridge({
+      hubUrl: base, bridgeToken: created.bridgeToken,
+      machineId: 'mac-1', machineName: 'Mac 1', home: mac1Home,
+      maxMissions: 1, repos: [{ name: 'app', path: '/Users/alice/app' }],
+      workerList: async () => [], deliverRun: fakeDeliver(mac1Dispatches, 'm1'), heartbeatMs: 60_000,
+    });
+    b2 = createBridge({
+      hubUrl: base, bridgeToken: created.bridgeToken,
+      machineId: 'mac-2', machineName: 'Mac 2', home: mac2Home,
+      maxMissions: 1, repos: [{ name: 'app', path: '/Users/bob/app' }],
+      workerList: async () => [], deliverRun: fakeDeliver(mac2Dispatches, 'm2'), heartbeatMs: 60_000,
+    });
+    await b1.start();
+    await b2.start();
+    await new Promise((r) => setTimeout(r, 80));
+
+    // 1. Default scheduler is OFF -> queuing items via /api/launch (__queue__) and /api/fleet/queue keeps them queued
+    const q1 = await (await fetch(base + '/api/launch', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-inbox-token': created.token },
+      body: JSON.stringify({ machine_id: '__queue__', ticket: 'WBS-201', repo: 'app', priority: 1 }),
+    })).json();
+    assert.equal(q1.mode, 'queued');
+
+    const q2 = await (await fetch(base + '/api/fleet/queue', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-inbox-token': created.token },
+      body: JSON.stringify({ ticket: 'WBS-202', repo: 'app', priority: 10 }),
+    })).json();
+    assert.equal(q2.item.status, 'queued');
+
+    const q3 = await (await fetch(base + '/api/fleet/queue', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-inbox-token': created.token },
+      body: JSON.stringify({ ticket: 'WBS-203', repo: 'app' }),
+    })).json();
+    // Cancel q3
+    const cancelRes = await fetch(base + '/api/fleet/queue/' + encodeURIComponent(q3.item.id) + '/cancel', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-inbox-token': created.token },
+      body: '{}',
+    });
+    assert.equal(cancelRes.status, 200);
+    assert.equal((await cancelRes.json()).item.status, 'cancelled');
+    assert.equal(mac1Dispatches.length, 0);
+    assert.equal(mac2Dispatches.length, 0);
+
+    // 2. Enable auto-dispatch -> highest-priority WBS-202 dispatches to idle Mac-2; WBS-201 stays queued (Mac-1 full)
+    const enRes = await fetch(base + '/api/fleet/scheduler', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-inbox-token': created.token },
+      body: JSON.stringify({ enabled: true, policy: 'least_loaded', default_max_missions: 1, wait: true }),
+    });
+    assert.equal(enRes.status, 200);
+    const enBody = await enRes.json();
+    assert.equal(enBody.dispatched.length, 1);
+    assert.equal(enBody.dispatched[0].machine_id, 'mac-2');
+    assert.equal(mac2Dispatches.length, 1);
+    assert.ok(mac2Dispatches[0].bodyText.includes('WBS-202'));
+    assert.equal(mac1Dispatches.length, 0);
+
+    // Confirm WBS-201 is still queued
+    const qAfter = await (await fetch(base + '/api/fleet/queue', { headers: { 'x-inbox-token': created.token } })).json();
+    assert.equal(qAfter.queue.length, 1);
+    assert.equal(qAfter.queue[0].ticket, 'WBS-201');
+
+    // 3. Mac-1 finishes busy1 (stage=done) and syncs -> auto-dispatch frees slot and dispatches WBS-201 to Mac-1!
+    await fsp.writeFile(
+      path.join(mac1Home, 'app', 'busy1.json'),
+      JSON.stringify(sampleMission('busy1', { slug: 'app', ticket: 'WBS-1', stage: 'done' }), null, 2),
+      'utf8',
+    );
+    await b1.syncDelta(['app/busy1.json']);
+    // Give async auto-dispatch + SSE command execution a brief moment
+    for (let i = 0; i < 20 && mac1Dispatches.length === 0; i++) {
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    assert.equal(mac1Dispatches.length, 1);
+    assert.ok(mac1Dispatches[0].bodyText.includes('WBS-201'));
   } finally {
     if (b1) b1.stop();
     if (b2) b2.stop();

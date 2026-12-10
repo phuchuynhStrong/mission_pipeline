@@ -19,7 +19,17 @@ const RESERVED_DIRS = new Set(['files', 'escalations', 'proposals', 'epics', 'sc
 const META_FILE = '_machine.json';
 const COMMANDS_FILE = '_commands.json';
 const TRANSFERS_FILE = 'transfers.json';
+const QUEUE_FILE = 'queue.json';
+const SCHEDULER_FILE = 'scheduler.json';
 const MAX_STORED_COMMANDS = 200;
+const MAX_STORED_QUEUE = 200;
+export const SCHEDULER_POLICIES = ['least_loaded', 'round_robin', 'prefer_machine'];
+export const DEFAULT_SCHEDULER = {
+  enabled: false,
+  policy: 'least_loaded',
+  default_max_missions: 3,
+  preferred_machine_id: null,
+};
 export const ALLOWED_COMMAND_TYPES = [
   'answer_escalation', 'discuss_escalation', 'close_escalation',
   'dispatch_mission', 'set_autopilot', 'retry_mission',
@@ -402,6 +412,14 @@ export async function hubOverview(hubHome, { now = Date.now, offlineAfterMs = DE
     total_machines: machines.length,
   };
 
+  const queueAll = await readJson(path.join(hubHome, QUEUE_FILE));
+  const queue = Array.isArray(queueAll) ? queueAll.filter((q) => q && (q.status === 'queued' || q.status === 'dispatching')) : [];
+  const schedRaw = await readJson(path.join(hubHome, SCHEDULER_FILE));
+  const scheduler = {
+    ...DEFAULT_SCHEDULER,
+    ...(schedRaw && typeof schedRaw === 'object' ? schedRaw : {}),
+  };
+
   return {
     mode: 'hub',
     generated: new Date(nowMs).toISOString(),
@@ -414,6 +432,8 @@ export async function hubOverview(hubHome, { now = Date.now, offlineAfterMs = DE
     epics,
     schedules,
     coordinator,
+    queue,
+    scheduler,
   };
 }
 
@@ -847,4 +867,308 @@ export async function prepareMissionTransfer(hubHome, { slug, id, toMachineId, f
       },
     },
   };
+}
+
+// --- Phase 4: Pending Fleet Queue & Pluggable Auto-Dispatch Scheduler ---
+
+function machineHasRepo(machine, repo) {
+  if (!repo || !Array.isArray(machine.repos) || machine.repos.length === 0) return true;
+  const wantBase = path.basename(String(repo));
+  return machine.repos.some((r) => {
+    const name = typeof r === 'string' ? path.basename(r) : r?.name;
+    const p = typeof r === 'string' ? r : r?.path;
+    return p === repo || name === repo || name === wantBase;
+  });
+}
+
+/**
+ * Pure machine selector for auto-dispatch.
+ * `machines`: enriched machine views with `{ id, name, status, active_missions, max_missions, repos }`.
+ * Returns `{ machine, nextRrIndex }` or `{ machine: null, nextRrIndex }`.
+ */
+export function selectMachine(machines, item = {}, config = DEFAULT_SCHEDULER, { rrIndex = 0 } = {}) {
+  const defaultMax = Number(config.default_max_missions || DEFAULT_SCHEDULER.default_max_missions) || 3;
+  const eligible = (Array.isArray(machines) ? machines : []).filter((m) => {
+    if (!m || m.status !== 'online') return false;
+    const cap = typeof m.max_missions === 'number' && m.max_missions > 0 ? m.max_missions : defaultMax;
+    const active = Number(m.active_missions || 0);
+    if (active >= cap) return false;
+    return machineHasRepo(m, item.repo);
+  });
+  if (!eligible.length) return { machine: null, nextRrIndex: rrIndex };
+
+  const policy = SCHEDULER_POLICIES.includes(config.policy) ? config.policy : 'least_loaded';
+
+  if (policy === 'prefer_machine' && config.preferred_machine_id) {
+    const pref = eligible.find((m) => m.id === config.preferred_machine_id);
+    if (pref) return { machine: pref, nextRrIndex: rrIndex };
+  }
+
+  if (policy === 'round_robin') {
+    const sorted = [...eligible].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    const idx = ((rrIndex % sorted.length) + sorted.length) % sorted.length;
+    return { machine: sorted[idx], nextRrIndex: idx + 1 };
+  }
+
+  // Default: least_loaded (lowest active_missions, then lowest utilization ratio, then id)
+  const sorted = [...eligible].sort((a, b) => {
+    const aa = Number(a.active_missions || 0);
+    const ab = Number(b.active_missions || 0);
+    if (aa !== ab) return aa - ab;
+    const ca = typeof a.max_missions === 'number' && a.max_missions > 0 ? a.max_missions : defaultMax;
+    const cb = typeof b.max_missions === 'number' && b.max_missions > 0 ? b.max_missions : defaultMax;
+    const ra = aa / ca;
+    const rb = ab / cb;
+    if (ra !== rb) return ra - rb;
+    return String(a.id).localeCompare(String(b.id));
+  });
+  return { machine: sorted[0], nextRrIndex: rrIndex };
+}
+
+export function createFleetScheduler(hubHome, relay, { now = Date.now, offlineAfterMs = DEFAULT_OFFLINE_AFTER_MS, onChange = () => {} } = {}) {
+  let queueLock = Promise.resolve();
+  let rrIndex = 0;
+
+  function withQueueLock(fn) {
+    const next = queueLock.then(fn, fn);
+    queueLock = next.catch(() => {});
+    return next;
+  }
+
+  async function readQueue() {
+    const arr = await readJson(path.join(hubHome, QUEUE_FILE));
+    return Array.isArray(arr) ? arr : [];
+  }
+
+  async function writeQueue(items) {
+    const trimmed = items.length > MAX_STORED_QUEUE ? items.slice(-MAX_STORED_QUEUE) : items;
+    await writeAtomicText(path.join(hubHome, QUEUE_FILE), JSON.stringify(trimmed, null, 2) + '\n');
+  }
+
+  async function getConfig() {
+    const raw = await readJson(path.join(hubHome, SCHEDULER_FILE));
+    return { ...DEFAULT_SCHEDULER, ...(raw && typeof raw === 'object' ? raw : {}) };
+  }
+
+  async function updateConfig(patch = {}) {
+    const cur = await getConfig();
+    const next = { ...cur };
+    if ('enabled' in patch) {
+      if (typeof patch.enabled !== 'boolean') throw Object.assign(new Error('enabled must be boolean'), { code: 'BAD_VALUE' });
+      next.enabled = patch.enabled;
+    }
+    if ('policy' in patch) {
+      if (!SCHEDULER_POLICIES.includes(patch.policy)) {
+        throw Object.assign(new Error('policy must be one of: ' + SCHEDULER_POLICIES.join(', ')), { code: 'BAD_VALUE' });
+      }
+      next.policy = patch.policy;
+    }
+    if ('default_max_missions' in patch) {
+      const n = Number(patch.default_max_missions);
+      if (!Number.isInteger(n) || n < 1 || n > 50) {
+        throw Object.assign(new Error('default_max_missions must be an integer 1..50'), { code: 'BAD_VALUE' });
+      }
+      next.default_max_missions = n;
+    }
+    if ('preferred_machine_id' in patch) {
+      if (patch.preferred_machine_id === null || patch.preferred_machine_id === '') {
+        next.preferred_machine_id = null;
+      } else if (isValidMachineId(patch.preferred_machine_id)) {
+        next.preferred_machine_id = patch.preferred_machine_id;
+      } else {
+        throw Object.assign(new Error('invalid preferred_machine_id'), { code: 'BAD_VALUE' });
+      }
+    }
+    await writeAtomicText(path.join(hubHome, SCHEDULER_FILE), JSON.stringify(next, null, 2) + '\n');
+    onChange();
+    return next;
+  }
+
+  async function listQueue({ includeClosed = false } = {}) {
+    const items = await readQueue();
+    const filtered = includeClosed ? items : items.filter((x) => x.status === 'queued' || x.status === 'dispatching');
+    return filtered.sort((a, b) => (Number(b.priority || 0) - Number(a.priority || 0)) || ((Date.parse(a.created_at || '') || 0) - (Date.parse(b.created_at || '') || 0)));
+  }
+
+  async function enqueueItem(spec = {}) {
+    const ticket = typeof spec.ticket === 'string' ? spec.ticket.trim() : '';
+    const prompt = typeof spec.prompt === 'string' ? spec.prompt.trim() : '';
+    const repo = typeof spec.repo === 'string' ? spec.repo.trim() : '';
+    const base_branch = typeof spec.base_branch === 'string' ? spec.base_branch.trim() : '';
+    const autopilot = spec.autopilot === true;
+    const mode = ['normal', 'plan', 'brainstorm'].includes(spec.mode) ? spec.mode : 'normal';
+    const priority = Number.isFinite(Number(spec.priority)) ? Number(spec.priority) : 0;
+    if (!ticket && !prompt) throw Object.assign(new Error('ticket_or_prompt_required'), { code: 'BAD_VALUE' });
+    if (!repo) throw Object.assign(new Error('repo_required'), { code: 'BAD_VALUE' });
+
+    const item = {
+      id: 'q_' + now() + '_' + crypto.randomBytes(4).toString('hex'),
+      ticket,
+      prompt,
+      repo,
+      base_branch,
+      autopilot,
+      mode,
+      priority,
+      status: 'queued',
+      assigned_machine_id: null,
+      command_id: null,
+      message_id: null,
+      error: null,
+      created_at: new Date(now()).toISOString(),
+      updated_at: new Date(now()).toISOString(),
+    };
+
+    await withQueueLock(async () => {
+      const items = await readQueue();
+      items.push(item);
+      await writeQueue(items);
+    });
+    onChange();
+    return item;
+  }
+
+  async function cancelItem(id) {
+    return withQueueLock(async () => {
+      const items = await readQueue();
+      const it = items.find((x) => x.id === id);
+      if (!it) throw Object.assign(new Error('queue item not found'), { code: 'NOT_FOUND' });
+      if (it.status !== 'queued') throw Object.assign(new Error('only queued items can be cancelled'), { code: 'CONFLICT' });
+      it.status = 'cancelled';
+      it.updated_at = new Date(now()).toISOString();
+      await writeQueue(items);
+      onChange();
+      return it;
+    });
+  }
+
+  async function dispatchOne(itemId, targetMachineId, { wait = true, timeoutMs = 15_000 } = {}) {
+    // Claim queued -> dispatching under lock
+    const claimed = await withQueueLock(async () => {
+      const items = await readQueue();
+      const it = items.find((x) => x.id === itemId);
+      if (!it) throw Object.assign(new Error('queue item not found'), { code: 'NOT_FOUND' });
+      if (it.status !== 'queued') throw Object.assign(new Error('queue item is not queued'), { code: 'CONFLICT' });
+      it.status = 'dispatching';
+      it.assigned_machine_id = targetMachineId;
+      it.updated_at = new Date(now()).toISOString();
+      await writeQueue(items);
+      return { ...it };
+    });
+
+    const spec = {
+      machine_id: targetMachineId,
+      type: 'dispatch_mission',
+      allowDraining: false,
+      payload: {
+        ticket: claimed.ticket,
+        prompt: claimed.prompt,
+        repo: claimed.repo,
+        base_branch: claimed.base_branch,
+        start_at: null,
+        autopilot: claimed.autopilot,
+        mode: claimed.mode,
+      },
+    };
+
+    try {
+      let cmd;
+      let settled = false;
+      if (wait) {
+        const res = await relay.enqueueAndWait(spec, { timeoutMs });
+        settled = res.settled;
+        cmd = res.command;
+      } else {
+        cmd = await relay.enqueue(spec);
+      }
+
+      const finalItem = await withQueueLock(async () => {
+        const items = await readQueue();
+        const it = items.find((x) => x.id === itemId);
+        if (!it) return claimed;
+        it.command_id = cmd.id;
+        it.updated_at = new Date(now()).toISOString();
+        if (!wait || !settled || cmd.status === 'succeeded') {
+          it.status = 'dispatched';
+          it.message_id = cmd.result?.message_id || null;
+          it.error = null;
+        } else {
+          it.status = 'failed';
+          it.error = cmd.error || 'dispatch_failed';
+        }
+        await writeQueue(items);
+        return it;
+      });
+      onChange();
+      return { item: finalItem, command: cmd, settled };
+    } catch (err) {
+      // Revert to queued if target machine was offline/draining; otherwise mark failed
+      await withQueueLock(async () => {
+        const items = await readQueue();
+        const it = items.find((x) => x.id === itemId);
+        if (!it) return;
+        it.updated_at = new Date(now()).toISOString();
+        if (err?.code === 'MACHINE_OFFLINE' || err?.code === 'MACHINE_DRAINING') {
+          it.status = 'queued';
+          it.assigned_machine_id = null;
+        } else {
+          it.status = 'failed';
+          it.error = String(err?.message || err);
+        }
+        await writeQueue(items);
+      });
+      onChange();
+      throw err;
+    }
+  }
+
+  async function assignItem(id, { machineId = null, wait = true, timeoutMs = 15_000 } = {}) {
+    let targetId = machineId;
+    if (!targetId) {
+      const ov = await hubOverview(hubHome, { now, offlineAfterMs });
+      const items = await readQueue();
+      const it = items.find((x) => x.id === id);
+      if (!it) throw Object.assign(new Error('queue item not found'), { code: 'NOT_FOUND' });
+      const cfg = await getConfig();
+      const pick = selectMachine(ov.machines, it, cfg, { rrIndex });
+      if (!pick.machine) throw Object.assign(new Error('no eligible online machine with capacity'), { code: 'NO_CAPACITY' });
+      rrIndex = pick.nextRrIndex;
+      targetId = pick.machine.id;
+    }
+    return dispatchOne(id, targetId, { wait, timeoutMs });
+  }
+
+  let sweeping = false;
+  async function runAutoDispatch({ force = false, wait = false } = {}) {
+    if (sweeping) return { dispatched: [], skipped: true };
+    const cfg = await getConfig();
+    if (!force && !cfg.enabled) return { dispatched: [], enabled: false };
+    sweeping = true;
+    const dispatched = [];
+    try {
+      const queued = (await listQueue({ includeClosed: false })).filter((x) => x.status === 'queued');
+      if (!queued.length) return { dispatched, enabled: cfg.enabled };
+      const ov = await hubOverview(hubHome, { now, offlineAfterMs });
+      // Clone machine loads so multiple items in one sweep respect capacity
+      const machines = ov.machines.map((m) => ({ ...m }));
+      for (const item of queued) {
+        const pick = selectMachine(machines, item, cfg, { rrIndex });
+        if (!pick.machine) continue;
+        rrIndex = pick.nextRrIndex;
+        pick.machine.active_missions = Number(pick.machine.active_missions || 0) + 1;
+        try {
+          const res = await dispatchOne(item.id, pick.machine.id, { wait });
+          dispatched.push({ queue_id: item.id, machine_id: pick.machine.id, command_id: res.command.id, status: res.item.status });
+        } catch {
+          // revert virtual load bump on error
+          pick.machine.active_missions = Math.max(0, Number(pick.machine.active_missions || 1) - 1);
+        }
+      }
+      return { dispatched, enabled: cfg.enabled };
+    } finally {
+      sweeping = false;
+    }
+  }
+
+  return { getConfig, updateConfig, listQueue, enqueueItem, cancelItem, assignItem, runAutoDispatch };
 }
