@@ -423,6 +423,13 @@ class CommentCheckNameTest(OpsCase):
         self.assertEqual(r.returncode, 3)
         self.assertIn("ticket-comment.md", r.stderr)
 
+    def test_artifact_link_passes_but_other_claude_words_hit(self):
+        r = self.check("QA handoff: https://claude.ai/artifact/GApzdmjkraKmEmjWycDufy\n")
+        self.assertEqual((r.returncode, r.stdout), (0, "pass\n"), r.stderr)
+        r = self.check("Page https://claude.ai/artifact/Ab_1-x made by Claude.\nhttps://claude.ai/chat/x\n")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.stdout.splitlines(), ["banned 1: Claude", "banned 2: claude"])
+
 
 class PrCommentsTest(OpsCase):
     PAGES = {"reviews": '[[{"id":1}],[{"id":2}]]', "pulls": '[[{"id":3}]]', "issues": '[[]]'}

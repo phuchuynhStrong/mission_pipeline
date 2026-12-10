@@ -298,6 +298,8 @@ def cmd_pr_comments(a, m):
 # Words of this framework that never go in a ticket comment (memory: no pipeline details in public docs).
 BANNED = re.compile(r"(?i)(?<![\w-])(orca|pipeline|coordinator|claude|agents?|dispatch|autogate|marionette|missions?)(?![\w-])"
                     r"|~/\.claude|\b(?:run|ctx|term)_[0-9a-f]{6,}|\bag-\d+-[0-9a-f]{4}\b")
+# A published QA handoff link is allowed in a ticket comment (Phuc, 2026-12-11); only the link itself is skipped.
+ARTIFACT_LINK = re.compile(r"https://claude\.ai/artifact/[A-Za-z0-9_-]+")
 
 
 def cmd_comment_check(a, m):
@@ -309,7 +311,7 @@ def cmd_comment_check(a, m):
             lines = f.read().splitlines()
     except OSError:
         raise Refused(f"{p}: cannot be read")
-    hits = [f"banned {i}: {hit.group(0)}" for i, line in enumerate(lines, 1) for hit in BANNED.finditer(line)]
+    hits = [f"banned {i}: {hit.group(0)}" for i, line in enumerate(lines, 1) for hit in BANNED.finditer(ARTIFACT_LINK.sub("", line))]
     print("\n".join(hits) if hits else "pass")
     return 1 if hits else 0
 
