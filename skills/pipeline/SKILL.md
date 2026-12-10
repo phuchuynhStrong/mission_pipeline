@@ -23,7 +23,7 @@ must be able to type into a brainstorm senior's terminal, and only Orca workers 
 | senior (auto) | claude | opus | high | `path:<repo>` | mission.md + readings + validate.md (+ answers) | `--report-path` spec path (spec has an Assumptions section) |
 | senior (brainstorm) | claude | opus | high | `path:<repo>` | mission.md + readings | `--report-path` spec path, after the user confirms it in its terminal |
 | planner (also plan only) | claude | opus | medium | `path:<repo>` | spec | `--report-path` plan path, body `tasks: N; parallel: yes/no; spec-is-plan: yes/no` |
-| implementer | claude | opus | low | mission worktree | plan (one task) or review report (fix round) | `--outcome`, `--files-modified` |
+| implementer | claude | opus | medium (high on fix round) | mission worktree | plan (one task) + factory-lessons.md, or review report (fix round) | `--outcome`, `--files-modified` |
 | reviewer | claude | opus | high | mission worktree | spec + plan + `git diff` | body `APPROVED` (+ writes pr-body.md), `FIX: <line>` or `NEEDS_USER: <line>` |
 | greptile reviewer | claude | opus | high | mission worktree | PR comments via `gh` + code | body `GREPTILE_OK: <score>` or `NEEDS_USER: <score> — <line>` |
 | precheck | claude | opus | medium | mission worktree | ticket + the app (/autogate --no-save-tests) | body `SKIPPED: no app code` or `GATE: <word> — <line>` (`--report-path` report.html) |
@@ -33,6 +33,8 @@ must be able to type into a brainstorm senior's terminal, and only Orca workers 
 | orderer (epic) | claude | opus | medium | `path:<repo>` | epic.md + relations.json + each child's plan | `--report-path` order.json (writes order.html), body `ORDER: <n> waits` |
 | plan re-check (epic) | claude | opus | medium | mission worktree | spec + plan + the merges it waited for | body `PLAN_OK`, `PLAN_UPDATED` + `tasks:` line, `SPEC_STALE: <line>` or `FAILED: <line>` |
 | qa draft | claude | opus | medium | mission worktree | ticket, PR, diff | body `PUBLISHED: <url>` (page published, ticket comment posted) or `CONFIRM: <n>` (not published); `--report-path` the page |
+| advisor (autopilot) | claude | claude-fable-5-2 | medium | `path:<repo>` (`--keep-open`, reused via `--terminal`) | mission/epic, spec, plan, detail page, `advisor-log.md` | body `DECISION: <option or answer>` or `ESCALATE_HUMAN: <reason>`; `--report-path` decision note |
+| discuss (inbox Q&A) | claude | opus | medium | worktree or `path:<repo>` (`--keep-open`, reused via `--terminal`) | detail page, spec, diff, inbox thread | body `REPLIED: <summary>`; `--report-path` reply text |
 
 Task-spec templates: `references/roles.md`. Fill every `{placeholder}`; a worker sees only
 its spec.
@@ -148,7 +150,10 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
       reviewer now; else arm `mission_ops.py greptile-delay` with `--seconds` = the time left.
       Stage `pr` or `ready` → arm `mission_ops.py merge-watch`. Every epic `state.py epic list` shows as
       `building` → Epics E4; as `planning` → E2's `epic status` check; as `ordering` → `worker-show --dispatch <last order.dispatches id>`:
-      still running → wait; ended with no `order.settled` entry → E3's failure rule. Stage `merged` → no watcher: a qa draft,
+      still running → wait; ended with no `order.settled` entry → E3's failure rule. For every open
+      mission or epic with an unsettled `advisor.dispatches` entry → `worker-show`: still running →
+      wait; ended with no `worker_done` → fall back to human `state.py escalate`. For any epic with
+      no live advisor and non-empty `advisor.queue` → pop and dispatch the next queued stop. Stage `merged` → no watcher: a qa draft,
       precheck or owner page worker still active → wait for it (Waiting); none active → run Finish.
    8. `state.py heartbeat --terminal $ORCA_TERMINAL_HANDLE`, then one wake (Waiting, steps 1 to
       3): mail that came while no coordinator ran is taken now, because no Orca notice comes
@@ -195,7 +200,10 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
      path, set `attention=null`, and close the senior's terminal (release, then `terminal close`
      on `retained`).
    Either way: `mode=plan` and the spec is outside `<prep_dir>` → Plan mode, Switch.
-4. **Plan.** Start the planner with the spec path and plan destination (`mode=plan`: roles.md
+4. **Plan.** Before starting the planner, run `mission_ops.py spec-check <repo-basename> <id>`
+   (records Intent Contract status; if `high_risk_assumptions > 0`, add `events+="spec has <n> high-risk assumptions"`
+   so the reviewer and owner see it) and `mission_ops.py lessons <repo-basename> <id>` →
+   `<files>/factory-lessons.md` (`{lessons_path}`). Start the planner with the spec path, `{lessons_path}`, and plan destination (`mode=plan`: roles.md
    "planner (plan only)", destination `<repo>/<prep_dir>/plan.html`, and `stages.plan.plan_only_ran=true` in the `set` that records the receipt), and end the turn. On `worker_done` parse
    the body line into `stages.plan.tasks`, `stages.plan.parallel`; if `spec-is-plan: yes`, the plan
    path is the spec path. Release the planner. Then `state.py show` the mission: `mode=plan` →
@@ -231,8 +239,9 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
    id>"` (the id it prints). Parallel implementers share this one item (one station): a second
    failure while it is still open prints the same id. When the user's word clears `attention`, run `state.py
    escalate-close <repo-basename> <id> --item <item id> --reason '<why>'` (Waiting: `--item`).
-7. **Review.** When `done == tasks`, start the reviewer in the worktree (round 1; report
-   `review.md`), `stages.review.rounds=1`, end the turn. Act on the first word of its body:
+7. **Review.** When `done == tasks`, run `mission_ops.py diff-check <repo-basename> <id>` →
+   `<files>/diff-check.md` (`{diff_check_path}`; static audit of debug artifacts, workflow leaks, test coverage, and AC traceability — non-zero exit does not block review, pass `{diff_check_path}` so the reviewer sees every finding). Then start the reviewer in the worktree (round 1; report
+   `review.md`, `{diff_check_path}`), `stages.review.rounds=1`, end the turn. Act on the first word of its body:
    - `APPROVED` → release the reviewer, `stages.review.status=done`, go to step 8 (a PR that is already
      open: the return path of step 8c). The reviewer
      has written `pr-body.md`; you pass its path on, you do not read it.
@@ -372,7 +381,7 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
    2. `stage=build stages.build.status=active note="back to build: <gate> #<n>"`
       `events+="back to build: <gate> #<n>"`, `attention=null`.
    3. Start a fix-round implementer (roles.md "implementer (fix round)", `--worktree name:<id> --agent claude
-      --model opus --effort low`, `{review_path}` = the fix request, `{decisions}` = their text or empty,
+      --model opus --effort high`, `{review_path}` = the fix request, `{decisions}` = their text or empty,
       `{round}` = n). End the turn.
    On its `succeeded`: release it, `stages.build.status=done`, then step 7 (the reviewer runs again, all
    earlier reports and fix requests listed as previous reports). After the reviewer's `APPROVED`: no PR yet
@@ -599,10 +608,49 @@ re-check" (roles.md, `--worktree name:<id>`; `{merged}` one line per awaited mis
 **E6. End.** After E4 in Finish or Abort of a child of an epic that is not `aborted`: `state.py epic
 status` prints `all-closed merged=<n>`: `n` ≥ 1 → `epic set ... status=done events+="all children
 closed"`, epic ticket by Finish step 2's rule (In Progress → Dev Complete), a notice; `n` = 0 →
-`epic set ... status=aborted`, the ticket stays, a notice. "Stop <epic>" from the user →
-`epic set ... status=aborted` FIRST, then Abort (step 10) every open child and stop the orderer if
-it runs; the ticket stays. Aborting one child of a `planning` epic → E2's `epic status` check
+`epic set ... status=aborted`, the ticket stays, a notice. Close `epic.advisor.terminal` if set. "Stop <epic>" from the user →
+`epic set ... status=aborted` FIRST, then Abort (step 10) every open child, stop the orderer if
+it runs, and close `epic.advisor.terminal` if set; the ticket stays. Aborting one child of a `planning` epic → E2's `epic status` check
 (the order may now run).
+
+## Auto-pilot (Advisor)
+
+Design: `docs/superpowers/specs/2026-12-10-scheduled-start-and-autopilot-advisor-design.md`. Opt-in
+per mission or epic from the Factory Inbox (`autopilot: true` in the launch or schedule ask; pass
+`--autopilot` to `state.py new` or `state.py epic new`; epic children inherit the epic's flag).
+Mid-flight toggle ask (`Set autopilot on|off for mission|epic <slug>/<id>`): update `autopilot`
+with `state.py set` (for an epic, also update all its open children) and reply.
+
+- **Interception (all stations):** Whenever a mission with `autopilot=true` reaches any stop that
+  would call `state.py escalate` (`validate`, `implementer_failed`, `review`, `greptile`,
+  `precheck`, `ui_review`, `risk_gate`, `recheck`, `epic_wait`, `qa_confirm`, `escalation`,
+  `question`):
+  1. Check loop caps: `state.py count <slug> <id> advisor_station:<station>` (limit 2) and
+     `state.py count <slug> <id> advisor_total` (limit 8). Either exits 5 → fall back to normal
+     human `state.py escalate` + notice `"autopilot loop cap reached at <station>"`.
+  2. Resolve the Advisor owner: the epic (if `m.epic` is set) or the mission (if standalone).
+     If the epic's Advisor already has an unsettled dispatch in `advisor.dispatches`, append the
+     stop `{slug, id, station, question, options, detail_path}` to `epic.advisor.queue` and wait.
+  3. **Lazy spawn / reuse:** If `advisor.terminal` is empty, start `roles.md` "advisor" with
+     `--worktree path:<repo> --agent claude --model claude-fable-5-2 --effort medium --keep-open
+     --run <shared>`, rename it `advisor <id-or-eid>`, and record `advisor.terminal=<handle>`.
+     Otherwise reuse it with `--terminal <advisor.terminal> --run <shared>` (omit `--agent`,
+     `--model`, `--effort`, `--worktree`); if the terminal is gone, clear `advisor.terminal` and
+     spawn a fresh one. Record `advisor.dispatches+=<dispatchId>` and a lane `advisor <station>`.
+- **Verdict (`worker_done`):** Settle `advisor.settled+=<dispatchId>`. Do **not** close the
+  Advisor terminal (keep it open for reuse until Finish/Abort or Epic E6). Act on the first word:
+  - `DECISION: <text>` → append one summary line to `advisor-log.md` (`state.py file append`),
+    write a closed audit item (`state.py escalate <slug> <id> --station <station> --question ...
+    --detail <decision_path> --resolved-by advisor --decision '<text>'`), log
+    `events+="advisor (<station>): <text>"`, and execute the exact branch as if Phuc answered
+    `<text>`. (At `risk_gate`, `I will merge` clears the stop into Phuc's merge queue; you never merge.)
+  - `ESCALATE_HUMAN: <reason>` → fall back to normal human `state.py escalate`, prefixing the
+    question with `[Advisor escalated: <reason>]` and noting the decision file in `events+=`.
+  - `failed` or missing verdict word → mark lane failed, post a notice, fall back to human `state.py escalate`.
+  - If epic and `epic.advisor.queue` is non-empty, pop and dispatch the next queued stop.
+- **Teardown:** On standalone mission Finish (step 9) or Abort (step 10), if `advisor.terminal` is
+  set, release any live advisor dispatch and run `orca terminal close --terminal <handle> --json`.
+  For an epic, teardown happens at E6 End / Stop epic.
 
 ## Waiting
 
@@ -652,7 +700,8 @@ batch or a `scan` row) carries `id`, `sequence`, `type`, `from_handle` and `payl
      (Outside asks); any other type → notice, no action.
    - `dispatchId` → `state.py owner <dispatchId>`: exit 0 `… live` → act on that mission as
      the Loop says; exit 0 `… settled` → a re-sent message, no action; `… epic-live` → the
-     epic's orderer (Epics E3); `… epic-settled` → no action; exit 3 (no owner), 4
+     epic's orderer (Epics E3); `… epic-settled` → no action; `… advisor-live` / `… epic-advisor-live` →
+     Auto-pilot (Advisor); `… advisor-settled` / `… epic-advisor-settled` → no action; exit 3 (no owner), 4
      or any other code → notice with the message type, Dispatch id and task title, no action.
      A late message from a worker of a done or aborted mission never gets the user's
      authority.
@@ -721,9 +770,26 @@ and do what it asks, as if the user typed it, then `orca orchestration reply --i
   or decline, implementer `failed`, `escalation`, an existing plan-mode folder, or Abort. Act on
   it exactly as on the user's chat reply. An ask is also the user's approval for a push, a PR
   and a Linear or GitHub call, the same way "run this mission" is.
+- **Inbox discussions.** An ask whose subject starts with `Discuss ` and whose body starts with
+  `Discuss inbox item: <item id>` is a multi-turn follow-up on an open stop. Do **not** close the
+  inbox item, do **not** clear `attention`, and do **not** advance the mission stage.
+  1. Reply immediately to the ask (`discussing <item id>`) and `handled answer`.
+  2. Start or reuse the mission's read-only `discuss` worker (`roles.md "discuss"`, `--keep-open`;
+     reuse `discuss.terminal` via `--terminal <handle>` if still live, else spawn fresh in the
+     worktree or `path:<repo>` and record `discuss.terminal=<handle>`). Pass `{reply_path}` =
+     `<files>/discuss-reply-<n>.md`, `{detail_path}`, `{thread}`, and `{user_message}`. Record
+     `dispatches+=<dispatchId>` and a lane `discuss <station>`.
+  3. On its `worker_done` (body starts `REPLIED:`): settle `settled+=<dispatchId>`, keep the
+     `discuss` terminal open for follow-up turns (close it on Finish or Abort), and write the reply
+     straight into the inbox item so SSE pushes it live to the user's card:
+     `python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py escalate-reply <item id> --role agent --file <reply_path>`,
+     plus `events+="discussed <station>"`. On `failed`: run `escalate-reply <item id> --role agent
+     --text 'Could not answer: <error line>'`.
 - **Inbox answers.** An ask whose subject starts with `Inbox ` comes from the factory inbox
   page. Its body starts with the line `Inbox item: <item id>`, then names the mission, the
-  station and the user's decision. **Already decided guard**, before any action: `state.py show`
+  station and the user's decision (plus any `Discussion thread before final decision:` block —
+  pass that thread context into `--user-text` when dispatching a fix round so the implementer
+  follows what was agreed). **Already decided guard**, before any action: `state.py show`
   the mission. Act only when the mission still has `attention` set AND the latest `events`
   entry of the form `inbox item <id>` names this same item id. Otherwise (attention cleared, a
   newer item, the mission done or aborted, or no item id in the body) do nothing and reply

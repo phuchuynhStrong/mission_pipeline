@@ -8,12 +8,16 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
-import { getItem, listItems, claimAnswer, recordDelivery, closeItem } from './lib/items.mjs';
-import { deliver } from './lib/deliver.mjs';
-import { overview, defaultWorkerList } from './lib/overview.mjs';
+import { getItem, listItems, claimAnswer, recordDelivery, closeItem, appendDiscuss, recordDiscussDelivery } from './lib/items.mjs';
+import { deliver, deliverDiscuss } from './lib/deliver.mjs';
+import { overview, defaultWorkerList, clearNotice } from './lib/overview.mjs';
 import { missionDetail } from './lib/mission.mjs';
 import { epicDetail } from './lib/epic.mjs';
 import { health, setMetric, listProposals, decideProposal, evalsDir } from './lib/health.mjs';
+import {
+  createSchedule, claimStartNow, recordScheduleDelivery, cancelSchedule, updateSchedule,
+  launchBody, sendOutsideAsk, defaultRepoList,
+} from './lib/schedules.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const INDEX_HTML = path.join(HERE, 'public', 'index.html');
@@ -124,24 +128,27 @@ async function realOrNull(p) {
   }
 }
 
-// Allowed roots for an item's detail file: <home>/files, ~/brain, and the mission worktree
-// (stages.worktree.path in the mission file) when it is under ~/orca/workspaces.
-async function allowedRoots(home, item) {
+// Allowed roots for a mission's files/artifacts: <home>/files, ~/brain, the mission repo,
+// and the mission worktree (when under ~/orca/workspaces).
+async function allowedMissionRoots(home, slug, mid) {
   const roots = [path.join(home, 'files'), path.join(os.homedir(), 'brain')];
-  const slug = item.mission?.repo_slug;
-  const mid = item.mission?.id;
   const safe = (s) => typeof s === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(s) && !s.includes('..');
   if (safe(slug) && safe(mid)) {
     try {
       const m = JSON.parse(await fsp.readFile(path.join(home, slug, mid + '.json'), 'utf8'));
       const wt = m?.stages?.worktree?.path;
+      const repo = m?.repo;
       if (typeof wt === 'string' && wt) {
         const realWt = await realOrNull(wt);
         const realWs = await realOrNull(path.join(os.homedir(), 'orca', 'workspaces'));
         if (realWt && realWs && isInside(realWt, realWs) && realWt !== realWs) roots.push(realWt);
       }
+      if (typeof repo === 'string' && repo) {
+        const realRepo = await realOrNull(repo);
+        if (realRepo) roots.push(realRepo);
+      }
     } catch {
-      // no mission file: no worktree root
+      // no mission file
     }
   }
   const out = [];
@@ -150,6 +157,10 @@ async function allowedRoots(home, item) {
     if (real) out.push(real);
   }
   return out;
+}
+
+async function allowedRoots(home, item) {
+  return allowedMissionRoots(home, item.mission?.repo_slug, item.mission?.id);
 }
 
 // Items left in "sending" by a server that stopped mid-send.
@@ -171,12 +182,20 @@ export async function recoverStuck({ now = Date.now() } = {}) {
 
 // senderHandle: the Orca terminal outside_ask sends go out from; empty means those sends fail at once.
 export async function createServer({ home = defaultHome(), deliverRun, workerList = defaultWorkerList,
-  senderHandle = process.env.ORCA_TERMINAL_HANDLE, evals = evalsDir() } = {}) {
+  repoList = defaultRepoList, senderHandle = process.env.ORCA_TERMINAL_HANDLE, evals = evalsDir() } = {}) {
   const hasSender = typeof senderHandle === 'string' && senderHandle.trim() !== '';
   home = path.resolve(home);
   // lib/items.mjs reads PIPELINE_HOME from the environment on every call.
   process.env.PIPELINE_HOME = home;
   await fsp.mkdir(home, { recursive: true });
+  if (hasSender) {
+    try {
+      await fsp.writeFile(path.join(home, 'inbox-terminal.json'),
+        JSON.stringify({ terminal: senderHandle.trim(), updated: new Date().toISOString() }, null, 2) + '\n', 'utf8');
+    } catch {
+      // non-fatal
+    }
+  }
   const token = await ensureToken(home);
   const recovered = await recoverStuck();
 
@@ -231,6 +250,29 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
       if (err?.code === 'NOT_CLOSABLE') return sendJson(res, 409, { reason: 'not_closable', item: err.item });
       throw err;
     }
+  }
+
+  async function handleDiscuss(id, req, res) {
+    const body = await readBody(req);
+    const text = typeof body.text === 'string' ? body.text.trim() : '';
+    if (!text) return sendJson(res, 400, { error: 'empty_text' });
+    const app = await appendDiscuss(id, text);
+    if (!app.ok) {
+      if (app.reason === 'not_found') return sendJson(res, 404, { error: 'not_found' });
+      return sendJson(res, 409, { reason: app.reason, item: app.item || await getItem(id) });
+    }
+    let result;
+    if (!hasSender) {
+      result = { ok: false, message_id: null, error: NO_SENDER_ERROR };
+    } else {
+      try {
+        result = await deliverDiscuss(app.item, text, deliverOpts);
+      } catch (err) {
+        result = { ok: false, message_id: null, error: String(err?.message || err) };
+      }
+    }
+    const item = await recordDiscussDelivery(id, app.message.id, result);
+    return sendJson(res, 200, { item, message: app.message });
   }
 
   async function handleDetail(id, res) {
@@ -307,10 +349,168 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
     if (method === 'GET' && p === '/api/state') {
       return sendJson(res, 200, await overview({ workerList, listItems, home }));
     }
+    if (method === 'GET' && p === '/api/repos') {
+      try {
+        return sendJson(res, 200, { repos: await repoList() });
+      } catch (err) {
+        return sendJson(res, 502, { error: String(err?.message || err) });
+      }
+    }
+    if (method === 'POST' && p === '/api/launch') {
+      const body = await readBody(req);
+      const ticket = typeof body.ticket === 'string' ? body.ticket.trim() : '';
+      const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+      const repo = typeof body.repo === 'string' ? body.repo.trim() : '';
+      const base_branch = typeof body.base_branch === 'string' ? body.base_branch.trim() : '';
+      const autopilot = body.autopilot === true;
+      const mode = ['normal', 'plan', 'brainstorm'].includes(body.mode) ? body.mode : 'normal';
+      const start_at = typeof body.start_at === 'string' && body.start_at.trim() ? body.start_at.trim() : null;
+      if (!ticket && !prompt) return sendJson(res, 400, { error: 'ticket_or_prompt_required' });
+      if (!repo) return sendJson(res, 400, { error: 'repo_required' });
+      if (start_at) {
+        const ms = Date.parse(start_at);
+        if (Number.isNaN(ms)) return sendJson(res, 400, { error: 'bad_start_at' });
+        const schedule = await createSchedule({ home, ticket, prompt, repo, base_branch, start_at, autopilot, mode });
+        return sendJson(res, 200, { ok: true, mode: 'scheduled', schedule });
+      }
+      if (!hasSender) return sendJson(res, 409, { error: NO_SENDER_ERROR });
+      const label = ticket || prompt.slice(0, 40);
+      const result = await sendOutsideAsk({
+        home,
+        subject: 'Launch ' + label,
+        body: launchBody({ ticket, prompt, repo, base_branch, autopilot, mode }),
+        ...deliverOpts,
+      });
+      if (!result.ok) return sendJson(res, 502, { ok: false, error: result.error });
+      return sendJson(res, 200, { ok: true, mode: 'now', message_id: result.message_id });
+    }
+    const nc = /^\/api\/notices\/([^/]+)\/clear$/.exec(p);
+    if (nc) {
+      if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+      let nid;
+      try {
+        nid = decodeURIComponent(nc[1]);
+      } catch {
+        return sendJson(res, 404, { error: 'not_found' });
+      }
+      try {
+        return sendJson(res, 200, await clearNotice(home, nid));
+      } catch (err) {
+        if (err?.code === 'NOT_FOUND') return sendJson(res, 404, { error: 'not_found' });
+        if (err?.code === 'BAD_VALUE') return sendJson(res, 400, { error: String(err.message) });
+        throw err;
+      }
+    }
+    const sc = /^\/api\/schedules\/([^/]+)\/(start-now|cancel|update)$/.exec(p);
+    if (sc) {
+      if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+      let sid;
+      try {
+        sid = decodeURIComponent(sc[1]);
+      } catch {
+        return sendJson(res, 404, { error: 'not_found' });
+      }
+      try {
+        if (sc[2] === 'start-now') {
+          if (!hasSender) return sendJson(res, 409, { error: NO_SENDER_ERROR });
+          const claim = await claimStartNow(sid, { home });
+          if (!claim.ok) {
+            if (claim.reason === 'not_found') return sendJson(res, 404, { error: 'not_found' });
+            return sendJson(res, 409, { reason: claim.reason, schedule: claim.schedule });
+          }
+          const s = claim.schedule;
+          const label = s.ticket || s.prompt.slice(0, 40) || s.id;
+          const result = await sendOutsideAsk({
+            home,
+            subject: 'Scheduled start ' + label,
+            body: launchBody(s),
+            ...deliverOpts,
+          });
+          const schedule = await recordScheduleDelivery(sid, result, { home });
+          return sendJson(res, result.ok ? 200 : 502, { ok: result.ok, schedule, error: result.error });
+        }
+        if (sc[2] === 'cancel') {
+          return sendJson(res, 200, { schedule: await cancelSchedule(sid, { home }) });
+        }
+        if (sc[2] === 'update') {
+          const body = await readBody(req);
+          return sendJson(res, 200, { schedule: await updateSchedule(sid, body, { home }) });
+        }
+      } catch (err) {
+        if (err?.code === 'NOT_FOUND') return sendJson(res, 404, { error: 'not_found' });
+        if (err?.code === 'BAD_VALUE') return sendJson(res, 400, { error: String(err.message) });
+        if (err?.code === 'CONFLICT') return sendJson(res, 409, { reason: 'conflict', schedule: err.schedule });
+        if (err?.code === 'LOCKED') return sendJson(res, 409, { reason: 'locked' });
+        throw err;
+      }
+    }
+    const ap = /^\/api\/(missions|epics)\/([^/]+)\/([^/]+)\/autopilot$/.exec(p);
+    if (ap) {
+      if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+      const body = await readBody(req);
+      if (typeof body.autopilot !== 'boolean') return sendJson(res, 400, { error: 'autopilot_boolean_required' });
+      if (!hasSender) return sendJson(res, 409, { error: NO_SENDER_ERROR });
+      let slug, tid;
+      try {
+        slug = decodeURIComponent(ap[2]);
+        tid = decodeURIComponent(ap[3]);
+      } catch {
+        return sendJson(res, 404, { error: 'not_found' });
+      }
+      const kind = ap[1] === 'epics' ? 'epic' : 'mission';
+      const flag = body.autopilot ? 'on' : 'off';
+      const result = await sendOutsideAsk({
+        home,
+        subject: `Autopilot ${flag} ${kind} ${tid}`,
+        body: `Set autopilot ${flag} for ${kind} ${slug}/${tid}`,
+        ...deliverOpts,
+      });
+      if (!result.ok) return sendJson(res, 502, { ok: false, error: result.error });
+      return sendJson(res, 200, { ok: true, message_id: result.message_id, autopilot: body.autopilot });
+    }
     if (method === 'GET' && p === '/api/events') return handleEvents(req, res);
 
     if (method === 'GET' && p === '/api/health') return sendJson(res, 200, await health({ home, evals }));
     if (method === 'GET' && p === '/api/proposals') return sendJson(res, 200, { proposals: await listProposals(home) });
+    const pd = /^\/api\/proposals\/([^/]+)\/diff$/.exec(p);
+    if (pd) {
+      if (method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' });
+      let pid;
+      try {
+        pid = decodeURIComponent(pd[1]);
+      } catch {
+        return sendJson(res, 404, { error: 'not_found' });
+      }
+      const prop = (await listProposals(home)).find((x) => x.id === pid);
+      if (!prop) return sendJson(res, 404, { error: 'not_found' });
+      if (typeof prop.diff_path !== 'string' || !prop.diff_path) return sendJson(res, 404, { error: 'no_diff' });
+      const real = await realOrNull(prop.diff_path);
+      if (!real) return sendJson(res, 404, { error: 'diff_missing' });
+      const roots = [];
+      for (const r of [path.join(home, 'files'), path.join(os.homedir(), 'brain')]) {
+        const rr = await realOrNull(r);
+        if (rr) roots.push(rr);
+      }
+      if (!roots.some((r) => isInside(real, r))) return sendJson(res, 403, { error: 'forbidden_path' });
+      let data;
+      try {
+        const st = await fsp.stat(real);
+        if (!st.isFile() || st.size > 2 * 1024 * 1024) return sendJson(res, 404, { error: 'diff_missing' });
+        data = await fsp.readFile(real);
+      } catch {
+        return sendJson(res, 404, { error: 'diff_missing' });
+      }
+      const html = /\.html?$/i.test(real);
+      res.writeHead(200, {
+        'content-type': (html ? 'text/html' : 'text/plain') + '; charset=utf-8',
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': DETAIL_CSP,
+        'referrer-policy': 'no-referrer',
+      });
+      return res.end(data);
+    }
+
     const ph = /^\/api\/(metrics|proposals)\/([^/]+)\/(set|decide)$/.exec(p);
     if (ph) {
       if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
@@ -339,6 +539,45 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
       return sendJson(res, 404, { error: 'not_found' });
     }
 
+    const ma = /^\/api\/missions\/([^/]+)\/([^/]+)\/artifact$/.exec(p);
+    if (ma) {
+      if (method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' });
+      let slug, mid;
+      try {
+        slug = decodeURIComponent(ma[1]);
+        mid = decodeURIComponent(ma[2]);
+      } catch {
+        return sendJson(res, 404, { error: 'not_found' });
+      }
+      const d = await missionDetail(slug, mid, { home, listItems });
+      if (!d) return sendJson(res, 404, { error: 'not_found' });
+      const idx = Number(url.searchParams.get('idx'));
+      if (!Number.isInteger(idx) || idx < 0 || idx >= d.artifacts.length) return sendJson(res, 404, { error: 'no_artifact' });
+      const art = d.artifacts[idx];
+      if (!art || art.kind !== 'path' || !art.previewable) return sendJson(res, 404, { error: 'not_previewable' });
+      const real = await realOrNull(art.value);
+      if (!real) return sendJson(res, 404, { error: 'artifact_missing' });
+      const roots = await allowedMissionRoots(home, slug, mid);
+      if (!roots.some((r) => isInside(real, r))) return sendJson(res, 403, { error: 'forbidden_path' });
+      let data;
+      try {
+        const st = await fsp.stat(real);
+        if (!st.isFile() || st.size > 2 * 1024 * 1024) return sendJson(res, 404, { error: 'artifact_missing' });
+        data = await fsp.readFile(real);
+      } catch {
+        return sendJson(res, 404, { error: 'artifact_missing' });
+      }
+      const html = /\.html?$/i.test(real);
+      res.writeHead(200, {
+        'content-type': (html ? 'text/html' : 'text/plain') + '; charset=utf-8',
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': DETAIL_CSP,
+        'referrer-policy': 'no-referrer',
+      });
+      return res.end(data);
+    }
+
     const mm = /^\/api\/missions\/([^/]+)\/([^/]+)$/.exec(p);
     if (mm) {
       if (method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' });
@@ -351,6 +590,45 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
       }
       const d = await missionDetail(slug, mid, { home, listItems });
       return d ? sendJson(res, 200, d) : sendJson(res, 404, { error: 'not_found' });
+    }
+
+    const ea = /^\/api\/epics\/([^/]+)\/([^/]+)\/artifact$/.exec(p);
+    if (ea) {
+      if (method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' });
+      let slug, eid;
+      try {
+        slug = decodeURIComponent(ea[1]);
+        eid = decodeURIComponent(ea[2]);
+      } catch {
+        return sendJson(res, 404, { error: 'not_found' });
+      }
+      const d = await epicDetail(slug, eid, { home });
+      if (!d) return sendJson(res, 404, { error: 'not_found' });
+      const idx = Number(url.searchParams.get('idx'));
+      if (!Number.isInteger(idx) || idx < 0 || idx >= d.artifacts.length) return sendJson(res, 404, { error: 'no_artifact' });
+      const art = d.artifacts[idx];
+      if (!art || art.kind !== 'path' || !art.previewable) return sendJson(res, 404, { error: 'not_previewable' });
+      const real = await realOrNull(art.value);
+      if (!real) return sendJson(res, 404, { error: 'artifact_missing' });
+      const filesRoot = await realOrNull(path.join(home, 'files'));
+      if (!filesRoot || !isInside(real, filesRoot)) return sendJson(res, 403, { error: 'forbidden_path' });
+      let data;
+      try {
+        const st = await fsp.stat(real);
+        if (!st.isFile() || st.size > 2 * 1024 * 1024) return sendJson(res, 404, { error: 'artifact_missing' });
+        data = await fsp.readFile(real);
+      } catch {
+        return sendJson(res, 404, { error: 'artifact_missing' });
+      }
+      const html = /\.html?$/i.test(real);
+      res.writeHead(200, {
+        'content-type': (html ? 'text/html' : 'text/plain') + '; charset=utf-8',
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': DETAIL_CSP,
+        'referrer-policy': 'no-referrer',
+      });
+      return res.end(data);
     }
 
     const em = /^\/api\/epics\/([^/]+)\/([^/]+)$/.exec(p);
@@ -367,7 +645,7 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
       return d ? sendJson(res, 200, d) : sendJson(res, 404, { error: 'not_found' });
     }
 
-    const m = /^\/api\/items\/([^/]+)\/(answer|close|detail)$/.exec(p);
+    const m = /^\/api\/items\/([^/]+)\/(answer|close|detail|discuss)$/.exec(p);
     if (m) {
       let id;
       try {
@@ -376,6 +654,7 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
         return sendJson(res, 404, { error: 'not_found' });
       }
       if (method === 'POST' && m[2] === 'answer') return handleAnswer(id, req, res);
+      if (method === 'POST' && m[2] === 'discuss') return handleDiscuss(id, req, res);
       if (method === 'POST' && m[2] === 'close') return handleClose(id, req, res);
       if (method === 'GET' && m[2] === 'detail') return handleDetail(id, res);
       return sendJson(res, 405, { error: 'method_not_allowed' });

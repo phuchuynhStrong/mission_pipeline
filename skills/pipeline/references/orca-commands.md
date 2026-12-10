@@ -76,6 +76,14 @@ orca orchestration worker-start --spec "..." --task-title "qa draft <id>" \
 orca orchestration worker-start --spec "..." --task-title "greptile <id> PR <n>" \
   --worktree name:<id> --agent claude --model opus --effort high --run <shared> --json
 
+# advisor (auto-pilot; one terminal per mission or epic, lazy spawn + reuse)
+orca orchestration worker-start --spec-file <path> --task-title "advisor <id-or-eid> #<n>" \
+  --worktree path:<repo> --agent claude --model claude-fable-5-2 --effort medium --keep-open --run <shared> --json
+orca orchestration worker-start --spec-file <path> --task-title "advisor <id-or-eid> #<n>" \
+  --terminal <advisor_handle> --run <shared> --json                                       # reuse for subsequent keypoints
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py escalate <slug> <id> --station <S> --question '<Q>' \
+  --detail <decision_path> --resolved-by advisor --decision '<text>'                       # closed audit item for Factory Inbox
+
 # wake (on every Orca notice and at the end of Binding; never a waiting check, see SKILL.md Waiting), answer, settle
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/coord.py take --run <shared> --out <scratchpad>/pipeline/inbox.json   # heartbeat, then check --run --full --json (no --wait); non-zero: nothing written
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/coord.py scan --run <shared>      # after every take: inbox --limit 100 --full --json -> unanswered rows above the floor; exit 5 = window short

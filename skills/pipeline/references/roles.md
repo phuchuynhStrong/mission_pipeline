@@ -44,17 +44,20 @@ Reads the ticket before any design work. Two verdicts, nothing else:
 
 | First word of the body | Meaning | Coordinator does |
 |---|---|---|
-| `CLEAR` | the ticket and the readings answer the 4 questions | starts "senior (auto)" |
+| `CLEAR` | the ticket and the readings answer the 5 questions | starts "senior (auto)" |
 | `UNCLEAR:` | at least one question has no answer in the ticket or the readings | stops; one factory inbox item with the questions page |
 
 ```
 Target: {repo}, current worktree. Mission text: {mission_path}. Readings: {readings_paths}.
-Change: decide if the ticket is clear enough to design without the user. Answer 4 questions,
+Change: decide if the ticket is clear enough to design without the user. Answer 5 questions,
 each from the mission text or a reading (cite the file and line), never from a guess:
   Q1 What changes: what the user sees or what the code does differently after the work.
   Q2 Expected result: a worked example, a rule, or a check that says when the work is right.
   Q3 Scope: which app (Field App 1.0 technicians, Field App 2.0, web, backend) and which area.
   Q4 Agreement: the ticket and the current code or design do not contradict each other.
+  Q5 States, modes and sibling parity: every mode, filter, group-by, toggle, empty/loading/error
+     state, permission role, and sibling screen affected by this change is clear or covered by
+     an existing pattern in the readings.
 Write {validate_path}: one section per question with "Answered: <answer> (source)" or
 "Missing: <what is missing>". A question the readings answer counts as answered.
 Verdict UNCLEAR only when a question is Missing; a small gap that a reasonable default fills
@@ -76,18 +79,27 @@ The default spec writer. Nobody types in this terminal.
 ```
 Target: {repo}, current worktree. Mission text: {mission_path}. Readings: {readings_paths}.
 Validation: {validate_path}. User answers: {answers_path} (empty when the ticket was clear).
-Change: design the solution alone and write the spec to {spec_path} (sections: Goal, Scope and
-non-goals, Current behaviour with citations, Design, Data contract, UI, Edge cases, Test list,
-Assumptions). Where the ticket, the readings and the user answers leave a choice open, pick the
-option a technician using the app would expect, then the smaller code change, and record it
-under Assumptions as one numbered line: "A<n>. <choice> — why: <reason> — source: <ticket,
-reading path:line, user answer, or INFERRED>". Every behaviour the user sees that the ticket
-does not state is an assumption. A default named in {validate_path} is the validator's choice,
-not the user's: cite it as "source: validate.md default", never as a user answer. Only
-{answers_path} holds the user's words. Do not ask anyone; there is no user in this terminal.
+Change: design the solution alone and write the spec to {spec_path} with these sections:
+Goal, Scope and non-goals, Acceptance criteria, Current behaviour with citations, Design,
+Data contract, UI, Edge cases, Test list, Assumptions.
+- Acceptance criteria: numbered traceable scenarios (`AC-1`, `AC-2`, ...) in Given / When / Then
+  form, covering the main path, every mode/toggle/filter combination, and error/empty/permission
+  states so nothing is silently omitted.
+- UI (when UI is touched): include a concise State & Mode Matrix (every group/filter/toggle/empty/
+  loading/error state) and an explicit Visual Hierarchy & Spacing spec (parent vs child indentation,
+  alignment, action placement, sibling-screen parity).
+- Assumptions: where the ticket, the readings and the user answers leave a choice open, pick the
+  option a technician using the app would expect, then the smaller code change, and record it
+  under Assumptions as one numbered line with a risk tag `[LOW]` (safe default) or `[HIGH]`
+  (changes visible behavior, layout, or business rule without ticket backing):
+  "A<n>. [LOW|HIGH] <choice> — why: <reason> — source: <ticket, reading path:line, user answer, or INFERRED>".
+  Every behaviour the user sees that the ticket does not state is an assumption. A default named
+  in {validate_path} is the validator's choice, not the user's: cite it as "source: validate.md
+  default", never as a user answer. Only {answers_path} holds the user's words. Do not ask anyone;
+  there is no user in this terminal.
 Ownership: only {spec_path}. No code changes.
-Observable acceptance: {spec_path} exists with an Assumptions section (write "none" when
-there are none), worker_done carries --report-path {spec_path} --outcome succeeded.
+Observable acceptance: {spec_path} exists with numbered AC-1..N and an Assumptions section (write
+"none" when there are none), worker_done carries --report-path {spec_path} --outcome succeeded.
 ```
 
 ## senior
@@ -115,13 +127,15 @@ carries --report-path {spec_path} --outcome succeeded.
 ## planner
 
 ```
-Target: {repo}, current worktree. Spec: {spec_path}.
-Change: if the spec already lists ordered tasks with file paths and acceptance per task, do not
-write a plan. Otherwise write a light plan to {plan_path}: file map, task boundaries, exact
-interfaces between tasks, task order, Review Focus (unspecified inputs likely to break), unit
-test list (no widget tests), and a spec-coverage check. Each task must name its files, what to
-change, and how to verify with `flutter analyze` and unit tests. Say whether tasks touch
-disjoint files (parallel-safe).
+Target: {repo}, current worktree. Spec: {spec_path}. Factory lessons: {lessons_path} (optional).
+Change: if the spec already lists ordered tasks with file paths, AC mapping and acceptance per
+task, do not write a plan. Otherwise read {lessons_path} (if present) so the plan avoids past
+gate-block mistakes in this repo, and write a light plan to {plan_path}: file map, task boundaries,
+exact interfaces between tasks, task order, AC-to-Task Traceability table (every `AC-N` in the spec
+mapped to its implementing task and unit test), Review Focus (unspecified inputs, mode combinations,
+and UI layout invariants likely to break), unit test list (no widget tests), and a spec-coverage
+check. Each task must name its files, what to change, which `AC-N` it satisfies, and how to verify
+with `flutter analyze` and unit tests. Say whether tasks touch disjoint files (parallel-safe).
 Ownership: only {plan_path}. No code changes.
 Observable acceptance: worker_done --outcome succeeded --report-path <plan or spec path>, and
 the FIRST line of its body is exactly:
@@ -158,15 +172,23 @@ tasks: <N>; parallel: <yes|no>; spec-is-plan: no
 
 ```
 Target: worktree {worktree_path}, branch {branch}. Plan: {plan_path}. Spec: {spec_path}.
-Change: implement Task {n} of the plan exactly as written. Generated *.g.dart files are
+Factory lessons: {lessons_path} (optional).
+Change: implement Task {n} of the plan cleanly and completely. Read {lessons_path} (if present)
+so you do not repeat recent gate-block mistakes in this repo. Generated *.g.dart files are
 gitignored: run build_runner in a package only when analyze reports missing generated code.
+Before committing, run a Pre-Commit Self-Audit on `git diff`:
+  1. Every `AC-N` assigned to Task {n} is implemented across all modes/states in the spec.
+  2. Edge cases: null/empty inputs, async cancellation/disposal, error paths, permission guards.
+  3. UI changes: parent/child indentation, alignment, spacing, and sibling-screen parity match the spec.
+  4. Hygiene: zero leftover debug prints, TODOs, dead code, or unintended edits outside Task {n}.
 Run `flutter analyze` on the touched package (filter with grep 'error •', never head). Add or
-update the unit tests the plan lists. Commit with message `#{TICKET} {type}({scope}): <what>`;
-one commit per task, no push. If the plan has a gap you cannot close without guessing, stop and
-send worker_done --outcome failed with the gap in the body.
+update unit tests that actually assert the decision/behavior (not tautologies) and verify they pass.
+Commit with message `#{TICKET} {type}({scope}): <what>`; one commit per task, no push. If the plan
+has a gap you cannot close without guessing, stop and send worker_done --outcome failed with the
+gap in the body.
 Ownership: only the files Task {n} names.
-Observable acceptance: analyzer shows no new errors, the task's tests pass, one commit exists,
-worker_done --outcome succeeded --files-modified <csv>.
+Observable acceptance: analyzer shows no new errors, the task's tests pass, self-audit clean, one
+commit exists, worker_done --outcome succeeded --files-modified <csv>.
 ```
 
 ## implementer (fix round)
@@ -204,17 +226,23 @@ The verdict word is the contract the coordinator acts on. Three verdicts, nothin
 
 ```
 Target: worktree {worktree_path}, branch {branch}, base {base_branch}. Spec: {spec_path}.
-Plan: {plan_path}. Mission text: {mission_path}. Previous review reports: {previous_reports}
-(empty on round 1).
-Change: review `git diff {base_branch}...HEAD` against the spec and the plan. Look for logic
+Plan: {plan_path}. Mission text: {mission_path}. Diff check: {diff_check_path} (optional).
+Previous review reports: {previous_reports} (empty on round 1).
+Change: review `git diff {base_branch}...HEAD` against the spec and the plan. Read {diff_check_path}
+(if present) and treat any static error (debug artifact, workflow leak) as FIX. Look for logic
 holes: wiring and ordering bugs, guard mismatches, stale state, edge cases outside the main
-path, spec items not implemented, tests that do not test the decision. Assumptions check (round 1, and
-again when the spec changed): for each line of the spec's Assumptions section, compare it with
-the mission text and mark it "asked for" (the ticket states it), "not mentioned" (the ticket is
-silent) or "against the ticket" (the ticket says otherwise). Put the table in {review_path}.
-"against the ticket" is a DECISION finding. "not mentioned" is LOW, unless it changes what the
-user sees in a way the ticket's own example contradicts (then DECISION). On a later round, first
-confirm every earlier finding is closed. Run `flutter analyze` and the plan's unit tests
+path, missing mode/state combinations, spec items not implemented, UI indentation/alignment
+regressions, and tests that do not test the decision.
+AC Traceability Check (round 1, and when spec changed): put a table in {review_path} listing every
+`AC-N` from the spec with code `path:line`, test `path:line`, and status (`PASS`, `MISSING`, or
+`GAP`). Any `MISSING` or `GAP` is a FIX finding.
+Assumptions check (round 1, and again when the spec changed): for each line of the spec's
+Assumptions section, compare it with the mission text and mark it "asked for" (the ticket states
+it), "not mentioned" (the ticket is silent) or "against the ticket" (the ticket says otherwise).
+Put the table in {review_path}. "against the ticket" is a DECISION finding. A `[HIGH]` assumption
+that is "not mentioned" and visibly changes user behavior is a DECISION finding; `[LOW]` "not
+mentioned" is LOW, unless it contradicts the ticket's example (then DECISION). On a later round,
+first confirm every earlier finding is closed. Run `flutter analyze` and the plan's unit tests
 yourself (generated *.g.dart files are gitignored; run build_runner in a package only when
 analyze reports missing generated code). Write findings to {review_path}; each finding has
 path:line and a severity: LOW (style, naming, a test that could be tighter, a doc line),
@@ -315,11 +343,16 @@ Spec: {spec_path}. Precheck report: {report_path} (its folder holds autogate.jso
 empty when there was no precheck). UI files: {ui_files}. Previous UI reviews: {previous_reports}.
 Change: load the field-ux-review skill (~/brain/skills/field-ux-review/SKILL.md) and follow it on the
 changed screens: the marked screenshots, `git diff {base_branch}...HEAD` of the UI files, the ticket
-and its design link, and the sibling screens the skill names. On a later round, first confirm every
-earlier finding is closed. Write the review to {ui_review_path}; each finding has the screen, the user
-it hurts and how, the evidence (screenshot or path:line), and a severity: LOW, FIX (a defect against
-the ticket, the design, the design system or the skill's rules; no decision needed) or DECISION (a
-taste or product call the ticket does not settle). Make no code changes.
+and its design link, and the sibling screens the skill names. Also verify the Visual Polish Rubric:
+  - Visual hierarchy & indentation (parent vs child items clearly distinguished, never flush by mistake).
+  - Spacing rhythm, alignment, and touch targets (minimum 44x44pt interactive targets on mobile).
+  - All interactive states: empty, loading, error, disabled, selected, and every group/filter mode.
+  - Text overflow, truncation, wrapping on narrow screens, and contrast in light and dark themes.
+  - Sibling-screen parity (consistent labels, icons, action placement, and visual patterns).
+On a later round, first confirm every earlier finding is closed. Write the review to {ui_review_path};
+each finding has the screen, the user it hurts and how, the evidence (screenshot or path:line), and a
+severity: LOW, FIX (a defect against the ticket, the design, the design system or the skill's rules; no
+decision needed) or DECISION (a taste or product call the ticket does not settle). Make no code changes.
 Ownership: only {ui_review_path}. No code changes, no commit, no comment anywhere.
 Observable acceptance, one of:
 - no finding, or only LOW: worker_done --outcome succeeded, body starts `APPROVED`, --report-path {ui_review_path}.
@@ -453,4 +486,62 @@ Observable acceptance, one of:
   `NEEDS_USER: <score> — <one line on what to fix>`, --report-path {greptile_path}; then print
   the page path in this terminal, ask which fixes to apply, and stay idle in this terminal so
   the user can read and discuss the findings here.
+```
+
+## advisor
+
+Auto-pilot keypoint advisor (design `2026-12-10-scheduled-start-and-autopilot-advisor-design.md`).
+Runs in a plain Claude terminal (`--agent claude --model claude-fable-5-2 --effort medium --keep-open`),
+reused via `--terminal <handle>` for every keypoint of the same mission or epic.
+
+```
+Target: {repo} (read-only advisor; make no code changes).
+Mission: {mission_path}. Epic: {epic_path} (empty if standalone).
+Spec: {spec_path}. Plan: {plan_path}. Prior advisor decisions: {advisor_log_path}.
+Keypoint station: {station}.
+Question: {question}
+Allowed options: {options}
+Detail file: {detail_path}
+Change: read {detail_path}, {mission_path}, and any needed spec, plan, or code files to make a
+grounded decision for this keypoint. Write a concise rationale (evidence, trade-offs, chosen
+action) to {decision_path}.
+When to decide (`DECISION:`): the evidence in the ticket, codebase, prior decisions, and detail
+page makes one option clearly right. Use one of the exact allowed option strings when options are
+given (or direct concise answers when answering `validate` questions or `qa_confirm` boxes).
+When to escalate (`ESCALATE_HUMAN:`):
+- `validate` UNCLEAR has genuine product/business ambiguity that cannot be inferred from the
+  codebase or epic context.
+- `risk_gate` is High with an unmitigated regression, security, or data-loss risk.
+- Choosing an option would change product scope or drop a failed dependency (`epic_wait`) without
+  clear evidence.
+Never fabricate user preferences or claim Phuc approved something. Make no code changes and do not
+push or merge.
+Ownership: only {decision_path}.
+Observable acceptance, one of:
+- worker_done --outcome succeeded --report-path {decision_path}, body starts `DECISION: <exact option or answer text>`
+- worker_done --outcome succeeded --report-path {decision_path}, body starts `ESCALATE_HUMAN: <one-line reason>`
+```
+
+## discuss
+
+Multi-turn Q&A assistant for an open Factory Inbox stop. Runs in a reusable read-only Claude
+terminal (`--agent claude --model opus --effort medium --keep-open`), reused via `--terminal <handle>`
+for follow-up turns on the same mission until Finish or Abort.
+
+```
+Target: {worktree_or_repo} (read-only discussion assistant; make no code changes).
+Mission: {mission_path}. Spec: {spec_path}. Plan: {plan_path}.
+Station: {station}. Detail file: {detail_path}.
+Original question: {question}
+Discussion thread so far:
+{thread}
+Latest user message: {user_message}
+Change: read {detail_path}, {spec_path}, and any relevant code or `git diff` in {worktree_or_repo}
+to answer the user's latest message directly and accurately. Cite exact `path:line` when referencing
+code or diffs. If the user is weighing options or asking for a fix proposal, give a concrete,
+grounded recommendation with clear trade-offs so they can either ask another follow-up or click a
+final decision. Write your reply (plain concise markdown, no workflow jargon) to {reply_path}.
+Ownership: only {reply_path}. No code changes, no push, no merge.
+Observable acceptance: {reply_path} exists; worker_done --outcome succeeded --report-path {reply_path},
+body starts `REPLIED: <one-line summary>`.
 ```

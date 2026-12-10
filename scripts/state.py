@@ -60,15 +60,17 @@ STAGES = ["read", "validate", "scope", "spec", "plan", "queue", "preflight", "wo
           "pr", "precheck", "ui_review", "handoff", "qa"]  # queue, recheck: epic children only (design 2026-12-10)
 # Stage statuses: pending active waiting_user done failed skipped. `skipped` = not part of this mission's flow.
 # Mission counters and their limits (design 5.8). `gate:<stage>:<round>` uses the limit of `gate`.
-LIMITS = {"fix_review": 2, "fix_verify": 2, "spec_returns": 1, "preflight_reruns": 1, "tier_raises": 1, "gate": 1}
+LIMITS = {"fix_review": 2, "fix_verify": 2, "spec_returns": 1, "preflight_reruns": 1, "tier_raises": 1, "gate": 1,
+          "advisor_station": 2, "advisor_total": 8}
 TERMINAL = ["done", "aborted"]  # stage values the board treats as closed; "ready" (PR open, waiting merge) is still open
 COORD = os.path.join(ROOT, "coordinator.json")  # the coordinator's saved Run, shared by every mission
-RAW_LISTS = ("dispatches", "settled")  # Orca ids: append as given, never parse_value
+RAW_LISTS = ("dispatches", "settled", "advisor.dispatches", "advisor.settled")  # Orca ids: append as given, never parse_value
 FILES = "files"  # ROOT/files/<slug>/<id>/: per-mission files, not missions
 ESCALATIONS = "escalations"  # ROOT/escalations/<item_id>.json: factory inbox items, not missions
 PROPOSALS = "proposals"  # ROOT/proposals/<id>.json: changes proposed by the weekly summary, not missions
 EPICS = "epics"  # ROOT/epics/<slug>/<epic id>.json: epic records, not missions
-NOT_SLUGS = (FILES, ESCALATIONS, PROPOSALS, EPICS)
+SCHEDULES = "schedules"  # ROOT/schedules/<id>.json: scheduled starts, not missions
+NOT_SLUGS = (FILES, ESCALATIONS, PROPOSALS, EPICS, SCHEDULES)
 
 
 def now():
@@ -162,6 +164,8 @@ def cmd_new(a):
         "dispatches": [], "settled": [],
         "base_branch": a.base_branch or "", "created": now(), "updated": "",
         "kind": a.kind or "feature", "tier": "none", "cases_hash": "", "counters": {},
+        "autopilot": bool(getattr(a, "autopilot", False)),
+        "advisor": {"terminal": "", "dispatches": [], "settled": []},
         "stage": "read", "note": "created", "attention": None,
         "stages": {
             "read": {"status": "pending", "workers": [], "paths": []},
@@ -275,7 +279,7 @@ def cmd_set(a):
                 val = {"at": now(), "text": raw}
             elif key in RAW_LISTS:
                 val = raw
-                if key == "settled":
+                if key in ("settled", "advisor.settled"):
                     settled_now.append(raw)
             node[last].append(val)
         elif "=" in pair:
@@ -804,32 +808,34 @@ def cmd_escalate(a):
         route = {"kind": "worker_reply", "run_id": run_id, "msg_id": a.msg_id, "from_handle": a.from_handle}
     else:
         route = {"kind": "outside_ask", "run_id": run_id}
-    # One pending item per mission and station. An open item with no answer is reused (a Recovery
-    # re-run writes none); any other pending one is closed and replaced by a new item.
-    for p, old in read_items():
-        if not (of_mission(old, a.slug, a.id) and old.get("station") == a.station and old.get("status") in PENDING):
-            continue
-        lock = lock_item(p)
-        if lock is None:
-            continue  # the server holds it: leave it, write a new item
-        try:
-            with open(p, encoding="utf-8") as f:
-                old = json.load(f)  # read again under the lock
-            if old.get("status") == "open" and old.get("answer") is None:
-                print(old.get("id"))
-                return
-            if old.get("status") in PENDING:
-                old["status"] = "closed"
-                old["closed_reason"] = "replaced by a new stop"
-                old["updated"] = now()
-                write_item(p, old)
-        except (OSError, ValueError):
-            pass
-        finally:
+    resolved_by = getattr(a, "resolved_by", None)
+    if not resolved_by:
+        # One pending item per mission and station. An open item with no answer is reused (a Recovery
+        # re-run writes none); any other pending one is closed and replaced by a new item.
+        for p, old in read_items():
+            if not (of_mission(old, a.slug, a.id) and old.get("station") == a.station and old.get("status") in PENDING):
+                continue
+            lock = lock_item(p)
+            if lock is None:
+                continue  # the server holds it: leave it, write a new item
             try:
-                os.remove(lock)
-            except OSError:
+                with open(p, encoding="utf-8") as f:
+                    old = json.load(f)  # read again under the lock
+                if old.get("status") == "open" and old.get("answer") is None:
+                    print(old.get("id"))
+                    return
+                if old.get("status") in PENDING:
+                    old["status"] = "closed"
+                    old["closed_reason"] = "replaced by a new stop"
+                    old["updated"] = now()
+                    write_item(p, old)
+            except (OSError, ValueError):
                 pass
+            finally:
+                try:
+                    os.remove(lock)
+                except OSError:
+                    pass
     d = os.path.join(ROOT, ESCALATIONS)
     stamp = datetime.datetime.now().strftime("%Y%m%dT%H%M%S")
     while True:
@@ -844,8 +850,13 @@ def cmd_escalate(a):
         "question": a.question, "options": list(a.option or []),
         "recommendation": a.recommendation, "detail_path": os.path.abspath(a.detail) if a.detail else None,
         "route": route,
-        "status": "open", "answer": None, "delivery": None, "closed_reason": None,
+        "status": "closed" if resolved_by else "open",
+        "answer": {"text": getattr(a, "decision", None) or "", "at": at} if resolved_by else None,
+        "delivery": None,
+        "closed_reason": f"resolved by {resolved_by}" if resolved_by else None,
     }
+    if resolved_by:
+        item["resolved_by"] = resolved_by
     write_item(os.path.join(d, f"{iid}.json"), item)
     print(iid)
 
@@ -882,17 +893,66 @@ def cmd_escalate_close(a):
         sys.exit(4)
 
 
+def cmd_escalate_reply(a):
+    """Append a conversational reply to an open escalation item's thread (triggers live SSE update)."""
+    iid = a.item
+    if not iid or "/" in iid or "\\" in iid or ".." in iid:
+        sys.exit("bad item id")
+    p = os.path.join(ROOT, ESCALATIONS, f"{iid}.json")
+    if not os.path.isfile(p):
+        sys.exit(f"item not found: {iid}")
+    if a.file:
+        with open(a.file, encoding="utf-8") as f:
+            text = f.read().strip()
+    elif a.stdin:
+        text = sys.stdin.read().strip()
+    elif a.text is not None:
+        text = a.text.strip()
+    else:
+        sys.exit("provide --text, --file, or --stdin")
+    if not text:
+        sys.exit("empty reply text")
+    lock = lock_item(p)
+    if lock is None:
+        sys.exit(4)
+    try:
+        with open(p, encoding="utf-8") as f:
+            item = json.load(f)
+        thread = item.get("thread")
+        if not isinstance(thread, list):
+            thread = []
+        at = now()
+        mid = f"msg-{os.urandom(3).hex()}"
+        thread.append({"id": mid, "role": a.role, "text": text, "at": at, "status": "sent"})
+        item["thread"] = thread
+        if a.role == "agent":
+            item["discussing"] = False
+        item["updated"] = at
+        write_item(p, item)
+        print(mid)
+    finally:
+        try:
+            os.remove(lock)
+        except OSError:
+            pass
+
+
 def cmd_owner(a):
-    hits = [
-        f'{s} {m["id"]} {"settled" if a.dispatch in m.get("settled", []) else "live"}'
-        for s, m in open_missions()
-        if a.dispatch in m.get("dispatches", [])
-    ]
-    # the orderer of an epic belongs to the epic, not to a child (SKILL.md Epics, E3)
+    hits = []
+    for s, m in open_missions():
+        if a.dispatch in m.get("dispatches", []):
+            hits.append(f'{s} {m["id"]} {"settled" if a.dispatch in m.get("settled", []) else "live"}')
+        adv = m.get("advisor") or {}
+        if a.dispatch in (adv.get("dispatches") or []):
+            hits.append(f'{s} {m["id"]} {"advisor-settled" if a.dispatch in (adv.get("settled") or []) else "advisor-live"}')
+    # the orderer and advisor of an epic belong to the epic, not to a child (SKILL.md Epics, E3)
     for s, e in open_epics():
         order = e.get("order") or {}
         if a.dispatch in (order.get("dispatches") or []):
             hits.append(f'{s} {e["id"]} {"epic-settled" if a.dispatch in (order.get("settled") or []) else "epic-live"}')
+        adv = e.get("advisor") or {}
+        if a.dispatch in (adv.get("dispatches") or []):
+            hits.append(f'{s} {e["id"]} {"epic-advisor-settled" if a.dispatch in (adv.get("settled") or []) else "epic-advisor-live"}')
     for h in hits:
         print(h)
     if not hits:
@@ -1260,6 +1320,8 @@ def cmd_epic(a):
             "id": a.eid, "ticket": a.ticket or "", "title": a.title or "", "repo": a.repo or "",
             "repo_slug": a.slug, "base_branch": a.base_branch or "", "run_id": a.run_id,
             "children": children, "status": "planning",
+            "autopilot": bool(getattr(a, "autopilot", False)),
+            "advisor": {"terminal": "", "dispatches": [], "settled": [], "queue": []},
             "order": {"path": "", "json_path": "", "dispatches": [], "settled": [], "waits": 0, "applied_at": ""},
             "created": now(), "updated": "", "events": [{"at": now(), "text": "epic created"}],
         }
@@ -1272,7 +1334,7 @@ def cmd_epic(a):
                 key, raw = pair.split("+=", 1)
                 node, last = walk(data, key)
                 node.setdefault(last, [])
-                raw_list = key in ("order.dispatches", "order.settled")  # Orca ids: keep as given
+                raw_list = key in ("order.dispatches", "order.settled", "advisor.dispatches", "advisor.settled")  # Orca ids: keep as given
                 node[last].append({"at": now(), "text": raw} if key == "events" else raw if raw_list else parse_value(raw))
             elif "=" in pair:
                 key, raw = pair.split("=", 1)
@@ -1390,6 +1452,7 @@ def main():
     n = sub.add_parser("new"); n.add_argument("slug"); n.add_argument("id")
     n.add_argument("--ticket"); n.add_argument("--title"); n.add_argument("--repo"); n.add_argument("--base-branch")
     n.add_argument("--run-id", required=True); n.add_argument("--kind", choices=["bug", "feature"]); n.add_argument("--epic")
+    n.add_argument("--autopilot", action="store_true")
     n.set_defaults(fn=cmd_new)
     s = sub.add_parser("set"); s.add_argument("slug"); s.add_argument("id"); s.add_argument("pairs", nargs="+")
     s.set_defaults(fn=cmd_set)
@@ -1431,9 +1494,14 @@ def main():
     es = sub.add_parser("escalate"); es.add_argument("slug"); es.add_argument("id")
     es.add_argument("--station", required=True, choices=STATIONS); es.add_argument("--question", required=True)
     es.add_argument("--option", action="append"); es.add_argument("--recommendation"); es.add_argument("--detail")
-    es.add_argument("--msg-id"); es.add_argument("--from-handle"); es.set_defaults(fn=cmd_escalate)
+    es.add_argument("--msg-id"); es.add_argument("--from-handle")
+    es.add_argument("--resolved-by"); es.add_argument("--decision"); es.set_defaults(fn=cmd_escalate)
     ec = sub.add_parser("escalate-close"); ec.add_argument("slug"); ec.add_argument("id"); ec.add_argument("--reason")
     ec.add_argument("--item"); ec.set_defaults(fn=cmd_escalate_close)
+    er = sub.add_parser("escalate-reply"); er.add_argument("item")
+    er.add_argument("--role", default="agent", choices=["agent", "user"])
+    er.add_argument("--text"); er.add_argument("--file"); er.add_argument("--stdin", action="store_true")
+    er.set_defaults(fn=cmd_escalate_reply)
     ln = sub.add_parser("lane"); ln.add_argument("slug"); ln.add_argument("id"); ln.add_argument("action", choices=["start", "end"])
     ln.add_argument("--role"); ln.add_argument("--name"); ln.add_argument("--dispatch")
     ln.add_argument("--outcome", choices=["succeeded", "failed"]); ln.set_defaults(fn=cmd_lane)
@@ -1452,7 +1520,7 @@ def main():
     ep = sub.add_parser("epic"); eps = ep.add_subparsers(dest="action", required=True)
     en = eps.add_parser("new"); en.add_argument("slug"); en.add_argument("eid"); en.add_argument("--run-id", required=True)
     en.add_argument("--ticket"); en.add_argument("--title"); en.add_argument("--repo"); en.add_argument("--base-branch")
-    en.add_argument("--children", required=True)
+    en.add_argument("--children", required=True); en.add_argument("--autopilot", action="store_true")
     es_ = eps.add_parser("set"); es_.add_argument("slug"); es_.add_argument("eid"); es_.add_argument("pairs", nargs="+")
     for name in ("show", "path", "status", "ready", "blocked"):
         x = eps.add_parser(name); x.add_argument("slug"); x.add_argument("eid")

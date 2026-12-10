@@ -1,12 +1,12 @@
 // Overview of the line for the factory inbox: open missions, workers, open notices, items.
 // Contract: inbox/CONTRACT.md "inbox/lib/overview.mjs". Node built-ins only.
 import { execFile } from 'node:child_process';
-import { readdir, readFile } from 'node:fs/promises';
+import { appendFile, readdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 const TERMINAL = ['done', 'aborted']; // scripts/state.py TERMINAL
-const NOT_MISSION_DIRS = new Set(['files', 'escalations', 'proposals', 'epics']); // state.py NOT_SLUGS
+const NOT_MISSION_DIRS = new Set(['files', 'escalations', 'proposals', 'epics', 'schedules']); // state.py NOT_SLUGS
 const CACHE_MS = 5000;
 export const RECENT_MS = 14 * 24 * 60 * 60 * 1000; // done/aborted missions stay listed this long after their last update
 
@@ -84,6 +84,18 @@ export function missionView(m) {
   const stages = m.stages && typeof m.stages === 'object' ? m.stages : {};
   const status = stages[m.stage]?.status ?? null;
   const pr = stages.pr && stages.pr.number && stages.pr.url ? { number: stages.pr.number, url: stages.pr.url } : null;
+  const stages_summary = {};
+  for (const [k, v] of Object.entries(stages)) {
+    if (!v || typeof v !== 'object') continue;
+    stages_summary[k] = {
+      status: v.status ?? null,
+      verdict: v.verdict ?? null,
+      risk: v.risk ?? null,
+      gate: v.gate ?? null,
+      rounds: typeof v.rounds === 'number' ? v.rounds : null,
+      score: v.score ?? null,
+    };
+  }
   return {
     repo_slug: m.repo_slug || m.__slug,
     id: m.id,
@@ -98,12 +110,14 @@ export function missionView(m) {
     pr,
     run_id: m.run_id ?? null,
     stages_order: Object.keys(stages),
+    stages_summary,
     terminal: TERMINAL.includes(m.stage),
     created: m.created ?? null,
     greptile: typeof stages.pr?.greptile === 'string' && stages.pr.greptile ? stages.pr.greptile : null,
     epic: typeof m.epic === 'string' && m.epic ? m.epic : null,
     waits_for: Array.isArray(m.waits_for) ? m.waits_for.filter((x) => typeof x === 'string') : [],
     merged: m.merged === true,
+    autopilot: m.autopilot === true,
   };
 }
 
@@ -130,6 +144,42 @@ async function readOpenNotices(home) {
     else if (e.cleared && byId.has(e.id)) byId.set(e.id, { ...byId.get(e.id), cleared: true });
   }
   return [...byId.values()].filter((n) => !n.cleared);
+}
+
+/** Append a clear line to notices.jsonl (same format as state.py notice clear). */
+export async function clearNotice(home, id) {
+  if (typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(id)) {
+    throw Object.assign(new Error('bad notice id'), { code: 'BAD_VALUE' });
+  }
+  const open = await readOpenNotices(home);
+  if (!open.some((n) => n.id === id)) {
+    throw Object.assign(new Error('notice not found'), { code: 'NOT_FOUND' });
+  }
+  const line = JSON.stringify({ id, cleared: true, at: new Date().toISOString() }) + '\n';
+  await appendFile(join(home, 'notices.jsonl'), line, 'utf8');
+  return { id, cleared: true };
+}
+
+/** Coordinator telemetry from coordinator.json, heartbeat, and watchdog.json (best-effort, never throws). */
+export async function readCoordinatorHealth(home, nowMs = Date.now()) {
+  const coord = await readJson(join(home, 'coordinator.json'));
+  const hb = await readJson(join(home, 'heartbeat'));
+  const wd = await readJson(join(home, 'watchdog.json'));
+  const hbAt = typeof hb?.at === 'string' ? hb.at : null;
+  const hbMs = hbAt ? Date.parse(hbAt) : NaN;
+  const ageSec = Number.isFinite(hbMs) ? Math.max(0, Math.round((nowMs - hbMs) / 1000)) : null;
+  const paused = Boolean(wd?.paused);
+  let status = 'unknown';
+  if (paused) status = 'paused';
+  else if (ageSec !== null) status = ageSec <= 300 ? 'live' : 'stale';
+  return {
+    run_id: typeof coord?.run_id === 'string' ? coord.run_id : null,
+    terminal: typeof coord?.terminal === 'string' ? coord.terminal : (typeof hb?.terminal === 'string' ? hb.terminal : null),
+    heartbeat_at: hbAt,
+    heartbeat_age_sec: ageSec,
+    watchdog_paused: paused,
+    status,
+  };
 }
 
 async function workersFor(runId, workerList, nowMs) {
@@ -196,6 +246,9 @@ export async function overview({ workerList = defaultWorkerList, listItems, home
     }
   }
   const epics = rawEpics.map((e) => epicView(e, [...missions, ...extra]));
+  const { listSchedules } = await import('./schedules.mjs');
+  const schedules = await listSchedules({ home, now });
+  const coordinator = await readCoordinatorHealth(home, now());
 
-  return { generated: new Date(now()).toISOString(), missions, workers, workers_error, notices, items, epics };
+  return { generated: new Date(now()).toISOString(), missions, workers, workers_error, notices, items, epics, schedules, coordinator };
 }

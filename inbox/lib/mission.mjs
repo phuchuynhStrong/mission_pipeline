@@ -1,6 +1,6 @@
 // Mission page data for the factory inbox: one mission, its events, agent lanes, waits and timeline layout.
 // Contract: inbox/CONTRACT.md "inbox/lib/mission.mjs". Plan: inbox/PLAN-missions.md. Node built-ins only.
-import { readFile, stat } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pipelineHome, missionView } from './overview.mjs';
 
@@ -160,26 +160,110 @@ export function layoutTimeline({ lanes = [], waits = [], to }) {
   return { height, columns, bars, bands, ticks };
 }
 
-function artifactsOf(m, filesDir) {
+const ARTIFACT_FILES = [
+  ['mission.md', 'mission brief'],
+  ['validate.html', 'validate page'],
+  ['validate.md', 'validate report'],
+  ['factory-lessons.md', 'factory lessons'],
+  ['spec-check.json', 'spec check'],
+  ['diff-check.md', 'diff check'],
+  ['owner-page.html', 'owner page'],
+  ['qa-handoff.html', 'QA handoff'],
+  ['greptile-review.md', 'greptile review'],
+  ['greptile-review-fixes.html', 'greptile fixes'],
+  ['precheck-fixes.diff', 'precheck fixes'],
+  ['pr-body.md', 'PR body'],
+];
+
+function isHtmlPath(p) {
+  return /\.html?$/i.test(String(p || ''));
+}
+
+async function artifactsOf(m, filesDir) {
   const out = [];
+  const seen = new Set();
+  const add = (label, kind, value, previewable = false) => {
+    if (!value || seen.has(value)) return;
+    seen.add(value);
+    out.push({
+      label,
+      kind,
+      value,
+      previewable,
+      format: previewable ? (isHtmlPath(value) ? 'html' : 'text') : null,
+    });
+  };
   const st = m.stages && typeof m.stages === 'object' ? m.stages : {};
   const str = (v) => typeof v === 'string' && v.trim() !== '';
-  if (str(st.pr?.url) && /^https?:\/\//.test(st.pr.url)) out.push({ label: 'PR #' + (st.pr.number || ''), kind: 'url', value: st.pr.url });
+  if (str(st.pr?.url) && /^https?:\/\//.test(st.pr.url)) add('PR #' + (st.pr.number || ''), 'url', st.pr.url, false);
   const readings = st.read?.readings;
   if (readings && typeof readings === 'object') {
-    for (const [k, v] of Object.entries(readings)) if (str(v)) out.push({ label: 'reading ' + k, kind: 'path', value: v });
+    for (const [k, v] of Object.entries(readings)) if (str(v)) add('reading ' + k, 'path', v, true);
   }
-  for (const [label, v] of [['spec', st.spec?.path], ['plan', st.plan?.path], ['worktree', st.worktree?.path]]) {
-    if (str(v)) out.push({ label, kind: 'path', value: v });
+  for (const [label, v, prev] of [
+    ['spec', st.spec?.path, true],
+    ['plan', st.plan?.path, true],
+    ['precheck report', st.precheck?.path, true],
+    ['UI/UX review', st.ui_review?.path, true],
+    ['owner page', st.handoff?.path, true],
+    ['QA handoff', st.qa?.path, true],
+    ['worktree', st.worktree?.path, false],
+  ]) {
+    if (str(v)) add(label, 'path', v, prev);
   }
-  if (filesDir) out.push({ label: 'mission files', kind: 'path', value: filesDir });
+  if (filesDir) {
+    try {
+      const names = (await readdir(filesDir)).sort();
+      const set = new Set(names);
+      for (const [fname, label] of ARTIFACT_FILES) {
+        if (set.has(fname)) add(label, 'path', join(filesDir, fname), true);
+      }
+      for (const fname of names) {
+        if (/^review(?:-\d+)?\.md$/.test(fname)) add(fname.replace(/\.md$/, ''), 'path', join(filesDir, fname), true);
+        else if (/^review(?:-\d+)?-fixes\.html$/.test(fname)) add(fname.replace(/\.html$/, ''), 'path', join(filesDir, fname), true);
+        else if (/^ui-review-\d+\.md$/.test(fname)) add(fname.replace(/\.md$/, ''), 'path', join(filesDir, fname), true);
+        else if (/^fix-request-\d+\.md$/.test(fname)) add(fname.replace(/\.md$/, ''), 'path', join(filesDir, fname), true);
+      }
+    } catch {
+      // ignore
+    }
+    add('mission files', 'path', filesDir, false);
+  }
+  return out;
+}
+
+async function readJsonOrNull(p) {
+  try {
+    return JSON.parse(await readFile(p, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+async function readMissionGateBlocks(home, slug, id) {
+  let text;
+  try {
+    text = await readFile(join(home, 'gate-blocks.jsonl'), 'utf8');
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const raw of text.split('\n')) {
+    if (!raw.trim()) continue;
+    try {
+      const row = JSON.parse(raw);
+      if (row && row.slug === slug && row.id === id) out.push(row);
+    } catch {
+      // skip bad row
+    }
+  }
   return out;
 }
 
 /** missionDetail(slug, id, {home, listItems, now}) -> detail | null (bad name, no file, bad JSON). */
 export async function missionDetail(slug, id, { home = pipelineHome(), listItems, now = Date.now } = {}) {
   if (!SAFE_NAME.test(String(slug)) || !SAFE_NAME.test(String(id)) || String(slug).includes('..') || String(id).includes('..')) return null;
-  if (slug === 'files' || slug === 'escalations' || slug === 'proposals' || slug === 'epics') return null;
+  if (slug === 'files' || slug === 'escalations' || slug === 'proposals' || slug === 'epics' || slug === 'schedules') return null;
   let m;
   try {
     m = JSON.parse(await readFile(join(home, slug, id + '.json'), 'utf8'));
@@ -205,9 +289,38 @@ export async function missionDetail(slug, id, { home = pipelineHome(), listItems
   }
   const lastEvent = Math.max(...events.map((e) => ms(e.at) ?? 0), 0);
   const to = view.terminal ? lastEvent || now() : now();
+  const st = m.stages && typeof m.stages === 'object' ? m.stages : {};
+  const [artifacts, specCheck, diffCheck, gateBlocks] = await Promise.all([
+    artifactsOf(m, filesDir),
+    filesDir ? readJsonOrNull(join(filesDir, 'spec-check.json')) : null,
+    filesDir ? readJsonOrNull(join(filesDir, 'diff-check.json')) : null,
+    readMissionGateBlocks(home, slug, id),
+  ]);
+  const quality = {
+    review_rounds: typeof st.review?.rounds === 'number' ? st.review.rounds : null,
+    greptile: typeof st.pr?.greptile === 'string' && st.pr.greptile ? st.pr.greptile : null,
+    precheck_gate: typeof st.precheck?.gate === 'string' && st.precheck.gate ? st.precheck.gate : null,
+    ui_review_verdict: typeof st.ui_review?.verdict === 'string' && st.ui_review.verdict ? st.ui_review.verdict : null,
+    handoff_risk: typeof st.handoff?.risk === 'string' && st.handoff.risk ? st.handoff.risk : null,
+    handoff_score: st.handoff?.score ?? null,
+    spec_check: specCheck ? {
+      ok: Boolean(specCheck.ok),
+      ac_count: Array.isArray(specCheck.ac_ids) ? specCheck.ac_ids.length : 0,
+      high_risk_assumptions: Array.isArray(specCheck.high_risk_assumptions) ? specCheck.high_risk_assumptions.length : 0,
+      warnings: Array.isArray(specCheck.warnings) ? specCheck.warnings.length : 0,
+    } : null,
+    diff_check: diffCheck ? {
+      ok: Boolean(diffCheck.ok),
+      errors: Array.isArray(diffCheck.errors) ? diffCheck.errors.length : 0,
+      warnings: Array.isArray(diffCheck.warnings) ? diffCheck.warnings.length : 0,
+      stats: diffCheck.stats || null,
+    } : null,
+    gate_blocks: gateBlocks,
+  };
   return {
     mission: view, events, lanes, waits, items,
-    artifacts: artifactsOf(m, filesDir),
+    artifacts,
+    quality,
     timeline: layoutTimeline({ lanes, waits, to }),
   };
 }
