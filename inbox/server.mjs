@@ -449,6 +449,45 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
 
     if (method === 'GET' && p === '/api/health') return sendJson(res, 200, await health({ home, evals }));
     if (method === 'GET' && p === '/api/proposals') return sendJson(res, 200, { proposals: await listProposals(home) });
+    const pd = /^\/api\/proposals\/([^/]+)\/diff$/.exec(p);
+    if (pd) {
+      if (method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' });
+      let pid;
+      try {
+        pid = decodeURIComponent(pd[1]);
+      } catch {
+        return sendJson(res, 404, { error: 'not_found' });
+      }
+      const prop = (await listProposals(home)).find((x) => x.id === pid);
+      if (!prop) return sendJson(res, 404, { error: 'not_found' });
+      if (typeof prop.diff_path !== 'string' || !prop.diff_path) return sendJson(res, 404, { error: 'no_diff' });
+      const real = await realOrNull(prop.diff_path);
+      if (!real) return sendJson(res, 404, { error: 'diff_missing' });
+      const roots = [];
+      for (const r of [path.join(home, 'files'), path.join(os.homedir(), 'brain')]) {
+        const rr = await realOrNull(r);
+        if (rr) roots.push(rr);
+      }
+      if (!roots.some((r) => isInside(real, r))) return sendJson(res, 403, { error: 'forbidden_path' });
+      let data;
+      try {
+        const st = await fsp.stat(real);
+        if (!st.isFile() || st.size > 2 * 1024 * 1024) return sendJson(res, 404, { error: 'diff_missing' });
+        data = await fsp.readFile(real);
+      } catch {
+        return sendJson(res, 404, { error: 'diff_missing' });
+      }
+      const html = /\.html?$/i.test(real);
+      res.writeHead(200, {
+        'content-type': (html ? 'text/html' : 'text/plain') + '; charset=utf-8',
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': DETAIL_CSP,
+        'referrer-policy': 'no-referrer',
+      });
+      return res.end(data);
+    }
+
     const ph = /^\/api\/(metrics|proposals)\/([^/]+)\/(set|decide)$/.exec(p);
     if (ph) {
       if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
@@ -528,6 +567,45 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
       }
       const d = await missionDetail(slug, mid, { home, listItems });
       return d ? sendJson(res, 200, d) : sendJson(res, 404, { error: 'not_found' });
+    }
+
+    const ea = /^\/api\/epics\/([^/]+)\/([^/]+)\/artifact$/.exec(p);
+    if (ea) {
+      if (method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' });
+      let slug, eid;
+      try {
+        slug = decodeURIComponent(ea[1]);
+        eid = decodeURIComponent(ea[2]);
+      } catch {
+        return sendJson(res, 404, { error: 'not_found' });
+      }
+      const d = await epicDetail(slug, eid, { home });
+      if (!d) return sendJson(res, 404, { error: 'not_found' });
+      const idx = Number(url.searchParams.get('idx'));
+      if (!Number.isInteger(idx) || idx < 0 || idx >= d.artifacts.length) return sendJson(res, 404, { error: 'no_artifact' });
+      const art = d.artifacts[idx];
+      if (!art || art.kind !== 'path' || !art.previewable) return sendJson(res, 404, { error: 'not_previewable' });
+      const real = await realOrNull(art.value);
+      if (!real) return sendJson(res, 404, { error: 'artifact_missing' });
+      const filesRoot = await realOrNull(path.join(home, 'files'));
+      if (!filesRoot || !isInside(real, filesRoot)) return sendJson(res, 403, { error: 'forbidden_path' });
+      let data;
+      try {
+        const st = await fsp.stat(real);
+        if (!st.isFile() || st.size > 2 * 1024 * 1024) return sendJson(res, 404, { error: 'artifact_missing' });
+        data = await fsp.readFile(real);
+      } catch {
+        return sendJson(res, 404, { error: 'artifact_missing' });
+      }
+      const html = /\.html?$/i.test(real);
+      res.writeHead(200, {
+        'content-type': (html ? 'text/html' : 'text/plain') + '; charset=utf-8',
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': DETAIL_CSP,
+        'referrer-policy': 'no-referrer',
+      });
+      return res.end(data);
     }
 
     const em = /^\/api\/epics\/([^/]+)\/([^/]+)$/.exec(p);

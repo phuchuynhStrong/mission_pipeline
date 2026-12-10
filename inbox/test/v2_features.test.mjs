@@ -121,3 +121,62 @@ test('coordinator health telemetry, notice dismissal, rich mission artifacts & i
   assert.equal(lRes.status, 200);
   assert.match(sent[0].body, /spec_mode: brainstorm/);
 });
+
+test('proposal diff & epic order.html embedded artifact endpoints with strict sandboxing', async () => {
+  const propDir = join(home, 'files', 'weekly', '2026-12-10');
+  mkdirSync(propDir, { recursive: true });
+  const diffFile = join(propDir, 'proposal-1.diff');
+  writeFileSync(diffFile, '--- a/roles.md\n+++ b/roles.md\n@@ -1 +1 @@\n-old\n+new\n');
+  const htmlProp = join(propDir, 'proposal-2.html');
+  writeFileSync(htmlProp, '<!doctype html><h1>Proposal 2</h1>');
+
+  mkdirSync(join(home, 'proposals'), { recursive: true });
+  writeFileSync(join(home, 'proposals', 'p1.json'), JSON.stringify({
+    id: 'p1', created: '2026-12-10T00:00:00Z', updated: '2026-12-10T00:00:00Z',
+    title: 'Diff proposal', why: 'reason', evidence: [], target: null, diff_path: diffFile, status: 'needs_review', decision: null,
+  }));
+  writeFileSync(join(home, 'proposals', 'p2.json'), JSON.stringify({
+    id: 'p2', created: '2026-12-10T00:00:00Z', updated: '2026-12-10T00:00:00Z',
+    title: 'HTML proposal', why: 'reason', evidence: [], target: null, diff_path: htmlProp, status: 'needs_review', decision: null,
+  }));
+  writeFileSync(join(home, 'proposals', 'p_bad.json'), JSON.stringify({
+    id: 'p_bad', created: '2026-12-10T00:00:00Z', updated: '2026-12-10T00:00:00Z',
+    title: 'Bad path', why: 'reason', evidence: [], target: null, diff_path: '/etc/hosts', status: 'needs_review', decision: null,
+  }));
+
+  const epicFiles = join(home, 'files', 'APP', 'ep-1');
+  mkdirSync(epicFiles, { recursive: true });
+  writeFileSync(join(epicFiles, 'order.html'), '<!doctype html><h1>Epic Order</h1>');
+  mkdirSync(join(home, 'epics', 'APP'), { recursive: true });
+  writeFileSync(join(home, 'epics', 'APP', 'ep-1.json'), JSON.stringify({
+    id: 'ep-1', ticket: 'WBS-E1', title: 'Epic 1', repo_slug: 'APP', status: 'building', children: [], events: [], updated: '2026-12-10T00:00:00Z',
+  }));
+
+  await start();
+
+  // Proposal unified diff
+  const d1 = await fetch(base + '/api/proposals/p1/diff', { headers: { 'X-Inbox-Token': token } });
+  assert.equal(d1.status, 200);
+  assert.match(d1.headers.get('content-type'), /text\/plain/);
+  assert.match(await d1.text(), /\+new/);
+
+  // Proposal HTML with sandbox CSP
+  const d2 = await fetch(base + '/api/proposals/p2/diff?t=' + token);
+  assert.equal(d2.status, 200);
+  assert.match(d2.headers.get('content-type'), /text\/html/);
+  assert.match(d2.headers.get('content-security-policy'), /sandbox allow-scripts/);
+
+  // Forbidden path outside allowed roots
+  const dBad = await fetch(base + '/api/proposals/p_bad/diff', { headers: { 'X-Inbox-Token': token } });
+  assert.equal(dBad.status, 403);
+
+  // Epic order.html embedded artifact
+  const ed = await (await fetch(base + '/api/epics/APP/ep-1', { headers: { 'X-Inbox-Token': token } })).json();
+  const idx = ed.artifacts.findIndex((a) => a.label === 'order page');
+  assert.ok(idx >= 0);
+  const ea = await fetch(base + '/api/epics/APP/ep-1/artifact?idx=' + idx + '&t=' + token);
+  assert.equal(ea.status, 200);
+  assert.match(ea.headers.get('content-type'), /text\/html/);
+  assert.match(ea.headers.get('content-security-policy'), /sandbox allow-scripts/);
+  assert.match(await ea.text(), /Epic Order/);
+});

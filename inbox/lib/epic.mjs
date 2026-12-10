@@ -115,9 +115,11 @@ export async function epicDetail(slug, id, { home = pipelineHome() } = {}) {
     }
   }
   const artifacts = [];
-  for (const [label, name] of [['order page', 'order.html'], ['order data', 'order.json']]) {
+  for (const [label, name, fmt] of [['order page', 'order.html', 'html'], ['order data', 'order.json', 'text']]) {
     try {
-      if ((await stat(join(filesDir, name))).isFile()) artifacts.push({ label, kind: 'path', value: join(filesDir, name) });
+      if ((await stat(join(filesDir, name))).isFile()) {
+        artifacts.push({ label, kind: 'path', value: join(filesDir, name), previewable: true, format: fmt });
+      }
     } catch {
       // not written yet
     }

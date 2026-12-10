@@ -359,11 +359,44 @@ textarea:focus { border-color: var(--accent); outline: none; }
   overflow: hidden; background: var(--bg);
 }
 .preview-head {
-  display: flex; align-items: center; justify-content: space-between;
+  display: flex; align-items: center; gap: 8px; justify-content: space-between;
   padding: 6px 10px; background: var(--bg-subtle); border-bottom: 1px solid var(--border);
   font-size: 12px; color: var(--text-dim);
 }
-.preview-frame { width: 100%; height: 420px; border: 0; display: block; background: #fff; }
+.preview-head .pacts { display: flex; gap: 6px; align-items: center; }
+.preview-frame { width: 100%; height: 460px; border: 0; display: block; background: #fff; }
+
+/* Fullscreen embedded reader modal */
+.reader-modal { width: 94vw; max-width: 1320px; height: 90vh; padding: 0; gap: 0; overflow: hidden; }
+.reader-head {
+  display: flex; align-items: center; gap: 10px; padding: 11px 16px;
+  border-bottom: 1px solid var(--border); background: var(--bg-subtle);
+}
+.reader-head b { font-size: 14px; }
+.reader-head .racts { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+.reader-frame { width: 100%; flex: 1; border: 0; display: block; background: #fff; }
+
+/* Embedded color-coded proposal diff */
+.diff-box {
+  margin: 10px 0; border: 1px solid var(--border-bright); border-radius: var(--r2);
+  overflow: hidden; background: var(--bg);
+}
+.diff-pre {
+  margin: 0; padding: 10px 0; font: 12px/1.55 var(--mono); overflow: auto; max-height: 360px;
+}
+.diff-line { padding: 0 12px; white-space: pre; }
+.diff-line.add { background: var(--ok-dim); color: var(--ok); }
+.diff-line.del { background: var(--err-dim); color: var(--err); }
+.diff-line.hunk { background: var(--accent-dim); color: var(--accent-hi); font-weight: 600; }
+.diff-line.meta { color: var(--text-dim); font-weight: 600; }
+
+/* Handoffs pill bar on Mission Detail */
+.hpills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; align-items: center; }
+.hpill {
+  border: 1px solid var(--border-bright); border-radius: 999px; padding: 4px 12px;
+  background: var(--surface); color: var(--text-sec); font-size: 12.5px; font-weight: 500; cursor: pointer;
+}
+.hpill.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 
 /* Notices */
 .nt {
@@ -944,6 +977,20 @@ svg.dag .ah { fill: var(--text-dim); }
   </div>
 </div>
 
+<!-- Fullscreen HTML reader modal -->
+<div class="modal-bg" id="reader-modal" hidden role="dialog" aria-modal="true" aria-labelledby="reader-title">
+  <div class="modal reader-modal">
+    <div class="reader-head">
+      <b id="reader-title">Preview</b>
+      <div class="racts">
+        <a class="btn sm" id="reader-ext" href="#" target="_blank" rel="noopener noreferrer">Open tab ↗</a>
+        <button class="btn sm pri" id="reader-close" type="button">Close</button>
+      </div>
+    </div>
+    <iframe class="reader-frame" id="reader-frame" sandbox="allow-scripts" title="Embedded document reader"></iframe>
+  </div>
+</div>
+
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
 <script>
@@ -1048,7 +1095,21 @@ svg.dag .ah { fill: var(--text-dim); }
   const drafts = new Map();
   const pending = new Map();
   const notes = new Map();
-  const previewOpen = new Set(); // item ids with inline detail preview open
+  const previewCollapsed = new Set(); // HTML detail previews default to OPEN; track only collapsed ones
+  const previewTextOpen = new Set();  // non-HTML detail previews default to collapsed
+
+  function openReader(title, url) {
+    $("reader-title").textContent = title || "Preview";
+    $("reader-ext").href = url;
+    $("reader-frame").src = url;
+    $("reader-modal").hidden = false;
+  }
+  function closeReader() {
+    $("reader-modal").hidden = true;
+    $("reader-frame").src = "about:blank";
+  }
+  $("reader-close").addEventListener("click", closeReader);
+  $("reader-modal").addEventListener("click", (e) => { if (e.target === $("reader-modal")) closeReader(); });
 
   let loading = null, again = false;
   async function load() {
@@ -1387,7 +1448,7 @@ svg.dag .ah { fill: var(--text-dim); }
       rows.push(h("p", { class: "ev" }, h("span", { class: "at", title: str(ev.at) }, clock(ev.at)), str(ev.text)));
     }
     $("efeed").replaceChildren(...rows);
-    const TABS = [["order", "Build Order"], ["missions", "Missions"], ["files", "Files"], ["metadata", "Metadata"]];
+    const TABS = [["order", "Build Order"], ["order_page", "Order Page"], ["missions", "Missions"], ["files", "Files"], ["metadata", "Metadata"]];
     $("etabs").replaceChildren(...TABS.map(([k, label]) => {
       const b = h("button", { type: "button", role: "tab", "aria-selected": String(etab === k), class: etab === k ? "on" : "" }, label);
       b.addEventListener("click", () => { etab = k; render(); });
@@ -1395,6 +1456,18 @@ svg.dag .ah { fill: var(--text-dim); }
     }));
     const body = $("etabbody");
     if (etab === "order") body.replaceChildren(orderGraph(d));
+    else if (etab === "order_page") {
+      const idx = (d.artifacts || []).findIndex((a) => a.format === "html");
+      if (idx < 0) body.replaceChildren(h("p", { class: "empty" }, "Order page (order.html) not generated yet."));
+      else {
+        const u = "/api/epics/" + encodeURIComponent(r.slug) + "/" + encodeURIComponent(r.id) + "/artifact?idx=" + idx + "&t=" + encodeURIComponent(token);
+        body.replaceChildren(h("div", { class: "art-viewer" },
+          h("div", { class: "art-vhead" }, h("b", {}, "order.html"), h("span", { style: "flex:1" }),
+            h("button", { type: "button", class: "btn sm", onclick: () => openReader((e.ticket || e.id) + " · order.html", u) }, "Expand"),
+            h("a", { class: "btn sm", href: u, target: "_blank", rel: "noopener noreferrer" }, "Open ↗")),
+          h("iframe", { class: "art-iframe", src: u, sandbox: "allow-scripts", title: "Epic order page" })));
+      }
+    }
     else if (etab === "missions") {
       const all = (state && state.missions) || [];
       const byId = new Map(all.map((m) => [str(m.repo_slug) + "/" + str(m.id), m]));
@@ -1576,6 +1649,32 @@ svg.dag .ah { fill: var(--text-dim); }
     }));
   }
 
+  let handoffSel = null; // {key, idx}
+  function handoffsViewer(slug, id, list) {
+    const htmlArts = (list || []).map((a, idx) => ({ ...a, idx })).filter((a) => a.previewable && a.format === "html");
+    if (!htmlArts.length) return h("p", { class: "empty" }, "No generated HTML handoff or review pages yet for this mission.");
+    const key = mkey(slug, id);
+    if (!handoffSel || handoffSel.key !== key || !htmlArts.some((a) => a.idx === handoffSel.idx)) {
+      const pref = htmlArts.find((a) => /owner page/i.test(a.label)) || htmlArts.find((a) => /qa handoff/i.test(a.label)) || htmlArts[0];
+      handoffSel = { key, idx: pref.idx };
+    }
+    const cur = htmlArts.find((a) => a.idx === handoffSel.idx) || htmlArts[0];
+    const u = "/api/missions/" + encodeURIComponent(slug) + "/" + encodeURIComponent(id) + "/artifact?idx=" + cur.idx + "&t=" + encodeURIComponent(token);
+    return h("div", {},
+      h("div", { class: "hpills" },
+        ...htmlArts.map((a) => h("button", {
+          type: "button", class: "hpill" + (a.idx === cur.idx ? " on" : ""),
+          onclick: () => { handoffSel = { key, idx: a.idx }; render(); },
+        }, str(a.label))),
+        h("button", { type: "button", class: "btn sm", style: "margin-left:auto", onclick: () => openReader(cur.label, u) }, "Expand")),
+      h("div", { class: "art-viewer" },
+        h("div", { class: "art-vhead" },
+          h("b", {}, str(cur.label)),
+          h("code", { title: str(cur.value) }, str(cur.value)),
+          h("a", { class: "btn sm", href: u, target: "_blank", rel: "noopener noreferrer" }, "Open ↗")),
+        h("iframe", { class: "art-iframe", style: "height:600px", src: u, sandbox: "allow-scripts", title: str(cur.label) })));
+  }
+
   function renderMission(r, workers) {
     const key = mkey(r.slug, r.id);
     if (!detail || detail.key !== key) { detail = { key, data: null, error: null, loading: false }; loadDetail(false); }
@@ -1613,14 +1712,23 @@ svg.dag .ah { fill: var(--text-dim); }
     $("stops").hidden = !open.length;
     if (open.length) renderWaiting(open, $("stopcards"));
 
-    const TABS = [["timeline", "Timeline"], ["artifacts", "Artifacts (" + (d.artifacts || []).length + ")"], ["agents", "Agents"], ["metadata", "Metadata"]];
+    const htmlCount = (d.artifacts || []).filter((a) => a.previewable && a.format === "html").length;
+    const TABS = [
+      ...(htmlCount ? [["handoffs", "Handoffs (" + htmlCount + ")"]] : []),
+      ["timeline", "Timeline"],
+      ["artifacts", "Artifacts (" + (d.artifacts || []).length + ")"],
+      ["agents", "Agents"],
+      ["metadata", "Metadata"],
+    ];
+    if (tab === "handoffs" && !htmlCount) tab = "timeline";
     $("tabs").replaceChildren(...TABS.map(([k, label]) => {
       const b = h("button", { type: "button", role: "tab", "aria-selected": String(tab === k), class: tab === k ? "on" : "" }, label);
       b.addEventListener("click", () => { tab = k; render(); });
       return b;
     }));
     const body = $("tabbody");
-    if (tab === "timeline") body.replaceChildren(timeline(d.timeline));
+    if (tab === "handoffs") body.replaceChildren(handoffsViewer(r.slug, r.id, d.artifacts));
+    else if (tab === "timeline") body.replaceChildren(timeline(d.timeline));
     else if (tab === "artifacts") body.replaceChildren(artifactsBrowser(r.slug, r.id, d.artifacts));
     else if (tab === "agents") body.replaceChildren(agentsTable(d.lanes, workers));
     else body.replaceChildren(metadata(m));
@@ -1629,6 +1737,48 @@ svg.dag .ah { fill: var(--text-dim); }
   // ---------- health and improve ----------
   let hdata = null, pdata = null, pfilter = "needs_review", hseq = 0;
   const pnotes = new Map(), revertOpen = new Set();
+  const pdiffCache = new Map(); // proposal id -> {loading, html, text, error}
+  async function loadProposalDiff(p) {
+    if (!p.diff_path || pdiffCache.has(p.id)) return;
+    const isHtml = /\.html?$/i.test(String(p.diff_path));
+    if (isHtml) {
+      pdiffCache.set(p.id, { loading: false, html: true, url: "/api/proposals/" + encodeURIComponent(p.id) + "/diff?t=" + encodeURIComponent(token) });
+      return;
+    }
+    pdiffCache.set(p.id, { loading: true, html: false, text: "", error: null });
+    try {
+      const res = await fetch("/api/proposals/" + encodeURIComponent(p.id) + "/diff", { headers: { "X-Inbox-Token": token } });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      pdiffCache.set(p.id, { loading: false, html: false, text: await res.text(), error: null });
+    } catch (e) {
+      pdiffCache.set(p.id, { loading: false, html: false, text: "", error: String(e.message || e) });
+    }
+    render();
+  }
+  function renderDiffBlock(p) {
+    if (!p.diff_path) return null;
+    if (!pdiffCache.has(p.id)) loadProposalDiff(p);
+    const d = pdiffCache.get(p.id);
+    const diffUrl = "/api/proposals/" + encodeURIComponent(p.id) + "/diff?t=" + encodeURIComponent(token);
+    if (!d || d.loading) return h("div", { class: "diff-box" }, h("p", { class: "empty", style: "padding:10px 12px;margin:0" }, "Loading proposal preview…"));
+    if (d.html) {
+      return h("div", { class: "preview-box" },
+        h("div", { class: "preview-head" }, h("span", {}, "Embedded proposal page"),
+          h("div", { class: "pacts" },
+            h("button", { type: "button", class: "btn sm", onclick: () => openReader(p.title, d.url) }, "Expand"),
+            h("a", { href: d.url, target: "_blank", rel: "noopener noreferrer" }, "Open tab ↗"))),
+        h("iframe", { class: "preview-frame", src: d.url, sandbox: "allow-scripts", title: str(p.title) }));
+    }
+    if (d.error) return h("p", { class: "meta" }, "Diff: ", h("code", {}, str(p.diff_path)), " (", d.error, ")");
+    const lines = d.text.split("\n").map((ln) => {
+      const cls = ln.startsWith("+++") || ln.startsWith("---") ? "meta" : ln.startsWith("@@") ? "hunk" : ln.startsWith("+") ? "add" : ln.startsWith("-") ? "del" : "";
+      return h("div", { class: "diff-line " + cls }, ln || " ");
+    });
+    return h("div", { class: "diff-box" },
+      h("div", { class: "preview-head" }, h("span", {}, "Proposed diff"),
+        h("div", { class: "pacts" }, h("a", { href: diffUrl, target: "_blank", rel: "noopener noreferrer" }, "Raw ↗"))),
+      h("div", { class: "diff-pre" }, lines));
+  }
   const FIELD_NAME = { "risk.phuc": "Your risk level", "validate.phuc_verdict": "Validate verdict" };
 
   async function loadPhase2() {
@@ -1792,7 +1942,7 @@ svg.dag .ah { fill: var(--text-dim); }
       return h("article", { class: "prop" }, h("h3", {}, str(p.title)), h("p", { class: "why" }, str(p.why)),
         ev.length ? h("p", { class: "meta" }, "Evidence: ", ev) : null,
         p.target ? h("p", { class: "meta" }, "Changes: ", h("code", {}, str(p.target))) : null,
-        p.diff_path ? h("p", { class: "meta" }, "Diff: ", h("code", {}, str(p.diff_path))) : null,
+        renderDiffBlock(p),
         h("p", { class: "meta" }, "Proposed " + age(p.created)), ...box);
     }) : [h("p", { class: "empty", style: "padding:0 20px" }, all.length ? "None in this filter." : "No proposals yet. Run /factory-weekly to generate proposals.")]));
   }
@@ -1846,11 +1996,16 @@ svg.dag .ah { fill: var(--text-dim); }
 
   // ---------- inbox decision cards ----------
   const cardCache = new Map();
+  function isPreviewOpen(it) {
+    if (!it.detail_path) return false;
+    const isHtml = /\.html?$/i.test(String(it.detail_path));
+    return isHtml ? !previewCollapsed.has(it.id) : previewTextOpen.has(it.id);
+  }
   function renderWaiting(list, host) {
     const keep = new Set();
     const els = list.map((it) => {
       keep.add(it.id);
-      const sig = JSON.stringify([it.updated, it.status, pending.has(it.id), notes.get(it.id), previewOpen.has(it.id)]);
+      const sig = JSON.stringify([it.updated, it.status, pending.has(it.id), notes.get(it.id), isPreviewOpen(it)]);
       const hit = cardCache.get(it.id);
       if (hit && hit.sig === sig) return hit.el;
       const el = openCard(it);
@@ -1913,25 +2068,35 @@ svg.dag .ah { fill: var(--text-dim); }
     if (retry) retry.addEventListener("click", () => { if (maybe && !confirm(MAYBE_CONFIRM)) return; answer(it.id, str(it.answer.text)); });
 
     const detailUrl = it.detail_path ? "/api/items/" + encodeURIComponent(it.id) + "/detail?t=" + encodeURIComponent(token) : null;
-    const isPrev = previewOpen.has(it.id);
-    const prevBtn = detailUrl ? h("button", { type: "button", class: "btn sm" }, isPrev ? "Hide preview" : "Preview detail") : null;
-    if (prevBtn) prevBtn.addEventListener("click", () => { if (isPrev) previewOpen.delete(it.id); else previewOpen.add(it.id); render(); });
+    const isHtml = Boolean(it.detail_path && /\.html?$/i.test(String(it.detail_path)));
+    const isPrev = isPreviewOpen(it);
+    const prevBtn = detailUrl ? h("button", { type: "button", class: "btn sm" }, isPrev ? "Hide preview" : "Show preview") : null;
+    if (prevBtn) prevBtn.addEventListener("click", () => {
+      if (isHtml) { if (previewCollapsed.has(it.id)) previewCollapsed.delete(it.id); else previewCollapsed.add(it.id); }
+      else { if (previewTextOpen.has(it.id)) previewTextOpen.delete(it.id); else previewTextOpen.add(it.id); }
+      render();
+    });
 
     const n = notes.get(it.id);
     const label = maybe ? "Maybe delivered" : failed ? "Not delivered" : (STATION[it.station] || str(it.station) || "Stop");
+    const mTitle = str(it.mission && (it.mission.ticket || it.mission.id)) + " · " + label;
     return h("article", { class: "card" + (failed ? " failed" : "") },
       head(it, failed ? "err" : "warn", label + (failed ? " · " + (STATION[it.station] || str(it.station)) : ""), age(it.created)),
       h("p", { class: "q" }, str(it.question)),
+      isPrev && detailUrl ? h("div", { class: "preview-box" },
+        h("div", { class: "preview-head" },
+          h("span", {}, isHtml ? "Embedded handoff / detail page" : "Embedded detail"),
+          h("div", { class: "pacts" },
+            h("button", { type: "button", class: "btn sm", onclick: () => openReader(mTitle, detailUrl) }, "Expand"),
+            h("a", { href: detailUrl, target: "_blank", rel: "noopener noreferrer" }, "Open tab ↗"))),
+        h("iframe", { class: "preview-frame", src: detailUrl, sandbox: "allow-scripts", title: mTitle })) : null,
       opts.length ? h("div", { class: "opts" }, opts) : null,
       it.recommendation ? h("div", { class: "rec" }, "Agent suggests: ", h("b", {}, str(it.recommendation))) : null,
       failed ? h("p", { class: "msg err" }, "Delivery failed: " + str(it.delivery && it.delivery.error || "unknown error")) : null,
       ta,
       h("div", { class: "send" }, send, retry, prevBtn,
         detailUrl ? h("a", { class: "lnk", href: detailUrl, target: "_blank", rel: "noopener noreferrer" }, "Open tab ↗") : null,
-        n ? h("span", { class: "msg" + (n.err ? " err" : "") }, n.text) : null),
-      isPrev && detailUrl ? h("div", { class: "preview-box" },
-        h("div", { class: "preview-head" }, h("span", {}, "Sandboxed detail preview"), h("a", { href: detailUrl, target: "_blank", rel: "noopener noreferrer" }, "Full screen ↗")),
-        h("iframe", { class: "preview-frame", src: detailUrl, sandbox: "allow-scripts", title: "Detail preview" })) : null);
+        n ? h("span", { class: "msg" + (n.err ? " err" : "") }, n.text) : null));
   }
 
   function doneCard(it) {
@@ -1962,7 +2127,7 @@ svg.dag .ah { fill: var(--text-dim); }
       const item = r.body && r.body.item;
       if (r.ok && item) {
         note = item.status === "answered" ? null : { text: "Delivery failed: " + str(item.delivery && item.delivery.error), err: true };
-        if (item.status === "answered") { drafts.delete(id); previewOpen.delete(id); toast("Answer delivered"); }
+        if (item.status === "answered") { drafts.delete(id); previewCollapsed.delete(id); previewTextOpen.delete(id); toast("Answer delivered"); }
         replaceItem(item);
       } else if (r.status === 409) { note = { text: "Already answered or closed.", err: true }; if (item) replaceItem(item); }
       else note = { text: "Send failed: HTTP " + r.status, err: true };
@@ -2154,7 +2319,7 @@ svg.dag .ah { fill: var(--text-dim); }
   let gMode = false;
   document.addEventListener("keydown", (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openCmdK(); return; }
-    if (e.key === "Escape") { $("launch-modal").hidden = true; $("cmdk-modal").hidden = true; $("help-modal").hidden = true; return; }
+    if (e.key === "Escape") { $("launch-modal").hidden = true; $("cmdk-modal").hidden = true; $("help-modal").hidden = true; closeReader(); return; }
     const tag = document.activeElement && document.activeElement.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
     if (e.key === "/") { e.preventDefault(); openCmdK(); return; }
