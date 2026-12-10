@@ -8,6 +8,7 @@
   mission_ops.py owner-repo <repo-path>              # intake: origin URL -> owner/repo
   mission_ops.py move-doc <slug> <id> --to <rel>     # Plan mode Switch: move the spec into <repo>/<rel>
   mission_ops.py push <slug> <id>                    # git push -u origin <branch>, mission branch only
+  mission_ops.py checkpoint <slug> <id> [--stage S]  # optional WIP commit + git push -u origin <branch> for multi-machine handoff
   mission_ops.py fetch-base <slug> <id>              # git fetch origin <base_branch> in <repo>; prints origin/<base>
   mission_ops.py pr-split <slug> <id> --scope S      # pr-body.md -> pr-title.txt + pr-body-rest.md
   mission_ops.py pr-create <slug> <id>               # gh pr create from those files -> {"number":N,"url":...}
@@ -212,6 +213,35 @@ def cmd_push(a, m):
         raise Refused(f"current branch is {cur or '(detached)'}, not {branch}")
     r = git(wt, "push", "-u", "origin", branch)
     sys.stderr.write(r.stderr)
+
+
+def cmd_checkpoint(a, m):
+    """Commit any uncommitted worktree changes as a WIP checkpoint and push the mission branch to origin."""
+    wt, branch = stage(m, "worktree", "path"), stage(m, "worktree", "branch")
+    if not wt or not branch:
+        raise Refused("mission has no worktree path or branch")
+    if not os.path.isdir(wt):
+        raise Refused(f"worktree path does not exist: {wt}")
+    for name in GIT_STATE:
+        p = git(wt, "rev-parse", "--path-format=absolute", "--git-path", name).stdout.strip()
+        if os.path.exists(p):
+            raise Refused(f"{name} exists: merge, cherry-pick, revert or rebase in progress")
+    cur = git(wt, "symbolic-ref", "-q", "--short", "HEAD", check=False).stdout.strip()
+    if cur != branch:
+        raise Refused(f"current branch is {cur or '(detached)'}, not {branch}")
+    committed = False
+    dirty = git(wt, "status", "--porcelain").stdout.strip()
+    if dirty:
+        git(wt, "add", "-A")
+        if git(wt, "diff", "--cached", "--quiet", check=False).returncode != 0:
+            st = (a.stage or m.get("stage") or "wip").strip()
+            msg = a.message.strip() if a.message else message(m, "wip", a.slug, f"checkpoint at {st}")
+            git(wt, "commit", "-m", msg)
+            committed = True
+    r = git(wt, "push", "-u", "origin", branch)
+    sys.stderr.write(r.stderr)
+    sha = git(wt, "rev-parse", "--short", "HEAD").stdout.strip()
+    print(json.dumps({"branch": branch, "sha": sha, "committed": committed, "pushed": True}))
 
 
 def cmd_fetch_base(a, m):
@@ -571,7 +601,7 @@ def main():
     cmds = {}
     for name, fn in (("docs-commit", cmd_docs_commit), ("prep-commit", cmd_prep_commit),
                      ("prep-status", cmd_prep_status), ("remove-old-plan", cmd_remove_old_plan),
-                     ("move-doc", cmd_move_doc), ("push", cmd_push), ("fetch-base", cmd_fetch_base), ("pr-split", cmd_pr_split),
+                     ("move-doc", cmd_move_doc), ("push", cmd_push), ("checkpoint", cmd_checkpoint), ("fetch-base", cmd_fetch_base), ("pr-split", cmd_pr_split),
                      ("pr-create", cmd_pr_create), ("pr-comments", cmd_pr_comments), ("comment-check", cmd_comment_check), ("gate-block", cmd_gate_block),
                      ("ui-changed", cmd_ui_changed), ("confirm-count", cmd_confirm_count), ("gate", cmd_gate), ("freeze-cases", cmd_freeze_cases),
                      ("spec-check", cmd_spec_check), ("diff-check", cmd_diff_check), ("lessons", cmd_lessons),
@@ -584,6 +614,8 @@ def main():
     for name in ("docs-commit", "prep-commit", "pr-split"):
         cmds[name][1].add_argument("--scope", required=True)
     cmds["move-doc"][1].add_argument("--to", required=True)
+    cmds["checkpoint"][1].add_argument("--stage", default="")
+    cmds["checkpoint"][1].add_argument("--message", default="")
     cmds["comment-check"][1].add_argument("--name", default="ticket-comment.md")
     for flag, req in (("--gate", True), ("--line", True), ("--report", False), ("--user-text", False)):
         cmds["gate-block"][1].add_argument(flag, required=req)

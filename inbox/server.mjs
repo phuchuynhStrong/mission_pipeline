@@ -21,10 +21,24 @@ import {
 import { fetchLinearIssue, fetchLinearList, fetchLinearSearch } from './lib/linear.mjs';
 import { focusTerminal, peekTerminalScreen } from './lib/terminals.mjs';
 import { readDefaults, updateDefault, listStaleWorktrees, removeStaleWorktree, defaultWorktreeRmRun } from './lib/qol.mjs';
+import {
+  DEFAULT_OFFLINE_AFTER_MS, ingestHeartbeat, ingestSync, listMachines,
+  hubOverview, hubMissionDetail, hubEpicDetail, hubHealth, hubProposals,
+  hubRepos, findMachineForItem, findMachineForMission, findMachineForEpic,
+  findMachineForNotice, createCommandRelay, isValidMachineId,
+  prepareMissionTransfer, readTransfers, createFleetScheduler,
+} from './lib/hub.mjs';
+import {
+  API_VERSION, startPairing, exchangePairing, verifyDeviceToken,
+  listDevices, revokeDevice, updateDevice,
+} from './lib/mobile.mjs';
+import { isPushConfigured, dispatchFleetNotifications } from './lib/push.mjs';
+import { createRateLimiter } from './lib/ratelimit.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const INDEX_HTML = path.join(HERE, 'public', 'index.html');
 const MAX_BODY = 64 * 1024;
+const MAX_SYNC_BODY = 4 * 1024 * 1024;
 const STUCK_SENDING_MS = 60_000;
 const DEBOUNCE_MS = 300;
 const DEFAULT_PORT = 47380;
@@ -40,8 +54,9 @@ function defaultHome() {
   return process.env.PIPELINE_HOME || path.join(os.homedir(), '.claude', 'pipeline');
 }
 
-async function ensureToken(home) {
-  const file = path.join(home, 'inbox-token');
+async function ensureToken(home, filename = 'inbox-token', envValue = null) {
+  if (typeof envValue === 'string' && envValue.trim().length >= 16) return envValue.trim();
+  const file = path.join(home, filename);
   try {
     const t = (await fsp.readFile(file, 'utf8')).trim();
     if (/^[0-9a-f]{32,}$/i.test(t)) return t;
@@ -61,29 +76,65 @@ function tokenEquals(a, b) {
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 }
 
-function hostOk(hostHeader) {
-  if (typeof hostHeader !== 'string') return false;
-  const h = hostHeader.toLowerCase().replace(/:\d+$/, '');
-  return h === '127.0.0.1' || h === 'localhost';
+function bearerOrHeader(req, headerName) {
+  const h = req.headers[headerName];
+  if (typeof h === 'string' && h.trim()) return h.trim();
+  const auth = req.headers.authorization;
+  if (typeof auth === 'string' && /^Bearer\s+/i.test(auth)) return auth.replace(/^Bearer\s+/i, '').trim();
+  return null;
 }
 
-function originOk(origin) {
+function hostOk(hostHeader, { mode = 'local', allowedHosts = null } = {}) {
+  if (typeof hostHeader !== 'string' || !hostHeader.trim()) return false;
+  const h = hostHeader.toLowerCase().replace(/:\d+$/, '');
+  if (mode !== 'hub') return h === '127.0.0.1' || h === 'localhost';
+  if (Array.isArray(allowedHosts) && allowedHosts.length > 0) return allowedHosts.includes(h);
+  return true;
+}
+
+function originOk(origin, { mode = 'local', hostHeader = '' } = {}) {
   if (origin === undefined) return true; // same-origin GET or a non-browser client
   try {
     const u = new URL(origin);
-    return u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost');
+    if (mode !== 'hub') {
+      return u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost');
+    }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    const reqHost = String(hostHeader || '').toLowerCase().replace(/:\d+$/, '');
+    return Boolean(reqHost) && u.hostname.toLowerCase() === reqHost;
   } catch {
     return false;
   }
 }
 
-function sendJson(res, code, obj) {
+function sendJson(res, code, obj, extraHeaders = null) {
   const body = JSON.stringify(obj);
-  res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+  res.writeHead(code, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    ...(extraHeaders || {}),
+  });
   res.end(body);
 }
 
-function readBody(req) {
+function computeStateEtag(state) {
+  const stable = JSON.stringify(state, (k, v) => {
+    if (k === 'generated' || k === 'last_seen_age_sec' || k === 'heartbeat_age_sec') return undefined;
+    return v;
+  });
+  const hash = crypto.createHash('sha256').update(stable, 'utf8').digest('hex').slice(0, 16);
+  return `W/"${hash}"`;
+}
+
+function etagMatches(ifNoneMatch, etag) {
+  if (typeof ifNoneMatch !== 'string' || !ifNoneMatch.trim()) return false;
+  if (ifNoneMatch.trim() === '*') return true;
+  const norm = (s) => s.trim().replace(/^W\//i, '');
+  const target = norm(etag);
+  return ifNoneMatch.split(',').some((part) => norm(part) === target);
+}
+
+function readBody(req, maxBytes = MAX_BODY) {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
@@ -91,7 +142,7 @@ function readBody(req) {
     req.on('data', (c) => {
       if (failed) return;
       size += c.length;
-      if (size > MAX_BODY) {
+      if (size > maxBytes) {
         failed = true;
         const e = new Error('body too large');
         e.status = 413;
@@ -184,15 +235,25 @@ export async function recoverStuck({ now = Date.now() } = {}) {
 }
 
 // senderHandle: the Orca terminal outside_ask sends go out from; empty means those sends fail at once.
-export async function createServer({ home = defaultHome(), deliverRun, workerList = defaultWorkerList,
+export async function createServer({ home = defaultHome(), mode = (process.env.INBOX_MODE === 'hub' ? 'hub' : 'local'),
+  hubToken = process.env.HUB_TOKEN, bridgeToken: bridgeTokenOpt = process.env.HUB_BRIDGE_TOKEN,
+  allowedHosts = process.env.HUB_HOSTS ? process.env.HUB_HOSTS.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean) : null,
+  offlineAfterMs = DEFAULT_OFFLINE_AFTER_MS, now = Date.now,
+  deliverRun, workerList = defaultWorkerList,
   repoList = defaultRepoList, linearIssue = fetchLinearIssue, linearList = fetchLinearList,
   linearSearch = fetchLinearSearch, terminalFocus = focusTerminal, terminalPeek = peekTerminalScreen,
   worktreeRmRun = defaultWorktreeRmRun, workspacesRoot,
-  senderHandle = process.env.ORCA_TERMINAL_HANDLE, evals = evalsDir() } = {}) {
-  const hasSender = typeof senderHandle === 'string' && senderHandle.trim() !== '';
+  senderHandle = process.env.ORCA_TERMINAL_HANDLE, evals = evalsDir(),
+  trustProxy = process.env.TRUST_PROXY === '1',
+  pushSendFn = null, pushConfig = null,
+  rateLimitMaxAttempts = 10, rateLimitWindowMs = 5 * 60 * 1000 } = {}) {
+  const isHub = mode === 'hub';
+  const hasSender = !isHub && typeof senderHandle === 'string' && senderHandle.trim() !== '';
   home = path.resolve(home);
-  // lib/items.mjs reads PIPELINE_HOME from the environment on every call.
-  process.env.PIPELINE_HOME = home;
+  if (!isHub) {
+    // lib/items.mjs reads PIPELINE_HOME from the environment on every call in local mode.
+    process.env.PIPELINE_HOME = home;
+  }
   await fsp.mkdir(home, { recursive: true });
   if (hasSender) {
     try {
@@ -202,23 +263,104 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
       // non-fatal
     }
   }
-  const token = await ensureToken(home);
-  const recovered = await recoverStuck();
+  const token = await ensureToken(home, 'inbox-token', isHub ? hubToken : null);
+  const bridgeToken = isHub ? await ensureToken(home, 'bridge-token', bridgeTokenOpt) : null;
+  const recovered = isHub ? [] : await recoverStuck();
+  const relay = isHub ? createCommandRelay(home, { now, offlineAfterMs }) : null;
+  const hubOpts = { now, offlineAfterMs };
+  const scheduler = isHub ? createFleetScheduler(home, relay, { ...hubOpts, onChange: () => scheduleChange() }) : null;
+  const pairLimiter = isHub ? createRateLimiter({ maxAttempts: rateLimitMaxAttempts, windowMs: rateLimitWindowMs, now, trustProxy }) : null;
+  const authLimiter = isHub ? createRateLimiter({ maxAttempts: rateLimitMaxAttempts, windowMs: rateLimitWindowMs, now, trustProxy }) : null;
+  const pushEnabled = isHub && Boolean(pushSendFn || pushConfig || isPushConfigured());
+  let lastPushOverview = null;
+  let pushChain = Promise.resolve();
 
-  // --- SSE: one recursive watch on PIPELINE_HOME, debounced, fanned out to clients.
+  function triggerPushCheck() {
+    if (!pushEnabled) return;
+    pushChain = pushChain.then(async () => {
+      const nextOverview = await hubOverview(home, hubOpts);
+      await dispatchFleetNotifications(home, {
+        prevOverview: lastPushOverview,
+        nextOverview,
+        sendFn: pushSendFn,
+        config: pushConfig,
+        now,
+      });
+      lastPushOverview = nextOverview;
+    }).catch(() => {});
+  }
+
+  const pushInterval = pushEnabled ? setInterval(() => triggerPushCheck(), 30_000) : null;
+  if (pushInterval) pushInterval.unref();
+
+  async function dispatchHubCommand(res, spec, { timeoutMs = 15_000 } = {}) {
+    try {
+      const { settled, command } = await relay.enqueueAndWait(spec, { timeoutMs });
+      if (!settled) {
+        return sendJson(res, 202, { ok: true, queued: true, command_id: command.id, machine_id: command.machine_id });
+      }
+      if (command.status === 'succeeded') {
+        scheduleChange();
+        return sendJson(res, 200, { ok: true, machine_id: command.machine_id, command_id: command.id, ...(command.result || {}) });
+      }
+      const code = command.result?.statusCode || 502;
+      return sendJson(res, code, { ok: false, error: command.error || 'remote_command_failed', machine_id: command.machine_id, ...(command.result || {}) });
+    } catch (err) {
+      if (err?.code === 'NOT_FOUND') return sendJson(res, 404, { error: String(err.message) });
+      if (err?.code === 'BAD_VALUE') return sendJson(res, 400, { error: String(err.message) });
+      if (err?.code === 'MACHINE_OFFLINE' || err?.code === 'MACHINE_DRAINING') {
+        return sendJson(res, 409, { error: err.code.toLowerCase(), message: String(err.message) });
+      }
+      throw err;
+    }
+  }
+
+  async function fetchHubFile(res, { machine_id, payload }) {
+    try {
+      const { settled, command } = await relay.enqueueAndWait({
+        machine_id,
+        type: 'fetch_file',
+        allowDraining: true,
+        payload,
+      }, { timeoutMs: 15_000 });
+      if (!settled) return sendJson(res, 504, { error: 'bridge_timeout' });
+      if (command.status !== 'succeeded' || typeof command.result?.content !== 'string') {
+        const code = command.result?.statusCode || 502;
+        return sendJson(res, code, { error: command.error || 'fetch_failed' });
+      }
+      const html = command.result.html === true;
+      res.writeHead(200, {
+        'content-type': (html ? 'text/html' : 'text/plain') + '; charset=utf-8',
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': DETAIL_CSP,
+        'referrer-policy': 'no-referrer',
+      });
+      return res.end(command.result.content);
+    } catch (err) {
+      if (err?.code === 'NOT_FOUND') return sendJson(res, 404, { error: String(err.message) });
+      if (err?.code === 'MACHINE_OFFLINE') return sendJson(res, 409, { error: 'machine_offline', message: String(err.message) });
+      throw err;
+    }
+  }
+
+  // --- SSE: debounced change fan-out to connected dashboards.
   const clients = new Set();
   let debounce = null;
   const fire = () => {
     debounce = null;
     for (const res of clients) res.write('event: change\ndata: {}\n\n');
   };
-  const watcher = fs.watch(home, { recursive: true }, (_type, name) => {
-    if (name && (String(name).endsWith('.lock') || path.basename(String(name)) === 'inbox-token')) return;
+  const scheduleChange = () => {
     if (clients.size === 0) return;
     if (debounce) clearTimeout(debounce);
     debounce = setTimeout(fire, DEBOUNCE_MS);
+  };
+  const watcher = isHub ? null : fs.watch(home, { recursive: true }, (_type, name) => {
+    if (name && (String(name).endsWith('.lock') || path.basename(String(name)) === 'inbox-token')) return;
+    scheduleChange();
   });
-  watcher.on('error', () => {});
+  if (watcher) watcher.on('error', () => {});
 
   const deliverOpts = deliverRun ? { run: deliverRun } : {};
 
@@ -325,7 +467,65 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
     const p = url.pathname;
     const method = req.method;
 
-    if (!hostOk(req.headers.host) || !originOk(req.headers.origin)) return sendJson(res, 403, { error: 'bad_origin' });
+    if (method === 'GET' && p === '/healthz') {
+      return sendJson(res, 200, { ok: true, mode });
+    }
+
+    if (!hostOk(req.headers.host, { mode, allowedHosts }) || !originOk(req.headers.origin, { mode, hostHeader: req.headers.host })) {
+      return sendJson(res, 403, { error: 'bad_origin' });
+    }
+
+    // Bridge-authenticated fleet ingestion & command routes (Hub mode only).
+    if (isHub && (p === '/api/fleet/heartbeat' || p === '/api/fleet/sync' || p === '/api/fleet/commands/stream' || /^\/api\/fleet\/commands\/[^/]+\/ack$/.test(p))) {
+      const bTok = bearerOrHeader(req, 'x-bridge-token');
+      if (!tokenEquals(bTok, bridgeToken)) return sendJson(res, 403, { error: 'bad_bridge_token' });
+      try {
+        if (p === '/api/fleet/commands/stream') {
+          if (method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' });
+          const mid = (url.searchParams.get('machine_id') || '').trim();
+          if (!isValidMachineId(mid)) return sendJson(res, 400, { error: 'invalid_machine_id' });
+          res.writeHead(200, {
+            'content-type': 'text/event-stream; charset=utf-8',
+            'cache-control': 'no-store',
+            connection: 'keep-alive',
+          });
+          res.write(': connected\n\n');
+          const detach = relay.attachStream(mid, res);
+          req.on('close', detach);
+          return;
+        }
+        if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+        const ackM = /^\/api\/fleet\/commands\/([^/]+)\/ack$/.exec(p);
+        if (ackM) {
+          const cmdId = decodeURIComponent(ackM[1]);
+          const body = await readBody(req, MAX_BODY);
+          const cmd = await relay.ack(body.machine_id, cmdId, { ok: body.ok === true, result: body.result ?? null, error: body.error ?? null });
+          scheduleChange();
+          return sendJson(res, 200, { ok: true, command: cmd });
+        }
+        if (p === '/api/fleet/heartbeat') {
+          const body = await readBody(req, MAX_BODY);
+          const out = await ingestHeartbeat(home, body, hubOpts);
+          if (out.changed) {
+            scheduleChange();
+            scheduler.runAutoDispatch().catch(() => {});
+            triggerPushCheck();
+          }
+          const pending_commands = await relay.claimPending(out.machine.id);
+          return sendJson(res, 200, { ...out, pending_commands });
+        }
+        const body = await readBody(req, MAX_SYNC_BODY);
+        const out = await ingestSync(home, body, hubOpts);
+        scheduleChange();
+        scheduler.runAutoDispatch().catch(() => {});
+        triggerPushCheck();
+        return sendJson(res, 200, out);
+      } catch (err) {
+        if (err?.code === 'BAD_VALUE') return sendJson(res, 400, { error: String(err.message) });
+        if (err?.code === 'NOT_FOUND') return sendJson(res, 404, { error: String(err.message) });
+        throw err;
+      }
+    }
 
     if (method === 'GET' && p === '/') {
       if (!tokenEquals(url.searchParams.get('t'), token)) {
@@ -345,20 +545,250 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
 
     if (!p.startsWith('/api/')) return sendJson(res, 404, { error: 'not_found' });
 
-    // Token: header on every /api call; GETs may use ?t= instead (EventSource and opened links cannot set headers).
+    // Unauthenticated mobile pairing exchange (Hub mode only, rate-limited per IP).
+    if (p === '/api/mobile/pair/exchange') {
+      if (!isHub) return sendJson(res, 501, { error: 'hub_mode_only' });
+      if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+      const ip = pairLimiter.getKey(req);
+      const rl = pairLimiter.consume(ip);
+      if (!rl.allowed) {
+        return sendJson(res, 429, { error: 'rate_limited', retry_after: rl.retryAfterSec }, { 'retry-after': String(rl.retryAfterSec) });
+      }
+      const body = await readBody(req);
+      try {
+        const result = await exchangePairing(home, body, { now });
+        return sendJson(res, 200, result);
+      } catch (err) {
+        if (err?.code === 'INVALID_CODE' || err?.code === 'EXPIRED_CODE') {
+          return sendJson(res, 401, { error: err.code.toLowerCase(), message: String(err.message) });
+        }
+        if (err?.code === 'BAD_VALUE') {
+          return sendJson(res, 400, { error: String(err.message) });
+        }
+        throw err;
+      }
+    }
+
+    // Auth rate-limit check in Hub mode (blocks brute-force token guessing).
+    const clientIp = isHub ? authLimiter.getKey(req) : null;
+    if (isHub) {
+      const authRl = authLimiter.check(clientIp);
+      if (authRl.limited) {
+        return sendJson(res, 429, { error: 'rate_limited', retry_after: authRl.retryAfterSec }, { 'retry-after': String(authRl.retryAfterSec) });
+      }
+    }
+
+    // Token: X-Inbox-Token header (or ?t= on GET), plus Authorization: Bearer <device_token> in Hub mode.
     const headerTok = req.headers['x-inbox-token'];
-    const authed = method === 'POST'
+    const isDashboardAuth = method === 'POST'
       ? tokenEquals(headerTok, token)
       : tokenEquals(headerTok, token) || tokenEquals(url.searchParams.get('t'), token);
-    if (!authed) return sendJson(res, 403, { error: 'bad_token' });
+    let authedDevice = null;
+    if (!isDashboardAuth && isHub) {
+      const authHdr = req.headers.authorization;
+      const bearer = typeof authHdr === 'string' && /^Bearer\s+/i.test(authHdr)
+        ? authHdr.replace(/^Bearer\s+/i, '').trim()
+        : null;
+      if (bearer) {
+        authedDevice = await verifyDeviceToken(home, bearer, { now });
+      }
+    }
+    if (!isDashboardAuth && !authedDevice) {
+      if (isHub) authLimiter.record(clientIp);
+      return sendJson(res, 403, { error: 'bad_token' });
+    }
 
+    // Mobile pairing, bootstrap & device management routes (Hub mode).
+    if (p === '/api/mobile/bootstrap') {
+      if (!isHub) return sendJson(res, 501, { error: 'hub_mode_only' });
+      if (method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' });
+      return sendJson(res, 200, {
+        api_version: API_VERSION,
+        mode: 'hub',
+        features: { push: pushEnabled, transfer: true, queue: true, artifacts: true },
+        device: authedDevice,
+      });
+    }
+    if (p === '/api/mobile/pair/start') {
+      if (!isHub) return sendJson(res, 501, { error: 'hub_mode_only' });
+      if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+      if (!isDashboardAuth) return sendJson(res, 403, { error: 'dashboard_token_required' });
+      const body = await readBody(req);
+      const fwdProto = trustProxy && typeof req.headers['x-forwarded-proto'] === 'string'
+        ? req.headers['x-forwarded-proto'].split(',')[0].trim()
+        : '';
+      const proto = fwdProto === 'https' || fwdProto === 'http' ? fwdProto : 'http';
+      const defaultHubUrl = req.headers.host ? `${proto}://${req.headers.host}` : '';
+      const hubUrl = typeof body.hub_url === 'string' && body.hub_url.trim() ? body.hub_url.trim() : defaultHubUrl;
+      const ttlMs = typeof body.ttl_ms === 'number' && body.ttl_ms > 0 ? body.ttl_ms : undefined;
+      return sendJson(res, 200, startPairing({ hubUrl, ttlMs, now }));
+    }
+    if (p === '/api/mobile/devices') {
+      if (!isHub) return sendJson(res, 501, { error: 'hub_mode_only' });
+      if (method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' });
+      if (!isDashboardAuth) return sendJson(res, 403, { error: 'dashboard_token_required' });
+      return sendJson(res, 200, { devices: await listDevices(home) });
+    }
+    if (p === '/api/mobile/devices/me') {
+      if (!isHub) return sendJson(res, 501, { error: 'hub_mode_only' });
+      if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+      if (!authedDevice) return sendJson(res, 403, { error: 'device_token_required' });
+      const body = await readBody(req);
+      try {
+        const device = await updateDevice(home, authedDevice.id, body, { now });
+        return sendJson(res, 200, { ok: true, device });
+      } catch (err) {
+        if (err?.code === 'NOT_FOUND') return sendJson(res, 404, { error: String(err.message) });
+        if (err?.code === 'REVOKED') return sendJson(res, 403, { error: 'device_revoked' });
+        if (err?.code === 'BAD_VALUE') return sendJson(res, 400, { error: String(err.message) });
+        throw err;
+      }
+    }
+    const devRevoke = /^\/api\/mobile\/devices\/([^/]+)\/revoke$/.exec(p);
+    if (devRevoke) {
+      if (!isHub) return sendJson(res, 501, { error: 'hub_mode_only' });
+      if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+      if (!isDashboardAuth) return sendJson(res, 403, { error: 'dashboard_token_required' });
+      let deviceId;
+      try {
+        deviceId = decodeURIComponent(devRevoke[1]);
+      } catch {
+        return sendJson(res, 404, { error: 'not_found' });
+      }
+      try {
+        const device = await revokeDevice(home, deviceId, { now });
+        return sendJson(res, 200, { ok: true, device });
+      } catch (err) {
+        if (err?.code === 'NOT_FOUND') return sendJson(res, 404, { error: String(err.message) });
+        if (err?.code === 'BAD_VALUE') return sendJson(res, 400, { error: String(err.message) });
+        throw err;
+      }
+    }
+
+    if (method === 'GET' && p === '/api/fleet/machines') {
+      if (!isHub) return sendJson(res, 200, { mode: 'local', machines: [] });
+      return sendJson(res, 200, { mode: 'hub', machines: await listMachines(home, hubOpts) });
+    }
+    if (method === 'GET' && p === '/api/fleet/commands') {
+      if (!isHub) return sendJson(res, 200, { commands: [] });
+      const machineId = url.searchParams.get('machine') || null;
+      return sendJson(res, 200, { commands: await relay.listCommands({ machineId }) });
+    }
+    if (method === 'GET' && p === '/api/fleet/transfers') {
+      if (!isHub) return sendJson(res, 200, { transfers: {} });
+      return sendJson(res, 200, { transfers: await readTransfers(home) });
+    }
+    if (p === '/api/fleet/scheduler') {
+      if (!isHub) return sendJson(res, 501, { error: 'hub_mode_only' });
+      if (method === 'GET') return sendJson(res, 200, { scheduler: await scheduler.getConfig() });
+      if (method === 'POST') {
+        const body = await readBody(req);
+        try {
+          const next = await scheduler.updateConfig(body);
+          let dispatched = [];
+          if (next.enabled || body.sweep === true) {
+            const sweep = await scheduler.runAutoDispatch({ force: body.sweep === true, wait: body.wait === true });
+            dispatched = sweep.dispatched || [];
+          }
+          return sendJson(res, 200, { ok: true, scheduler: next, dispatched });
+        } catch (err) {
+          if (err?.code === 'BAD_VALUE') return sendJson(res, 400, { error: String(err.message) });
+          throw err;
+        }
+      }
+      return sendJson(res, 405, { error: 'method_not_allowed' });
+    }
+    if (p === '/api/fleet/queue') {
+      if (!isHub) return sendJson(res, 501, { error: 'hub_mode_only' });
+      if (method === 'GET') {
+        const includeClosed = url.searchParams.get('all') === '1';
+        return sendJson(res, 200, {
+          scheduler: await scheduler.getConfig(),
+          queue: await scheduler.listQueue({ includeClosed }),
+        });
+      }
+      if (method === 'POST') {
+        const body = await readBody(req);
+        try {
+          const item = await scheduler.enqueueItem(body);
+          const sweep = await scheduler.runAutoDispatch({ wait: true });
+          const updated = (await scheduler.listQueue({ includeClosed: true })).find((x) => x.id === item.id) || item;
+          return sendJson(res, 200, { ok: true, item: updated, auto_dispatched: sweep.dispatched || [] });
+        } catch (err) {
+          if (err?.code === 'BAD_VALUE') return sendJson(res, 400, { error: String(err.message) });
+          throw err;
+        }
+      }
+      return sendJson(res, 405, { error: 'method_not_allowed' });
+    }
+    const qAct = /^\/api\/fleet\/queue\/([^/]+)\/(assign|cancel)$/.exec(p);
+    if (qAct) {
+      if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+      if (!isHub) return sendJson(res, 501, { error: 'hub_mode_only' });
+      let qid;
+      try {
+        qid = decodeURIComponent(qAct[1]);
+      } catch {
+        return sendJson(res, 404, { error: 'not_found' });
+      }
+      try {
+        if (qAct[2] === 'cancel') {
+          return sendJson(res, 200, { ok: true, item: await scheduler.cancelItem(qid) });
+        }
+        const body = await readBody(req);
+        const machineId = typeof body.machine_id === 'string' && body.machine_id.trim() ? body.machine_id.trim() : null;
+        const resAssign = await scheduler.assignItem(qid, { machineId, wait: true });
+        return sendJson(res, 200, { ok: true, item: resAssign.item, command_id: resAssign.command.id });
+      } catch (err) {
+        if (err?.code === 'NOT_FOUND') return sendJson(res, 404, { error: String(err.message) });
+        if (err?.code === 'BAD_VALUE') return sendJson(res, 400, { error: String(err.message) });
+        if (err?.code === 'CONFLICT' || err?.code === 'NO_CAPACITY' || err?.code === 'MACHINE_OFFLINE' || err?.code === 'MACHINE_DRAINING') {
+          return sendJson(res, 409, { error: err.code.toLowerCase(), message: String(err.message) });
+        }
+        throw err;
+      }
+    }
+    const mdDrain = /^\/api\/fleet\/machines\/([^/]+)\/drain$/.exec(p);
+    if (mdDrain) {
+      if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+      if (!isHub) return sendJson(res, 501, { error: 'hub_mode_only' });
+      let mid;
+      try {
+        mid = decodeURIComponent(mdDrain[1]);
+      } catch {
+        return sendJson(res, 404, { error: 'not_found' });
+      }
+      const body = await readBody(req);
+      if (typeof body.draining !== 'boolean') return sendJson(res, 400, { error: 'draining_boolean_required' });
+      return dispatchHubCommand(res, {
+        machine_id: mid,
+        type: 'set_drain',
+        allowDraining: true,
+        payload: { draining: body.draining, checkpoint: body.checkpoint === true },
+      });
+    }
     if (method === 'GET' && p === '/api/state') {
-      return sendJson(res, 200, await overview({ workerList, listItems, home }));
+      const state = isHub
+        ? await hubOverview(home, { ...hubOpts, machineFilter: url.searchParams.get('machine') || null })
+        : await overview({ workerList, listItems, home });
+      const etag = computeStateEtag(state);
+      if (etagMatches(req.headers['if-none-match'], etag)) {
+        res.writeHead(304, { etag, 'cache-control': 'no-cache' });
+        return res.end();
+      }
+      return sendJson(res, 200, state, { etag });
     }
     if (method === 'POST' && p === '/api/watchdog/resume') {
+      if (isHub) {
+        const body = await readBody(req);
+        const mid = typeof body.machine_id === 'string' ? body.machine_id.trim() : '';
+        if (!mid) return sendJson(res, 400, { error: 'machine_id_required' });
+        return dispatchHubCommand(res, { machine_id: mid, type: 'resume_watchdog', payload: {} });
+      }
       return sendJson(res, 200, await resumeWatchdog(home));
     }
     if (p === '/api/defaults') {
+      if (isHub) return sendJson(res, 200, { prefixes: {} });
       if (method === 'GET') return sendJson(res, 200, await readDefaults(home));
       if (method === 'POST') {
         const body = await readBody(req);
@@ -382,6 +812,7 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
       return sendJson(res, 200, { worktrees: await listStaleWorktrees(opts) });
     }
     if (method === 'POST' && p === '/api/worktrees/cleanup') {
+      if (isHub) return sendJson(res, 501, { error: 'not_supported_in_hub_mode' });
       const body = await readBody(req);
       const wtPath = typeof body.path === 'string' ? body.path.trim() : '';
       if (!wtPath) return sendJson(res, 400, { error: 'path_required' });
@@ -395,6 +826,7 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
       }
     }
     if (method === 'GET' && p === '/api/repos') {
+      if (isHub) return sendJson(res, 200, { repos: await hubRepos(home, hubOpts) });
       try {
         return sendJson(res, 200, { repos: await repoList() });
       } catch (err) {
@@ -442,6 +874,7 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
     }
     const tm = /^\/api\/terminals\/([^/]+)\/(focus|screen)$/.exec(p);
     if (tm) {
+      if (isHub) return sendJson(res, 501, { error: 'not_supported_in_hub_mode' });
       let handle;
       try {
         handle = decodeURIComponent(tm[1]);
@@ -478,6 +911,26 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
       const start_at = typeof body.start_at === 'string' && body.start_at.trim() ? body.start_at.trim() : null;
       if (!ticket && !prompt) return sendJson(res, 400, { error: 'ticket_or_prompt_required' });
       if (!repo) return sendJson(res, 400, { error: 'repo_required' });
+      if (isHub) {
+        let targetId = typeof body.machine_id === 'string' ? body.machine_id.trim() : '';
+        if (body.queue === true || targetId === '__queue__') {
+          const item = await scheduler.enqueueItem({ ticket, prompt, repo, base_branch, autopilot, mode, priority: body.priority });
+          const sweep = await scheduler.runAutoDispatch({ wait: true });
+          const updated = (await scheduler.listQueue({ includeClosed: true })).find((x) => x.id === item.id) || item;
+          return sendJson(res, 200, { ok: true, mode: updated.status === 'dispatched' ? 'auto_dispatched' : 'queued', item: updated, auto_dispatched: sweep.dispatched || [] });
+        }
+        if (!targetId) {
+          const online = (await listMachines(home, hubOpts)).filter((m) => m.status === 'online');
+          if (online.length === 1) targetId = online[0].id;
+          else return sendJson(res, 400, { error: 'machine_id_required', online_machines: online.map((m) => ({ id: m.id, name: m.name })) });
+        }
+        return dispatchHubCommand(res, {
+          machine_id: targetId,
+          type: 'dispatch_mission',
+          allowDraining: false,
+          payload: { ticket, prompt, repo, base_branch, start_at, autopilot, mode },
+        });
+      }
       if (start_at) {
         const ms = Date.parse(start_at);
         if (Number.isNaN(ms)) return sendJson(res, 400, { error: 'bad_start_at' });
@@ -503,6 +956,12 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
         nid = decodeURIComponent(nc[1]);
       } catch {
         return sendJson(res, 404, { error: 'not_found' });
+      }
+      if (isHub) {
+        const body = await readBody(req);
+        const owner = body.machine_id ? { id: String(body.machine_id) } : await findMachineForNotice(home, nid, hubOpts);
+        if (!owner) return sendJson(res, 404, { error: 'not_found' });
+        return dispatchHubCommand(res, { machine_id: owner.id, type: 'clear_notice', payload: { id: nid } });
       }
       try {
         return sendJson(res, 200, await clearNotice(home, nid));
@@ -560,7 +1019,6 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
       if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
       const body = await readBody(req);
       if (typeof body.autopilot !== 'boolean') return sendJson(res, 400, { error: 'autopilot_boolean_required' });
-      if (!hasSender) return sendJson(res, 409, { error: NO_SENDER_ERROR });
       let slug, tid;
       try {
         slug = decodeURIComponent(ap[2]);
@@ -569,6 +1027,14 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
         return sendJson(res, 404, { error: 'not_found' });
       }
       const kind = ap[1] === 'epics' ? 'epic' : 'mission';
+      if (isHub) {
+        const owner = body.machine_id
+          ? { id: String(body.machine_id) }
+          : (kind === 'epic' ? await findMachineForEpic(home, slug, tid, hubOpts) : await findMachineForMission(home, slug, tid, hubOpts));
+        if (!owner) return sendJson(res, 404, { error: 'not_found' });
+        return dispatchHubCommand(res, { machine_id: owner.id, type: 'set_autopilot', payload: { kind, slug, id: tid, autopilot: body.autopilot } });
+      }
+      if (!hasSender) return sendJson(res, 409, { error: NO_SENDER_ERROR });
       const flag = body.autopilot ? 'on' : 'off';
       const result = await sendOutsideAsk({
         home,
@@ -579,10 +1045,37 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
       if (!result.ok) return sendJson(res, 502, { ok: false, error: result.error });
       return sendJson(res, 200, { ok: true, message_id: result.message_id, autopilot: body.autopilot });
     }
+    const mt = /^\/api\/missions\/([^/]+)\/([^/]+)\/transfer$/.exec(p);
+    if (mt) {
+      if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+      if (!isHub) return sendJson(res, 501, { error: 'hub_mode_only' });
+      let slug, tid;
+      try {
+        slug = decodeURIComponent(mt[1]);
+        tid = decodeURIComponent(mt[2]);
+      } catch {
+        return sendJson(res, 404, { error: 'not_found' });
+      }
+      const body = await readBody(req);
+      const toMachineId = typeof body.to_machine_id === 'string' ? body.to_machine_id.trim() : '';
+      const fromMachineId = typeof body.from_machine_id === 'string' && body.from_machine_id.trim() ? body.from_machine_id.trim() : null;
+      if (!toMachineId) return sendJson(res, 400, { error: 'to_machine_id_required' });
+      try {
+        const { transfer, commandSpec } = await prepareMissionTransfer(home, { slug, id: tid, toMachineId, fromMachineId }, hubOpts);
+        scheduleChange();
+        return dispatchHubCommand(res, commandSpec);
+      } catch (err) {
+        if (err?.code === 'NOT_FOUND') return sendJson(res, 404, { error: String(err.message) });
+        if (err?.code === 'BAD_VALUE') return sendJson(res, 400, { error: String(err.message) });
+        if (err?.code === 'MACHINE_OFFLINE' || err?.code === 'MACHINE_DRAINING') {
+          return sendJson(res, 409, { error: err.code.toLowerCase(), message: String(err.message) });
+        }
+        throw err;
+      }
+    }
     const rt = /^\/api\/missions\/([^/]+)\/([^/]+)\/retry$/.exec(p);
     if (rt) {
       if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
-      if (!hasSender) return sendJson(res, 409, { error: NO_SENDER_ERROR });
       let slug, tid;
       try {
         slug = decodeURIComponent(rt[1]);
@@ -592,6 +1085,12 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
       }
       const body = await readBody(req);
       const stage = typeof body.stage === 'string' && body.stage.trim() ? body.stage.trim() : 'current';
+      if (isHub) {
+        const owner = body.machine_id ? { id: String(body.machine_id) } : await findMachineForMission(home, slug, tid, hubOpts);
+        if (!owner) return sendJson(res, 404, { error: 'not_found' });
+        return dispatchHubCommand(res, { machine_id: owner.id, type: 'retry_mission', payload: { slug, id: tid, stage } });
+      }
+      if (!hasSender) return sendJson(res, 409, { error: NO_SENDER_ERROR });
       const result = await sendOutsideAsk({
         home,
         subject: `Retry ${stage} for ${tid}`,
@@ -603,8 +1102,20 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
     }
     if (method === 'GET' && p === '/api/events') return handleEvents(req, res);
 
-    if (method === 'GET' && p === '/api/health') return sendJson(res, 200, await health({ home, evals }));
-    if (method === 'GET' && p === '/api/proposals') return sendJson(res, 200, { proposals: await listProposals(home) });
+    if (method === 'GET' && p === '/api/health') {
+      if (isHub) {
+        const machineId = url.searchParams.get('machine') || null;
+        return sendJson(res, 200, await hubHealth(home, { machineId, now, offlineAfterMs }));
+      }
+      return sendJson(res, 200, await health({ home, evals }));
+    }
+    if (method === 'GET' && p === '/api/proposals') {
+      if (isHub) {
+        const machineId = url.searchParams.get('machine') || null;
+        return sendJson(res, 200, { proposals: await hubProposals(home, { machineId, now, offlineAfterMs }) });
+      }
+      return sendJson(res, 200, { proposals: await listProposals(home) });
+    }
     const pd = /^\/api\/proposals\/([^/]+)\/diff$/.exec(p);
     if (pd) {
       if (method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' });
@@ -682,6 +1193,14 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
       } catch {
         return sendJson(res, 404, { error: 'not_found' });
       }
+      if (isHub) {
+        const idx = Number(url.searchParams.get('idx'));
+        if (!Number.isInteger(idx) || idx < 0) return sendJson(res, 404, { error: 'no_artifact' });
+        const explicitM = url.searchParams.get('machine');
+        const owner = explicitM ? { id: explicitM } : await findMachineForMission(home, slug, mid, hubOpts);
+        if (!owner) return sendJson(res, 404, { error: 'not_found' });
+        return fetchHubFile(res, { machine_id: owner.id, payload: { kind: 'mission_artifact', slug, id: mid, idx } });
+      }
       const d = await missionDetail(slug, mid, { home, listItems });
       if (!d) return sendJson(res, 404, { error: 'not_found' });
       const idx = Number(url.searchParams.get('idx'));
@@ -721,7 +1240,9 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
       } catch {
         return sendJson(res, 404, { error: 'not_found' });
       }
-      const d = await missionDetail(slug, mid, { home, listItems });
+      const d = isHub
+        ? await hubMissionDetail(home, slug, mid, { machineId: url.searchParams.get('machine') || null, now, offlineAfterMs })
+        : await missionDetail(slug, mid, { home, listItems });
       return d ? sendJson(res, 200, d) : sendJson(res, 404, { error: 'not_found' });
     }
 
@@ -734,6 +1255,14 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
         eid = decodeURIComponent(ea[2]);
       } catch {
         return sendJson(res, 404, { error: 'not_found' });
+      }
+      if (isHub) {
+        const idx = Number(url.searchParams.get('idx'));
+        if (!Number.isInteger(idx) || idx < 0) return sendJson(res, 404, { error: 'no_artifact' });
+        const explicitM = url.searchParams.get('machine');
+        const owner = explicitM ? { id: explicitM } : await findMachineForEpic(home, slug, eid, hubOpts);
+        if (!owner) return sendJson(res, 404, { error: 'not_found' });
+        return fetchHubFile(res, { machine_id: owner.id, payload: { kind: 'epic_artifact', slug, id: eid, idx } });
       }
       const d = await epicDetail(slug, eid, { home });
       if (!d) return sendJson(res, 404, { error: 'not_found' });
@@ -774,7 +1303,9 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
       } catch {
         return sendJson(res, 404, { error: 'not_found' });
       }
-      const d = await epicDetail(slug, eid, { home });
+      const d = isHub
+        ? await hubEpicDetail(home, slug, eid, { machineId: url.searchParams.get('machine') || null, now, offlineAfterMs })
+        : await epicDetail(slug, eid, { home });
       return d ? sendJson(res, 200, d) : sendJson(res, 404, { error: 'not_found' });
     }
 
@@ -786,11 +1317,33 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
       } catch {
         return sendJson(res, 404, { error: 'not_found' });
       }
+      if (isHub && method === 'POST' && (m[2] === 'answer' || m[2] === 'discuss' || m[2] === 'close')) {
+        const body = await readBody(req);
+        const owner = body.machine_id ? { id: String(body.machine_id) } : await findMachineForItem(home, id, hubOpts);
+        if (!owner) return sendJson(res, 404, { error: 'not_found' });
+        if (m[2] === 'answer' || m[2] === 'discuss') {
+          const text = typeof body.text === 'string' ? body.text.trim() : '';
+          if (!text) return sendJson(res, 400, { error: 'empty_text' });
+          const type = m[2] === 'answer' ? 'answer_escalation' : 'discuss_escalation';
+          return dispatchHubCommand(res, { machine_id: owner.id, type, payload: { id, text } });
+        }
+        const reason = typeof body.reason === 'string' && body.reason.trim() ? body.reason.trim() : null;
+        return dispatchHubCommand(res, { machine_id: owner.id, type: 'close_escalation', payload: { id, reason } });
+      }
+      if (isHub && method === 'GET' && m[2] === 'detail') {
+        const explicitM = url.searchParams.get('machine');
+        const owner = explicitM ? { id: explicitM } : await findMachineForItem(home, id, hubOpts);
+        if (!owner) return sendJson(res, 404, { error: 'not_found' });
+        return fetchHubFile(res, { machine_id: owner.id, payload: { kind: 'item_detail', id } });
+      }
       if (method === 'POST' && m[2] === 'answer') return handleAnswer(id, req, res);
       if (method === 'POST' && m[2] === 'discuss') return handleDiscuss(id, req, res);
       if (method === 'POST' && m[2] === 'close') return handleClose(id, req, res);
       if (method === 'GET' && m[2] === 'detail') return handleDetail(id, res);
       return sendJson(res, 405, { error: 'method_not_allowed' });
+    }
+    if (isHub && method === 'POST') {
+      return sendJson(res, 501, { error: 'not_supported_in_hub_mode' });
     }
     return sendJson(res, 404, { error: 'not_found' });
   }
@@ -802,32 +1355,47 @@ export async function createServer({ home = defaultHome(), deliverRun, workerLis
     });
   });
   server.on('close', () => {
-    watcher.close();
+    if (watcher) watcher.close();
     if (debounce) clearTimeout(debounce);
+    if (pushInterval) clearInterval(pushInterval);
   });
   const origClose = server.close.bind(server);
   server.close = (cb) => {
     for (const res of clients) res.end();
     clients.clear();
+    if (relay) relay.closeAll();
+    if (pushInterval) clearInterval(pushInterval);
     return origClose(cb);
   };
 
-  return { server, token, home, recovered, hasSender };
+  return { server, token, bridgeToken, mode, home, recovered, hasSender, pushEnabled };
 }
 
-// Run directly: node inbox/server.mjs
+// Run directly: node inbox/server.mjs [--mode hub]
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const port = Number(process.env.INBOX_PORT || DEFAULT_PORT);
+  const args = process.argv.slice(2);
+  const modeIdx = args.indexOf('--mode');
+  const cliMode = modeIdx >= 0 ? args[modeIdx + 1] : null;
+  const mode = cliMode === 'hub' || process.env.INBOX_MODE === 'hub' ? 'hub' : 'local';
+  const port = Number(process.env.INBOX_PORT || process.env.PORT || DEFAULT_PORT);
+  const host = mode === 'hub' ? (process.env.INBOX_HOST || '0.0.0.0') : '127.0.0.1';
   // The server never reads stdin: keys typed into its terminal do nothing.
-  const { server, token, home, recovered, hasSender } = await createServer();
-  server.listen(port, '127.0.0.1', () => {
+  const { server, token, bridgeToken, home, recovered, hasSender, pushEnabled } = await createServer({ mode });
+  server.listen(port, host, () => {
     const { port: p } = server.address();
+    console.log('Mode: ' + mode);
     console.log('Pipeline home: ' + home);
-    if (!hasSender) {
-      console.log('WARNING: ORCA_TERMINAL_HANDLE is not set. Start it with /inbox so it runs in its own Orca terminal; ' +
-        'answers to the coordinator will fail.');
+    if (mode === 'hub') {
+      console.log('Bridge token: ' + bridgeToken);
+      console.log('Push notifications: ' + (pushEnabled ? 'enabled (FCM HTTP v1)' : 'disabled (set FCM_PROJECT_ID, FCM_CLIENT_EMAIL, FCM_PRIVATE_KEY to enable)'));
+      console.log('Fleet Hub: http://' + (host === '0.0.0.0' ? '127.0.0.1' : host) + ':' + p + '/?t=' + token);
+    } else {
+      if (!hasSender) {
+        console.log('WARNING: ORCA_TERMINAL_HANDLE is not set. Start it with /inbox so it runs in its own Orca terminal; ' +
+          'answers to the coordinator will fail.');
+      }
+      if (recovered.length) console.log('recovered ' + recovered.length + ' item(s) stuck in sending');
+      console.log('Factory inbox: http://127.0.0.1:' + p + '/?t=' + token);
     }
-    if (recovered.length) console.log('recovered ' + recovered.length + ' item(s) stuck in sending');
-    console.log('Factory inbox: http://127.0.0.1:' + p + '/?t=' + token);
   });
 }
