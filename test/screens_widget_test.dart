@@ -361,9 +361,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(calls, contains('POST /api/fleet/scheduler'));
 
-    // Drain MacBook Pro
+    // Drain MacBook Pro (confirms drain dialog when activeMissions > 0)
     await tester.ensureVisible(find.byKey(const Key('fleet_drain_btn_mac-1')));
     await tester.tap(find.byKey(const Key('fleet_drain_btn_mac-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('fleet_drain_confirm_btn')));
     await tester.pumpAndSettle();
     expect(calls, contains('POST /api/fleet/machines/mac-1/drain'));
   });

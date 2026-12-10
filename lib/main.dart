@@ -1,4 +1,8 @@
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:marionette_flutter/marionette_flutter.dart';
 
 import 'screens/home_shell.dart';
 import 'screens/pair_screen.dart';
@@ -6,7 +10,12 @@ import 'state/fleet_store.dart';
 import 'theme/fleet_theme.dart';
 
 void main() {
-  WidgetsFlutterBinding.ensureInitialized();
+  final isFlutterTest = !kIsWeb && Platform.environment.containsKey('FLUTTER_TEST');
+  if (!kReleaseMode && !isFlutterTest) {
+    MarionetteBinding.ensureInitialized();
+  } else {
+    WidgetsFlutterBinding.ensureInitialized();
+  }
   runApp(const FleetMobileApp());
 }
 

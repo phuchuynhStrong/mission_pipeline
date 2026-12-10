@@ -185,6 +185,24 @@ class FleetStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Attaches an in-memory demo client for interactive preview without persisting.
+  void attachDemoClient({
+    required ConnectionConfig config,
+    required HubClient client,
+    required FleetState initialState,
+    required List<RepoInfo> initialRepos,
+  }) {
+    _disposeClient();
+    _config = config;
+    _client = client;
+    _state = initialState;
+    _repos = initialRepos;
+    _error = null;
+    _initialized = true;
+    _sseConnected = true;
+    notifyListeners();
+  }
+
   Future<void> pairWithCode({
     required String hubUrl,
     required String code,

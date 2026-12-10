@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../state/demo_fleet_data.dart';
 import '../state/fleet_store.dart';
 
 enum _PairMethod { pairingCode, directToken }
@@ -47,8 +49,18 @@ class _PairScreenState extends State<PairScreen> {
     }
   }
 
+  Future<void> _pasteInto(TextEditingController controller) async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text?.trim();
+    if (text != null && text.isNotEmpty) {
+      HapticFeedback.selectionClick();
+      controller.text = text;
+    }
+  }
+
   Future<void> _submit() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
+    HapticFeedback.lightImpact();
     final url = _hubUrlController.text.trim();
     try {
       if (_method == _PairMethod.pairingCode) {
@@ -65,7 +77,7 @@ class _PairScreenState extends State<PairScreen> {
         );
       }
     } catch (_) {
-      // Error is stored on FleetStore and rendered inline.
+      // Error is rendered inline via store.error.
     }
   }
 
@@ -80,28 +92,42 @@ class _PairScreenState extends State<PairScreen> {
           body: SafeArea(
             child: Center(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.all(24),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 24,
+                  vertical: 28,
+                ),
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 440),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Icon(
-                        Icons.hub_rounded,
-                        size: 52,
-                        color: scheme.primary,
+                      Center(
+                        child: Container(
+                          width: 60,
+                          height: 60,
+                          decoration: BoxDecoration(
+                            color: scheme.primary.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: scheme.primary.withValues(alpha: 0.25),
+                            ),
+                          ),
+                          child: Icon(
+                            Icons.hub_rounded,
+                            size: 32,
+                            color: scheme.primary,
+                          ),
+                        ),
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 18),
                       Text(
                         'Fleet Hub Mobile',
                         textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
+                        style: Theme.of(context).textTheme.headlineSmall,
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        'Connect to your Mission Pipeline Cloud Fleet Hub to answer escalations, monitor missions, and manage connected Macs.',
+                        'Answer escalations, monitor mission timelines, and orchestrate your Macs from anywhere.',
                         textAlign: TextAlign.center,
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                           color: scheme.onSurfaceVariant,
@@ -113,26 +139,27 @@ class _PairScreenState extends State<PairScreen> {
                           ButtonSegment(
                             value: _PairMethod.pairingCode,
                             label: Text('Pairing Code'),
-                            icon: Icon(Icons.qr_code_2),
+                            icon: Icon(Icons.qr_code_2_rounded, size: 18),
                           ),
                           ButtonSegment(
                             value: _PairMethod.directToken,
                             label: Text('Direct Token'),
-                            icon: Icon(Icons.key_rounded),
+                            icon: Icon(Icons.key_rounded, size: 18),
                           ),
                         ],
                         selected: {_method},
                         onSelectionChanged: store.loading
                             ? null
                             : (next) {
+                                HapticFeedback.selectionClick();
                                 store.clearError();
                                 setState(() => _method = next.first);
                               },
                       ),
-                      const SizedBox(height: 20),
+                      const SizedBox(height: 18),
                       Card(
                         child: Padding(
-                          padding: const EdgeInsets.all(18),
+                          padding: const EdgeInsets.all(20),
                           child: Form(
                             key: _formKey,
                             child: Column(
@@ -142,11 +169,12 @@ class _PairScreenState extends State<PairScreen> {
                                   key: const Key('pair_hub_url_field'),
                                   controller: _hubUrlController,
                                   keyboardType: TextInputType.url,
+                                  textInputAction: TextInputAction.next,
                                   autocorrect: false,
                                   decoration: const InputDecoration(
                                     labelText: 'Hub URL',
                                     hintText: 'https://hub.example.com',
-                                    prefixIcon: Icon(Icons.link),
+                                    prefixIcon: Icon(Icons.link_rounded),
                                   ),
                                   validator: (value) {
                                     final v = value?.trim() ?? '';
@@ -167,12 +195,22 @@ class _PairScreenState extends State<PairScreen> {
                                     key: const Key('pair_code_field'),
                                     controller: _codeController,
                                     autocorrect: false,
+                                    textInputAction: TextInputAction.next,
                                     textCapitalization:
                                         TextCapitalization.characters,
-                                    decoration: const InputDecoration(
+                                    decoration: InputDecoration(
                                       labelText: '8-Char Pairing Code',
                                       hintText: 'ABCD1234',
-                                      prefixIcon: Icon(Icons.pin_outlined),
+                                      prefixIcon: const Icon(Icons.pin_outlined),
+                                      suffixIcon: IconButton(
+                                        tooltip: 'Paste code',
+                                        onPressed: () =>
+                                            _pasteInto(_codeController),
+                                        icon: const Icon(
+                                          Icons.content_paste_rounded,
+                                          size: 18,
+                                        ),
+                                      ),
                                     ),
                                     validator: (value) {
                                       final v = value?.trim() ?? '';
@@ -186,10 +224,12 @@ class _PairScreenState extends State<PairScreen> {
                                   TextFormField(
                                     key: const Key('pair_device_name_field'),
                                     controller: _deviceNameController,
+                                    textInputAction: TextInputAction.done,
+                                    onFieldSubmitted: (_) => _submit(),
                                     decoration: const InputDecoration(
                                       labelText: 'Device Name',
                                       hintText: "Phuc's iPhone",
-                                      prefixIcon: Icon(Icons.smartphone),
+                                      prefixIcon: Icon(Icons.smartphone_rounded),
                                     ),
                                   ),
                                 ] else ...[
@@ -198,19 +238,41 @@ class _PairScreenState extends State<PairScreen> {
                                     controller: _tokenController,
                                     obscureText: _obscureToken,
                                     autocorrect: false,
+                                    textInputAction: TextInputAction.done,
+                                    onFieldSubmitted: (_) => _submit(),
                                     decoration: InputDecoration(
                                       labelText: 'HUB_TOKEN',
                                       hintText: '32-char hex token',
-                                      prefixIcon: const Icon(Icons.vpn_key),
-                                      suffixIcon: IconButton(
-                                        onPressed: () => setState(
-                                          () => _obscureToken = !_obscureToken,
-                                        ),
-                                        icon: Icon(
-                                          _obscureToken
-                                              ? Icons.visibility_outlined
-                                              : Icons.visibility_off_outlined,
-                                        ),
+                                      prefixIcon: const Icon(Icons.vpn_key_rounded),
+                                      suffixIcon: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          IconButton(
+                                            tooltip: 'Paste token',
+                                            onPressed: () =>
+                                                _pasteInto(_tokenController),
+                                            icon: const Icon(
+                                              Icons.content_paste_rounded,
+                                              size: 18,
+                                            ),
+                                          ),
+                                          IconButton(
+                                            tooltip: _obscureToken
+                                                ? 'Show token'
+                                                : 'Hide token',
+                                            onPressed: () => setState(
+                                              () =>
+                                                  _obscureToken = !_obscureToken,
+                                            ),
+                                            icon: Icon(
+                                              _obscureToken
+                                                  ? Icons.visibility_outlined
+                                                  : Icons
+                                                      .visibility_off_outlined,
+                                              size: 18,
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                     ),
                                     validator: (value) {
@@ -230,16 +292,28 @@ class _PairScreenState extends State<PairScreen> {
                                       color: scheme.errorContainer,
                                       borderRadius: BorderRadius.circular(10),
                                     ),
-                                    child: Text(
-                                      store.error!,
-                                      style: TextStyle(
-                                        color: scheme.onErrorContainer,
-                                        fontSize: 13,
-                                      ),
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          Icons.error_outline_rounded,
+                                          size: 18,
+                                          color: scheme.onErrorContainer,
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            store.error!,
+                                            style: TextStyle(
+                                              color: scheme.onErrorContainer,
+                                              fontSize: 13,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ],
-                                const SizedBox(height: 18),
+                                const SizedBox(height: 20),
                                 FilledButton.icon(
                                   key: const Key('pair_submit_button'),
                                   onPressed: store.loading ? null : _submit,
@@ -266,6 +340,18 @@ class _PairScreenState extends State<PairScreen> {
                             ),
                           ),
                         ),
+                      ),
+                      const SizedBox(height: 16),
+                      TextButton.icon(
+                        key: const Key('pair_demo_button'),
+                        onPressed: store.loading
+                            ? null
+                            : () {
+                                HapticFeedback.selectionClick();
+                                DemoFleetHub.activateDemoOn(store);
+                              },
+                        icon: const Icon(Icons.play_circle_outline_rounded, size: 18),
+                        label: const Text('Explore Demo Fleet'),
                       ),
                     ],
                   ),
