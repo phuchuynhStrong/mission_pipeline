@@ -28,6 +28,12 @@ import {
   findMachineForNotice, createCommandRelay, isValidMachineId,
   prepareMissionTransfer, readTransfers, createFleetScheduler,
 } from './lib/hub.mjs';
+import {
+  API_VERSION, startPairing, exchangePairing, verifyDeviceToken,
+  listDevices, revokeDevice, updateDevice,
+} from './lib/mobile.mjs';
+import { isPushConfigured, dispatchFleetNotifications } from './lib/push.mjs';
+import { createRateLimiter } from './lib/ratelimit.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const INDEX_HTML = path.join(HERE, 'public', 'index.html');
@@ -101,10 +107,31 @@ function originOk(origin, { mode = 'local', hostHeader = '' } = {}) {
   }
 }
 
-function sendJson(res, code, obj) {
+function sendJson(res, code, obj, extraHeaders = null) {
   const body = JSON.stringify(obj);
-  res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+  res.writeHead(code, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    ...(extraHeaders || {}),
+  });
   res.end(body);
+}
+
+function computeStateEtag(state) {
+  const stable = JSON.stringify(state, (k, v) => {
+    if (k === 'generated' || k === 'last_seen_age_sec' || k === 'heartbeat_age_sec') return undefined;
+    return v;
+  });
+  const hash = crypto.createHash('sha256').update(stable, 'utf8').digest('hex').slice(0, 16);
+  return `W/"${hash}"`;
+}
+
+function etagMatches(ifNoneMatch, etag) {
+  if (typeof ifNoneMatch !== 'string' || !ifNoneMatch.trim()) return false;
+  if (ifNoneMatch.trim() === '*') return true;
+  const norm = (s) => s.trim().replace(/^W\//i, '');
+  const target = norm(etag);
+  return ifNoneMatch.split(',').some((part) => norm(part) === target);
 }
 
 function readBody(req, maxBytes = MAX_BODY) {
@@ -216,7 +243,10 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
   repoList = defaultRepoList, linearIssue = fetchLinearIssue, linearList = fetchLinearList,
   linearSearch = fetchLinearSearch, terminalFocus = focusTerminal, terminalPeek = peekTerminalScreen,
   worktreeRmRun = defaultWorktreeRmRun, workspacesRoot,
-  senderHandle = process.env.ORCA_TERMINAL_HANDLE, evals = evalsDir() } = {}) {
+  senderHandle = process.env.ORCA_TERMINAL_HANDLE, evals = evalsDir(),
+  trustProxy = process.env.TRUST_PROXY === '1',
+  pushSendFn = null, pushConfig = null,
+  rateLimitMaxAttempts = 10, rateLimitWindowMs = 5 * 60 * 1000 } = {}) {
   const isHub = mode === 'hub';
   const hasSender = !isHub && typeof senderHandle === 'string' && senderHandle.trim() !== '';
   home = path.resolve(home);
@@ -239,6 +269,29 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
   const relay = isHub ? createCommandRelay(home, { now, offlineAfterMs }) : null;
   const hubOpts = { now, offlineAfterMs };
   const scheduler = isHub ? createFleetScheduler(home, relay, { ...hubOpts, onChange: () => scheduleChange() }) : null;
+  const pairLimiter = isHub ? createRateLimiter({ maxAttempts: rateLimitMaxAttempts, windowMs: rateLimitWindowMs, now, trustProxy }) : null;
+  const authLimiter = isHub ? createRateLimiter({ maxAttempts: rateLimitMaxAttempts, windowMs: rateLimitWindowMs, now, trustProxy }) : null;
+  const pushEnabled = isHub && Boolean(pushSendFn || pushConfig || isPushConfigured());
+  let lastPushOverview = null;
+  let pushChain = Promise.resolve();
+
+  function triggerPushCheck() {
+    if (!pushEnabled) return;
+    pushChain = pushChain.then(async () => {
+      const nextOverview = await hubOverview(home, hubOpts);
+      await dispatchFleetNotifications(home, {
+        prevOverview: lastPushOverview,
+        nextOverview,
+        sendFn: pushSendFn,
+        config: pushConfig,
+        now,
+      });
+      lastPushOverview = nextOverview;
+    }).catch(() => {});
+  }
+
+  const pushInterval = pushEnabled ? setInterval(() => triggerPushCheck(), 30_000) : null;
+  if (pushInterval) pushInterval.unref();
 
   async function dispatchHubCommand(res, spec, { timeoutMs = 15_000 } = {}) {
     try {
@@ -456,6 +509,7 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
           if (out.changed) {
             scheduleChange();
             scheduler.runAutoDispatch().catch(() => {});
+            triggerPushCheck();
           }
           const pending_commands = await relay.claimPending(out.machine.id);
           return sendJson(res, 200, { ...out, pending_commands });
@@ -464,6 +518,7 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
         const out = await ingestSync(home, body, hubOpts);
         scheduleChange();
         scheduler.runAutoDispatch().catch(() => {});
+        triggerPushCheck();
         return sendJson(res, 200, out);
       } catch (err) {
         if (err?.code === 'BAD_VALUE') return sendJson(res, 400, { error: String(err.message) });
@@ -490,12 +545,125 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
 
     if (!p.startsWith('/api/')) return sendJson(res, 404, { error: 'not_found' });
 
-    // Token: header on every /api call; GETs may use ?t= instead (EventSource and opened links cannot set headers).
+    // Unauthenticated mobile pairing exchange (Hub mode only, rate-limited per IP).
+    if (p === '/api/mobile/pair/exchange') {
+      if (!isHub) return sendJson(res, 501, { error: 'hub_mode_only' });
+      if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+      const ip = pairLimiter.getKey(req);
+      const rl = pairLimiter.consume(ip);
+      if (!rl.allowed) {
+        return sendJson(res, 429, { error: 'rate_limited', retry_after: rl.retryAfterSec }, { 'retry-after': String(rl.retryAfterSec) });
+      }
+      const body = await readBody(req);
+      try {
+        const result = await exchangePairing(home, body, { now });
+        return sendJson(res, 200, result);
+      } catch (err) {
+        if (err?.code === 'INVALID_CODE' || err?.code === 'EXPIRED_CODE') {
+          return sendJson(res, 401, { error: err.code.toLowerCase(), message: String(err.message) });
+        }
+        if (err?.code === 'BAD_VALUE') {
+          return sendJson(res, 400, { error: String(err.message) });
+        }
+        throw err;
+      }
+    }
+
+    // Auth rate-limit check in Hub mode (blocks brute-force token guessing).
+    const clientIp = isHub ? authLimiter.getKey(req) : null;
+    if (isHub) {
+      const authRl = authLimiter.check(clientIp);
+      if (authRl.limited) {
+        return sendJson(res, 429, { error: 'rate_limited', retry_after: authRl.retryAfterSec }, { 'retry-after': String(authRl.retryAfterSec) });
+      }
+    }
+
+    // Token: X-Inbox-Token header (or ?t= on GET), plus Authorization: Bearer <device_token> in Hub mode.
     const headerTok = req.headers['x-inbox-token'];
-    const authed = method === 'POST'
+    const isDashboardAuth = method === 'POST'
       ? tokenEquals(headerTok, token)
       : tokenEquals(headerTok, token) || tokenEquals(url.searchParams.get('t'), token);
-    if (!authed) return sendJson(res, 403, { error: 'bad_token' });
+    let authedDevice = null;
+    if (!isDashboardAuth && isHub) {
+      const authHdr = req.headers.authorization;
+      const bearer = typeof authHdr === 'string' && /^Bearer\s+/i.test(authHdr)
+        ? authHdr.replace(/^Bearer\s+/i, '').trim()
+        : null;
+      if (bearer) {
+        authedDevice = await verifyDeviceToken(home, bearer, { now });
+      }
+    }
+    if (!isDashboardAuth && !authedDevice) {
+      if (isHub) authLimiter.record(clientIp);
+      return sendJson(res, 403, { error: 'bad_token' });
+    }
+
+    // Mobile pairing, bootstrap & device management routes (Hub mode).
+    if (p === '/api/mobile/bootstrap') {
+      if (!isHub) return sendJson(res, 501, { error: 'hub_mode_only' });
+      if (method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' });
+      return sendJson(res, 200, {
+        api_version: API_VERSION,
+        mode: 'hub',
+        features: { push: pushEnabled, transfer: true, queue: true, artifacts: true },
+        device: authedDevice,
+      });
+    }
+    if (p === '/api/mobile/pair/start') {
+      if (!isHub) return sendJson(res, 501, { error: 'hub_mode_only' });
+      if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+      if (!isDashboardAuth) return sendJson(res, 403, { error: 'dashboard_token_required' });
+      const body = await readBody(req);
+      const fwdProto = trustProxy && typeof req.headers['x-forwarded-proto'] === 'string'
+        ? req.headers['x-forwarded-proto'].split(',')[0].trim()
+        : '';
+      const proto = fwdProto === 'https' || fwdProto === 'http' ? fwdProto : 'http';
+      const defaultHubUrl = req.headers.host ? `${proto}://${req.headers.host}` : '';
+      const hubUrl = typeof body.hub_url === 'string' && body.hub_url.trim() ? body.hub_url.trim() : defaultHubUrl;
+      const ttlMs = typeof body.ttl_ms === 'number' && body.ttl_ms > 0 ? body.ttl_ms : undefined;
+      return sendJson(res, 200, startPairing({ hubUrl, ttlMs, now }));
+    }
+    if (p === '/api/mobile/devices') {
+      if (!isHub) return sendJson(res, 501, { error: 'hub_mode_only' });
+      if (method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' });
+      if (!isDashboardAuth) return sendJson(res, 403, { error: 'dashboard_token_required' });
+      return sendJson(res, 200, { devices: await listDevices(home) });
+    }
+    if (p === '/api/mobile/devices/me') {
+      if (!isHub) return sendJson(res, 501, { error: 'hub_mode_only' });
+      if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+      if (!authedDevice) return sendJson(res, 403, { error: 'device_token_required' });
+      const body = await readBody(req);
+      try {
+        const device = await updateDevice(home, authedDevice.id, body, { now });
+        return sendJson(res, 200, { ok: true, device });
+      } catch (err) {
+        if (err?.code === 'NOT_FOUND') return sendJson(res, 404, { error: String(err.message) });
+        if (err?.code === 'REVOKED') return sendJson(res, 403, { error: 'device_revoked' });
+        if (err?.code === 'BAD_VALUE') return sendJson(res, 400, { error: String(err.message) });
+        throw err;
+      }
+    }
+    const devRevoke = /^\/api\/mobile\/devices\/([^/]+)\/revoke$/.exec(p);
+    if (devRevoke) {
+      if (!isHub) return sendJson(res, 501, { error: 'hub_mode_only' });
+      if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+      if (!isDashboardAuth) return sendJson(res, 403, { error: 'dashboard_token_required' });
+      let deviceId;
+      try {
+        deviceId = decodeURIComponent(devRevoke[1]);
+      } catch {
+        return sendJson(res, 404, { error: 'not_found' });
+      }
+      try {
+        const device = await revokeDevice(home, deviceId, { now });
+        return sendJson(res, 200, { ok: true, device });
+      } catch (err) {
+        if (err?.code === 'NOT_FOUND') return sendJson(res, 404, { error: String(err.message) });
+        if (err?.code === 'BAD_VALUE') return sendJson(res, 400, { error: String(err.message) });
+        throw err;
+      }
+    }
 
     if (method === 'GET' && p === '/api/fleet/machines') {
       if (!isHub) return sendJson(res, 200, { mode: 'local', machines: [] });
@@ -600,11 +768,15 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
       });
     }
     if (method === 'GET' && p === '/api/state') {
-      if (isHub) {
-        const machineFilter = url.searchParams.get('machine') || null;
-        return sendJson(res, 200, await hubOverview(home, { ...hubOpts, machineFilter }));
+      const state = isHub
+        ? await hubOverview(home, { ...hubOpts, machineFilter: url.searchParams.get('machine') || null })
+        : await overview({ workerList, listItems, home });
+      const etag = computeStateEtag(state);
+      if (etagMatches(req.headers['if-none-match'], etag)) {
+        res.writeHead(304, { etag, 'cache-control': 'no-cache' });
+        return res.end();
       }
-      return sendJson(res, 200, await overview({ workerList, listItems, home }));
+      return sendJson(res, 200, state, { etag });
     }
     if (method === 'POST' && p === '/api/watchdog/resume') {
       if (isHub) {
@@ -1185,16 +1357,18 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
   server.on('close', () => {
     if (watcher) watcher.close();
     if (debounce) clearTimeout(debounce);
+    if (pushInterval) clearInterval(pushInterval);
   });
   const origClose = server.close.bind(server);
   server.close = (cb) => {
     for (const res of clients) res.end();
     clients.clear();
     if (relay) relay.closeAll();
+    if (pushInterval) clearInterval(pushInterval);
     return origClose(cb);
   };
 
-  return { server, token, bridgeToken, mode, home, recovered, hasSender };
+  return { server, token, bridgeToken, mode, home, recovered, hasSender, pushEnabled };
 }
 
 // Run directly: node inbox/server.mjs [--mode hub]
@@ -1206,13 +1380,14 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const port = Number(process.env.INBOX_PORT || process.env.PORT || DEFAULT_PORT);
   const host = mode === 'hub' ? (process.env.INBOX_HOST || '0.0.0.0') : '127.0.0.1';
   // The server never reads stdin: keys typed into its terminal do nothing.
-  const { server, token, bridgeToken, home, recovered, hasSender } = await createServer({ mode });
+  const { server, token, bridgeToken, home, recovered, hasSender, pushEnabled } = await createServer({ mode });
   server.listen(port, host, () => {
     const { port: p } = server.address();
     console.log('Mode: ' + mode);
     console.log('Pipeline home: ' + home);
     if (mode === 'hub') {
       console.log('Bridge token: ' + bridgeToken);
+      console.log('Push notifications: ' + (pushEnabled ? 'enabled (FCM HTTP v1)' : 'disabled (set FCM_PROJECT_ID, FCM_CLIENT_EMAIL, FCM_PRIVATE_KEY to enable)'));
       console.log('Fleet Hub: http://' + (host === '0.0.0.0' ? '127.0.0.1' : host) + ':' + p + '/?t=' + token);
     } else {
       if (!hasSender) {

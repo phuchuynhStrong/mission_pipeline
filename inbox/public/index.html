@@ -1444,6 +1444,10 @@ body.modal-open { overflow: hidden; }
       <div class="coord-sub" id="coord-safe" style="margin-top:4px"></div>
       <div id="coord-acts" style="display:flex;gap:4px;margin-top:6px" hidden></div>
     </div>
+    <button class="btn sm" id="mobile-app-btn" type="button" hidden style="width:100%;margin-bottom:6px;display:flex;align-items:center;justify-content:center;gap:6px" title="Pair companion mobile app &amp; manage devices">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+      Mobile App
+    </button>
     <div class="foot-btns">
       <button class="btn" id="refresh" type="button" title="Refresh (r)">Refresh</button>
       <button class="icon-btn" id="notify-btn" type="button" title="Desktop notifications for stops &amp; alerts" aria-label="Toggle desktop notifications">
@@ -1661,6 +1665,36 @@ body.modal-open { overflow: hidden; }
       <span><span class="kbd">↵</span> open</span>
       <span><span class="kbd">esc</span> close</span>
     </div>
+  </div>
+</div>
+
+<!-- Mobile App pairing & devices modal (Hub mode) -->
+<div class="modal-bg" id="mobile-modal" hidden role="dialog" aria-modal="true" aria-labelledby="mob-title">
+  <div class="modal" style="max-width:480px">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px">
+      <h2 id="mob-title" style="margin:0">Mobile App</h2>
+      <button class="btn sm" id="mob-close" type="button">Close</button>
+    </div>
+    <p class="msg" style="margin:0 0 12px;color:var(--muted)">Pair a companion mobile app with a 60-second single-use code, or revoke paired devices.</p>
+    <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">
+      <button class="btn pri sm" id="mob-gen" type="button">Generate pairing code</button>
+      <span id="mob-exp" style="font-size:12px;color:var(--muted)"></span>
+    </div>
+    <div id="mob-pair-box" hidden style="border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:14px;background:var(--surface-2,var(--bg))">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">
+        <div>
+          <div style="font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)">Pairing Code</div>
+          <div id="mob-code" style="font-family:var(--mono,monospace);font-size:22px;font-weight:700;letter-spacing:.14em"></div>
+        </div>
+        <button class="btn sm" id="mob-copy-code" type="button">Copy code</button>
+      </div>
+      <div style="font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin-bottom:4px">QR Payload JSON</div>
+      <pre id="mob-qr-json" style="margin:0 0 8px;padding:8px;border-radius:6px;background:var(--bg);border:1px solid var(--border);font-size:11px;overflow:auto;white-space:pre-wrap;word-break:break-all"></pre>
+      <button class="btn sm" id="mob-copy-qr" type="button">Copy QR payload</button>
+    </div>
+    <p class="msg err" id="mob-err" hidden></p>
+    <div style="font-size:12px;font-weight:600;margin-bottom:6px">Paired Devices</div>
+    <div id="mob-devices" style="display:flex;flex-direction:column;gap:6px;max-height:220px;overflow:auto"></div>
   </div>
 </div>
 
@@ -2005,6 +2039,8 @@ body.modal-open { overflow: hidden; }
     if (!c) { dot.className = "pulse-dot"; lbl.textContent = "Coordinator"; ag.textContent = "—"; if (safeEl) safeEl.textContent = ""; if (actsEl) actsEl.hidden = true; return; }
     const brandTag = document.querySelector(".brand-tag");
     if (brandTag) brandTag.textContent = state && state.mode === "hub" ? "Hub" : "v0.9";
+    const mobBtn = $("mobile-app-btn");
+    if (mobBtn) mobBtn.hidden = !(state && state.mode === "hub");
     if (state && state.mode === "hub") {
       dot.className = "pulse-dot " + (c.status || "");
       const on = Number(c.online_machines || 0), tot = Number(c.total_machines || 0);
@@ -4543,10 +4579,73 @@ body.modal-open { overflow: hidden; }
   $("help-close").addEventListener("click", () => { $("help-modal").hidden = true; });
   $("help-modal").addEventListener("click", (e) => { if (e.target === $("help-modal")) $("help-modal").hidden = true; });
 
+  // ---------- Mobile App pairing modal (Hub mode) ----------
+  let mobLastCode = "", mobLastQrJson = "";
+  async function loadMobileDevices() {
+    const listEl = $("mob-devices");
+    if (!listEl) return;
+    listEl.replaceChildren(h("p", { class: "empty", style: "margin:4px 0" }, "Loading devices…"));
+    const r = await api("/api/mobile/devices");
+    if (!r.ok) {
+      listEl.replaceChildren(h("p", { class: "msg err" }, "Failed to load devices: " + str(r.body && r.body.error || r.status)));
+      return;
+    }
+    const devices = (r.body && Array.isArray(r.body.devices)) ? r.body.devices : [];
+    if (!devices.length) {
+      listEl.replaceChildren(h("p", { class: "empty", style: "margin:4px 0" }, "No mobile devices paired yet."));
+      return;
+    }
+    listEl.replaceChildren(...devices.map((d) => h("div", {
+      style: "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid var(--border);border-radius:6px",
+    },
+      h("div", { style: "min-width:0" },
+        h("div", { style: "font-weight:600;font-size:13px" }, str(d.name || d.id), " ",
+          h("span", { class: "pill " + (d.revoked ? "dim" : "ok"), style: "font-size:10px;margin-left:4px" }, d.revoked ? "revoked" : str(d.platform || "device"))),
+        h("div", { style: "font-size:11px;color:var(--muted)" }, "Last seen: " + (d.last_seen ? new Date(d.last_seen).toLocaleString() : "—")),
+      ),
+      d.revoked
+        ? h("span", { style: "font-size:11px;color:var(--muted)" }, "Revoked")
+        : h("button", {
+            type: "button", class: "btn sm",
+            onclick: async () => {
+              const rr = await api("/api/mobile/devices/" + encodeURIComponent(d.id) + "/revoke", { method: "POST" });
+              if (rr.ok) { toast("Revoked " + str(d.name || d.id)); loadMobileDevices(); }
+              else toast("Revoke failed: " + str(rr.body && rr.body.error || rr.status), "err");
+            },
+          }, "Revoke"),
+    )));
+  }
+  async function openMobileModal() {
+    $("mob-err").hidden = true;
+    $("mob-err").textContent = "";
+    $("mobile-modal").hidden = false;
+    await loadMobileDevices();
+  }
+  $("mobile-app-btn").addEventListener("click", openMobileModal);
+  $("mob-close").addEventListener("click", () => { $("mobile-modal").hidden = true; });
+  $("mobile-modal").addEventListener("click", (e) => { if (e.target === $("mobile-modal")) $("mobile-modal").hidden = true; });
+  $("mob-gen").addEventListener("click", async () => {
+    $("mob-err").hidden = true;
+    const r = await api("/api/mobile/pair/start", { method: "POST", body: JSON.stringify({ hub_url: location.origin }) });
+    if (!r.ok || !r.body) {
+      $("mob-err").textContent = "Failed to start pairing: " + str(r.body && r.body.error || r.status);
+      $("mob-err").hidden = false;
+      return;
+    }
+    mobLastCode = str(r.body.code);
+    mobLastQrJson = JSON.stringify(r.body.qr_payload || { hub_url: location.origin, code: mobLastCode }, null, 2);
+    $("mob-code").textContent = mobLastCode;
+    $("mob-qr-json").textContent = mobLastQrJson;
+    $("mob-exp").textContent = r.body.expires_at ? "Expires at " + new Date(r.body.expires_at).toLocaleTimeString() : "Valid for 60s";
+    $("mob-pair-box").hidden = false;
+  });
+  $("mob-copy-code").addEventListener("click", () => { if (mobLastCode) copyText(mobLastCode, "Copied pairing code"); });
+  $("mob-copy-qr").addEventListener("click", () => { if (mobLastQrJson) copyText(mobLastQrJson, "Copied QR payload JSON"); });
+
   let gMode = false;
   document.addEventListener("keydown", (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openCmdK(); return; }
-    if (e.key === "Escape") { $("launch-modal").hidden = true; $("cmdk-modal").hidden = true; $("help-modal").hidden = true; $("term-modal").hidden = true; termPeekHandle = null; closeLinearModal(); closeReader(); return; }
+    if (e.key === "Escape") { $("launch-modal").hidden = true; $("cmdk-modal").hidden = true; $("help-modal").hidden = true; $("mobile-modal").hidden = true; $("term-modal").hidden = true; termPeekHandle = null; closeLinearModal(); closeReader(); return; }
     if (!$("reader-modal").hidden) {
       if (e.key === "f" || e.key === "F") { e.preventDefault(); readerFull = !readerFull; localStorage.setItem("factory-reader-full", readerFull ? "1" : "0"); applyReaderFull(); }
       else if (e.key === "+" || e.key === "=") { e.preventDefault(); stepReaderZoom(1); }
