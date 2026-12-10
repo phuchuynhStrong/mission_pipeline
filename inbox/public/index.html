@@ -1278,6 +1278,79 @@ body.modal-open { overflow: hidden; }
 .toast.ok { border-color: var(--ok); }
 .toast.err { border-color: var(--err); color: var(--err); }
 
+/* Linear ticket viewer & triage view */
+.lin-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+.lin-list { display: flex; flex-direction: column; gap: 6px; }
+.lin-row {
+  display: grid; grid-template-columns: 14px 96px minmax(0, 1fr) auto; gap: 10px; align-items: center;
+  padding: 10px 12px; border-radius: var(--radius); background: var(--surface);
+  border: 1px solid var(--border); cursor: pointer; transition: border-color .12s, background .12s;
+}
+.lin-row:hover { border-color: var(--border-bright); background: var(--surface-elevated); }
+.lin-dot { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto; background: var(--text-dim); }
+.lin-key { font-family: var(--mono); font-size: 12px; font-weight: 600; color: var(--accent); }
+.lin-title { font-size: 13.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lin-sub { font-size: 11.5px; color: var(--text-dim); margin-top: 2px; display: flex; gap: 8px; flex-wrap: wrap; }
+.lin-acts { display: flex; gap: 6px; align-items: center; }
+.lin-modal { width: min(920px, 95vw); max-height: 90vh; display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+.lin-mhead {
+  padding: 14px 18px; border-bottom: 1px solid var(--border); background: var(--bg-subtle);
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.lin-mbody { padding: 18px 20px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 16px; }
+.lin-title-h { margin: 0; font-size: 18px; font-weight: 650; line-height: 1.3; }
+.lin-meta-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.lin-badge {
+  display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px;
+  font-size: 11.5px; font-weight: 500; border: 1px solid var(--border); background: var(--surface); color: var(--text);
+}
+.lin-badge .dot { width: 7px; height: 7px; border-radius: 50%; }
+.lin-sec { border-top: 1px solid var(--border); padding-top: 12px; }
+.lin-sec-h { font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--text-dim); margin: 0 0 8px; }
+.lin-rel-row {
+  display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 6px;
+  border: 1px solid var(--border); background: var(--bg-subtle); margin-bottom: 5px; font-size: 12.5px;
+}
+.lin-rel-row.clickable { cursor: pointer; }
+.lin-rel-row.clickable:hover { border-color: var(--accent); }
+.lin-comment {
+  border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; background: var(--bg-subtle); margin-bottom: 8px;
+}
+.lin-comment.reply { margin-left: 20px; border-left: 2px solid var(--accent); }
+.lin-ch { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--text-dim); margin-bottom: 6px; }
+.lin-ch b { color: var(--text); font-weight: 600; }
+.lm-ticket-row { display: flex; gap: 6px; align-items: center; }
+.lm-ticket-row input { flex: 1; }
+
+/* Phase 2 QoL: digest, quick-reply chips, terminal peek, kb selection, notifications */
+.digest-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+  padding: 10px 14px; margin-bottom: 14px; border-radius: var(--radius);
+  background: linear-gradient(90deg, var(--accent-dim, rgba(99,102,241,.12)), var(--surface));
+  border: 1px solid var(--border-bright); font-size: 13px;
+}
+.digest-bar .dg-items { display: flex; flex-wrap: wrap; gap: 8px; flex: 1; align-items: center; }
+.qchips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 8px; align-items: center; }
+.qchips .qlbl { font-size: 11px; color: var(--text-dim); margin-right: 2px; }
+.qchip {
+  padding: 3px 9px; border-radius: 999px; font-size: 11.5px; cursor: pointer;
+  border: 1px solid var(--border); background: var(--bg-subtle); color: var(--text);
+  transition: border-color .12s, background .12s;
+}
+.qchip:hover { border-color: var(--accent); background: var(--surface-elevated); }
+.card.kb-sel { outline: 2px solid var(--accent); outline-offset: 2px; }
+.icon-btn.on { color: var(--accent); border-color: var(--accent); }
+.term-modal { width: min(860px, 94vw); max-height: 85vh; display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+.term-screen {
+  margin: 0; padding: 14px 16px; overflow: auto; flex: 1; min-height: 260px; max-height: 68vh;
+  background: #0d1117; color: #e6edf3; font-family: var(--mono); font-size: 12px; line-height: 1.45;
+  white-space: pre-wrap; word-break: break-word;
+}
+.agent-pill-wrap { display: inline-flex; align-items: center; gap: 3px; }
+.stall-tag { font-size: 10.5px; padding: 1px 6px; border-radius: 999px; background: var(--warn-dim); color: var(--warn); font-weight: 600; }
+
+
+
 @media (max-width: 860px) {
   .shell { grid-template-columns: minmax(0, 1fr); align-content: start; }
   .side {
@@ -1323,6 +1396,10 @@ body.modal-open { overflow: hidden; }
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
     Missions <span class="n" id="n-missions-c"></span>
   </a>
+  <a class="nav" id="n-linear" href="#/linear">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/><circle cx="19" cy="18" r="2"/></svg>
+    Linear <span class="n" id="n-linear-c"></span>
+  </a>
   <a class="nav" id="n-health" href="#/health">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
     Health <span class="n" id="n-health-c"></span>
@@ -1335,9 +1412,14 @@ body.modal-open { overflow: hidden; }
     <div class="coord-box" id="coord-box">
       <div class="coord-top"><span class="pulse-dot" id="coord-dot"></span><span id="coord-lbl">Coordinator</span></div>
       <div class="coord-sub"><span id="coord-age">—</span><span id="conn">connecting…</span></div>
+      <div class="coord-sub" id="coord-safe" style="margin-top:4px"></div>
+      <div id="coord-acts" style="display:flex;gap:4px;margin-top:6px" hidden></div>
     </div>
     <div class="foot-btns">
       <button class="btn" id="refresh" type="button" title="Refresh (r)">Refresh</button>
+      <button class="icon-btn" id="notify-btn" type="button" title="Desktop notifications for stops &amp; alerts" aria-label="Toggle desktop notifications">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+      </button>
       <button class="icon-btn" id="theme-btn" type="button" title="Toggle theme (Light / Dark / System)" aria-label="Toggle theme"></button>
       <button class="icon-btn" id="help-btn" type="button" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
@@ -1357,6 +1439,7 @@ body.modal-open { overflow: hidden; }
     <span class="pill ok" id="c-agents">0 agents live</span>
     <span class="pill dim" id="c-notices">0 notices</span>
   </header>
+  <div class="digest-bar" id="digest-bar" hidden></div>
   <div class="agents-strip" id="agents-strip" hidden></div>
   <div class="grid">
     <section class="col" aria-labelledby="h-wait">
@@ -1382,6 +1465,7 @@ body.modal-open { overflow: hidden; }
     <button class="btn pri sm" id="new-btn-2" type="button" style="margin-left:auto">+ New mission / epic</button>
   </header>
   <div class="sched-box" id="sched-box" hidden><div class="sched-head">Scheduled</div><div id="sched-list"></div></div>
+  <div class="sched-box" id="stale-wt-box" hidden><div class="sched-head" id="stale-wt-head">Stale worktrees</div><div id="stale-wt-list"></div></div>
   <div class="mtools">
     <input class="search-in" id="m-search" type="search" placeholder="Search ticket, title, stage…" aria-label="Search missions">
     <select class="repo-sel" id="m-repo" aria-label="Filter by repository"><option value="">All repositories</option></select>
@@ -1452,6 +1536,21 @@ body.modal-open { overflow: hidden; }
   <div class="filters" id="pfilters" role="tablist"></div>
   <div id="props"></div>
 </section>
+
+<section class="view" id="v-linear" aria-labelledby="h-linear" hidden>
+  <header class="vhead">
+    <h1 id="h-linear">Linear tickets</h1>
+    <span class="pill dim" id="lin-count">0 issues</span>
+    <button class="btn sm" id="lin-refresh" type="button" style="margin-left:auto">Refresh</button>
+  </header>
+  <p class="banner" id="lin-err" hidden></p>
+  <div class="lin-tools">
+    <div class="filters" id="lin-filters" role="tablist" style="margin:0"></div>
+    <input class="search-in" id="lin-search" type="search" placeholder="Filter or search Linear (press Enter to query Linear)…" aria-label="Search Linear tickets" style="flex:1;min-width:220px">
+    <input class="search-in" id="lin-jump" type="text" placeholder="Open key (e.g. WBS-15469)…" aria-label="Open Linear ticket by key" style="width:200px">
+  </div>
+  <div class="lin-list" id="lin-list"></div>
+</section>
 </div>
 </div>
 
@@ -1461,7 +1560,13 @@ body.modal-open { overflow: hidden; }
     <h2 id="lm-title">Launch mission or epic</h2>
     <div class="field">
       <label for="lm-ticket">Linear ticket or epic ID (optional if prompt given)</label>
-      <input id="lm-ticket" type="text" placeholder="WBS-15461">
+      <div class="lm-ticket-row">
+        <input id="lm-ticket" type="text" placeholder="WBS-15461">
+        <button class="btn sm" id="lm-preview-ticket" type="button" title="View Linear ticket in app">View ticket</button>
+      </div>
+      <select id="lm-linear-pick" aria-label="Pick from assigned Linear tickets" style="margin-top:6px">
+        <option value="">Or pick from your Linear tickets…</option>
+      </select>
     </div>
     <div class="field">
       <label for="lm-prompt">Or describe what you want built (include goal, edge cases &amp; expected UI)</label>
@@ -1499,6 +1604,7 @@ body.modal-open { overflow: hidden; }
       </div>
     </div>
     <label class="chk"><input id="lm-auto" type="checkbox"> Auto-pilot advisor (handles keypoints automatically)</label>
+    <label class="chk" id="lm-save-def-wrap" hidden><input id="lm-save-def" type="checkbox"> Save repo &amp; base branch as default for <span id="lm-save-pfx"></span>-* tickets</label>
     <p class="msg err" id="lm-err" hidden></p>
     <div class="mfoot">
       <button class="btn" id="lm-cancel" type="button">Cancel</button>
@@ -1529,13 +1635,48 @@ body.modal-open { overflow: hidden; }
       <dt><span class="kbd">n</span></dt><dd>New mission / epic</dd>
       <dt><span class="kbd">g</span> then <span class="kbd">i</span></dt><dd>Go to Inbox</dd>
       <dt><span class="kbd">g</span> then <span class="kbd">m</span></dt><dd>Go to Missions</dd>
+      <dt><span class="kbd">g</span> then <span class="kbd">l</span></dt><dd>Go to Linear tickets</dd>
       <dt><span class="kbd">g</span> then <span class="kbd">h</span></dt><dd>Go to Health</dd>
       <dt><span class="kbd">g</span> then <span class="kbd">p</span></dt><dd>Go to Improve</dd>
       <dt><span class="kbd">r</span></dt><dd>Refresh data</dd>
+      <dt><span class="kbd">j</span> / <span class="kbd">k</span></dt><dd>Next / previous waiting card in Inbox</dd>
       <dt><span class="kbd">⌘↵</span></dt><dd>Submit answer in focused decision card</dd>
       <dt><span class="kbd">Esc</span></dt><dd>Close modal</dd>
     </dl>
     <div class="mfoot"><button class="btn pri" id="help-close" type="button">Got it</button></div>
+  </div>
+</div>
+
+<!-- Linear ticket viewer modal -->
+<div class="modal-bg" id="linear-modal" hidden role="dialog" aria-modal="true" aria-labelledby="lin-m-title">
+  <div class="modal lin-modal">
+    <div class="lin-mhead">
+      <button class="btn sm ghost" id="lin-m-back" type="button" hidden>← Back</button>
+      <span class="lin-key" id="lin-m-key"></span>
+      <span class="lin-badge" id="lin-m-state" hidden></span>
+      <span style="flex:1"></span>
+      <button class="btn sm" id="lin-m-refresh" type="button" title="Refresh from Linear">Refresh</button>
+      <button class="btn sm" id="lin-m-copy" type="button" title="Copy ticket ID">Copy ID</button>
+      <button class="btn sm pri" id="lin-m-launch" type="button" title="Launch mission for this ticket">Launch mission</button>
+      <a class="btn sm ghost" id="lin-m-ext" href="#" target="_blank" rel="noopener noreferrer" hidden>Linear ↗</a>
+      <button class="btn sm" id="lin-m-close" type="button" title="Close (Esc)">Close</button>
+    </div>
+    <div class="lin-mbody" id="lin-m-body"></div>
+  </div>
+</div>
+
+<!-- Terminal screen peek modal -->
+<div class="modal-bg" id="term-modal" hidden role="dialog" aria-modal="true" aria-labelledby="term-m-title">
+  <div class="modal term-modal">
+    <div class="lin-mhead">
+      <b id="term-m-title">Terminal</b>
+      <span class="lin-key" id="term-m-handle"></span>
+      <span style="flex:1"></span>
+      <button class="btn sm" id="term-m-refresh" type="button">Refresh</button>
+      <button class="btn sm pri" id="term-m-focus" type="button">Focus in Orca</button>
+      <button class="btn sm" id="term-m-close" type="button">Close</button>
+    </div>
+    <pre class="term-screen" id="term-m-screen">Loading…</pre>
   </div>
 </div>
 
@@ -1784,9 +1925,16 @@ body.modal-open { overflow: hidden; }
     if (parts[0] === "m" && parts[1] && parts[2]) return { view: "mission", slug: parts[1], id: parts[2] };
     if (parts[0] === "e" && parts[1] && parts[2]) return { view: "epic", slug: parts[1], id: parts[2] };
     if (parts[0] === "missions") return { view: "missions" };
+    if (parts[0] === "linear") return { view: "linear" };
     if (parts[0] === "health") return { view: "health" };
     if (parts[0] === "improve") return { view: "improve" };
     return { view: "inbox" };
+  }
+
+  const LINEAR_KEY_RE = /^[A-Za-z][A-Za-z0-9_-]{0,30}-\d+$/;
+  function linearKeyOf(v) {
+    const s = str(v).trim();
+    return LINEAR_KEY_RE.test(s) ? s.toUpperCase() : null;
   }
 
   let filter = "all";
@@ -1800,9 +1948,10 @@ body.modal-open { overflow: hidden; }
   const mkey = (slug, id) => str(slug) + "/" + str(id);
 
   function show(view) {
-    for (const v of ["inbox", "missions", "mission", "epic", "health", "improve"]) $("v-" + v).hidden = v !== view;
+    for (const v of ["inbox", "missions", "mission", "epic", "linear", "health", "improve"]) $("v-" + v).hidden = v !== view;
     $("n-inbox").classList.toggle("on", view === "inbox");
     $("n-missions").classList.toggle("on", view === "missions" || view === "mission" || view === "epic");
+    $("n-linear").classList.toggle("on", view === "linear");
     $("n-health").classList.toggle("on", view === "health");
     $("n-improve").classList.toggle("on", view === "improve");
   }
@@ -1811,15 +1960,44 @@ body.modal-open { overflow: hidden; }
     const dot = $("coord-dot");
     const lbl = $("coord-lbl");
     const ag = $("coord-age");
-    if (!c) { dot.className = "pulse-dot"; lbl.textContent = "Coordinator"; ag.textContent = "—"; return; }
+    const safeEl = $("coord-safe");
+    const actsEl = $("coord-acts");
+    if (!c) { dot.className = "pulse-dot"; lbl.textContent = "Coordinator"; ag.textContent = "—"; if (safeEl) safeEl.textContent = ""; if (actsEl) actsEl.hidden = true; return; }
     dot.className = "pulse-dot " + (c.status || "");
     lbl.textContent = c.status === "live" ? "Coordinator live" : c.status === "paused" ? "Watchdog paused" : c.status === "stale" ? "Coordinator stale" : "Coordinator";
     ag.textContent = ageSecFmt(c.heartbeat_age_sec);
+    if (safeEl) {
+      if (c.safe_to_restart) safeEl.replaceChildren(h("span", { style: "color:var(--ok);font-weight:500" }, "Safe to compact / restart"));
+      else if (c.active_workers > 0) safeEl.textContent = c.active_workers + (c.active_workers === 1 ? " worker active" : " workers active");
+      else safeEl.textContent = "";
+    }
+    if (actsEl) {
+      const btns = [];
+      if (c.watchdog_paused) {
+        btns.push(h("button", {
+          type: "button", class: "btn sm pri", style: "flex:1",
+          onclick: async () => {
+            const r = await api("/api/watchdog/resume", { method: "POST" });
+            if (r.ok) { toast("Watchdog resumed"); load(); }
+            else toast("Resume failed: " + str(r.body && r.body.error || r.status), "err");
+          },
+        }, "Resume watchdog"));
+      }
+      if (c.terminal) {
+        btns.push(h("button", {
+          type: "button", class: "btn sm ghost", title: "Focus coordinator terminal in Orca",
+          onclick: () => focusOrcaTerminal(c.terminal, "Coordinator"),
+        }, "Focus"));
+      }
+      actsEl.hidden = btns.length === 0;
+      actsEl.replaceChildren(...btns);
+    }
   }
 
   function render() {
     const r = route();
     show(r.view);
+    if (r.view === "linear") renderLinearView();
     if (r.view === "health") renderHealth();
     if (r.view === "improve") renderImprove();
     if (!state) return;
@@ -1847,6 +2025,7 @@ body.modal-open { overflow: hidden; }
     document.title = (needYou ? "(" + needYou + ") " : "") + "Factory Mission Control";
 
     if (r.view === "inbox") {
+      renderDigest(missions, items, notices);
       renderAgentsStrip(liveWorkers, missions);
       renderWaiting(waiting, $("wait"));
       $("done").replaceChildren(...(done.length ? done.map(doneCard) : [h("p", { class: "empty" }, "No recent answers yet.")]));
@@ -1856,12 +2035,118 @@ body.modal-open { overflow: hidden; }
       we.hidden = !state.workers_error;
     } else if (r.view === "missions") {
       renderSchedules(Array.isArray(state.schedules) ? state.schedules : []);
+      renderStaleWorktrees();
       renderMissions(missions, workers, Array.isArray(state.epics) ? state.epics : []);
     } else if (r.view === "mission") {
       renderMission(r, workers);
     } else if (r.view === "epic") {
       renderEpic(r);
     }
+    checkNotifications(items, notices);
+  }
+
+  // ---------- Phase 2: Terminal focus/peek, notifications, digest, quick replies ----------
+  let termPeekHandle = null;
+  async function focusOrcaTerminal(handle, label) {
+    if (!handle) return;
+    const r = await api("/api/terminals/" + encodeURIComponent(handle) + "/focus", { method: "POST" });
+    if (r.ok) toast("Focused terminal" + (label ? " for " + label : ""));
+    else {
+      copyText("orca terminal switch --terminal " + handle, "Focus failed — copied switch command");
+    }
+  }
+  async function openTermPeek(handle, label) {
+    if (!handle) return;
+    termPeekHandle = handle;
+    $("term-m-title").textContent = label ? ("Terminal · " + label) : "Terminal screen";
+    $("term-m-handle").textContent = handle;
+    $("term-m-screen").textContent = "Reading terminal screen…";
+    $("term-modal").hidden = false;
+    const r = await api("/api/terminals/" + encodeURIComponent(handle) + "/screen");
+    if (termPeekHandle !== handle) return;
+    if (!r.ok) $("term-m-screen").textContent = "Could not read screen: " + str(r.body && r.body.error || ("HTTP " + r.status));
+    else $("term-m-screen").textContent = str(r.body && r.body.screen) || "(empty screen)";
+  }
+  $("term-m-close").addEventListener("click", () => { $("term-modal").hidden = true; termPeekHandle = null; });
+  $("term-modal").addEventListener("click", (e) => { if (e.target === $("term-modal")) { $("term-modal").hidden = true; termPeekHandle = null; } });
+  $("term-m-refresh").addEventListener("click", () => { if (termPeekHandle) openTermPeek(termPeekHandle, $("term-m-title").textContent.replace(/^Terminal · /, "")); });
+  $("term-m-focus").addEventListener("click", () => { if (termPeekHandle) focusOrcaTerminal(termPeekHandle, ""); });
+
+  let notifyEnabled = localStorage.getItem("factory-notify") === "1";
+  let seenItemIds = null;
+  let seenNoticeIds = null;
+  function updateNotifyBtn() {
+    const b = $("notify-btn");
+    if (!b) return;
+    const active = notifyEnabled && typeof Notification !== "undefined" && Notification.permission === "granted";
+    b.classList.toggle("on", active);
+    b.title = active ? "Desktop notifications ON (click to disable)" : "Enable desktop notifications for stops & alerts";
+  }
+  updateNotifyBtn();
+  $("notify-btn").addEventListener("click", async () => {
+    if (typeof Notification === "undefined") { toast("Browser notifications not supported", "err"); return; }
+    if (notifyEnabled) {
+      notifyEnabled = false; localStorage.setItem("factory-notify", "0"); updateNotifyBtn(); toast("Notifications muted"); return;
+    }
+    const perm = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
+    if (perm === "granted") {
+      notifyEnabled = true; localStorage.setItem("factory-notify", "1"); updateNotifyBtn(); toast("Desktop notifications enabled");
+    } else toast("Notification permission denied", "err");
+  });
+  function checkNotifications(items, notices) {
+    const openItems = items.filter((i) => i.status === "open" || i.status === "delivery_failed");
+    const openNoticeIds = new Set(notices.map((n) => n.id));
+    if (seenItemIds === null) {
+      seenItemIds = new Set(openItems.map((i) => i.id));
+      seenNoticeIds = openNoticeIds;
+      return;
+    }
+    if (notifyEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
+      for (const it of openItems) {
+        if (!seenItemIds.has(it.id)) {
+          const title = "Factory: " + str(it.mission && (it.mission.ticket || it.mission.id)) + " · " + (STATION[it.station] || str(it.station));
+          try {
+            const n = new Notification(title, { body: str(it.question).slice(0, 140), tag: "item-" + it.id });
+            n.onclick = () => { window.focus(); location.hash = "#/inbox"; };
+          } catch { /* ignore */ }
+        }
+      }
+      for (const no of notices) {
+        if (!seenNoticeIds.has(no.id)) {
+          try {
+            const n = new Notification("Factory alert: " + str(no.source || "notice"), { body: str(no.text).slice(0, 140), tag: "notice-" + no.id });
+            n.onclick = () => { window.focus(); location.hash = "#/inbox"; };
+          } catch { /* ignore */ }
+        }
+      }
+    }
+    seenItemIds = new Set(openItems.map((i) => i.id));
+    seenNoticeIds = openNoticeIds;
+  }
+
+  let digestDismissedAt = Number(localStorage.getItem("factory-digest-since") || "0");
+  function renderDigest(missions, items, notices) {
+    const bar = $("digest-bar");
+    if (!bar) return;
+    const since = digestDismissedAt || (Date.now() - 12 * 3600 * 1000);
+    const merged = missions.filter((m) => (m.stage === "done" || m.merged) && Date.parse(m.updated) > since);
+    const openStops = items.filter((i) => (i.status === "open" || i.status === "delivery_failed") && Date.parse(i.created) > since);
+    const autoResolved = items.filter((i) => i.resolved_by === "advisor" && Date.parse(i.updated) > since);
+    const newNotices = notices.filter((n) => Date.parse(n.at) > since);
+    if (!merged.length && !openStops.length && !autoResolved.length && !newNotices.length) { bar.hidden = true; return; }
+    bar.hidden = false;
+    const parts = [];
+    if (merged.length) parts.push(h("span", { class: "pill ok" }, merged.length + " merged"));
+    if (openStops.length) parts.push(h("span", { class: "pill hot" }, openStops.length + " new stop" + (openStops.length === 1 ? "" : "s")));
+    if (autoResolved.length) parts.push(h("span", { class: "pill acc" }, autoResolved.length + " autopilot decision" + (autoResolved.length === 1 ? "" : "s")));
+    if (newNotices.length) parts.push(h("span", { class: "pill warn" }, newNotices.length + " alert" + (newNotices.length === 1 ? "" : "s")));
+    bar.replaceChildren(
+      h("b", {}, digestDismissedAt ? "Since last check:" : "Last 12h:"),
+      h("div", { class: "dg-items" }, ...parts),
+      h("button", {
+        type: "button", class: "btn sm ghost",
+        onclick: () => { digestDismissedAt = Date.now(); localStorage.setItem("factory-digest-since", String(digestDismissedAt)); bar.hidden = true; },
+      }, "Mark seen"));
   }
 
   function renderAgentsStrip(liveWorkers, missions) {
@@ -1874,14 +2159,18 @@ body.modal-open { overflow: hidden; }
       ...liveWorkers.map((w) => {
         const m = w.mission_id ? byId.get(w.mission_id) : null;
         const label = m ? (m.ticket || m.id) : (w.dispatch_id || "worker").slice(0, 12);
-        const btn = h("button", { type: "button", class: "agent-pill", title: w.terminal ? "Click to copy terminal switch command" : "Active worker" },
+        const startMs = Date.parse(w.started_at || w.created_at || "");
+        const runMs = Number.isFinite(startMs) ? Date.now() - startMs : 0;
+        const stalled = runMs > 25 * 60 * 1000;
+        const focusBtn = h("button", { type: "button", class: "agent-pill", title: w.terminal ? "Click to focus terminal in Orca" : "Active worker" },
           h("span", { class: "dot on" }),
           h("b", {}, str(label)),
-          w.terminal ? h("span", { class: "t" }, str(w.terminal)) : null);
-        btn.addEventListener("click", () => {
-          if (w.terminal) copyText("orca terminal switch --terminal " + w.terminal, "Copied terminal switch for " + label);
-        });
-        return btn;
+          runMs > 60_000 ? h("span", { class: "t" }, dur(runMs)) : null,
+          stalled ? h("span", { class: "stall-tag" }, "long") : null);
+        focusBtn.addEventListener("click", () => { if (w.terminal) focusOrcaTerminal(w.terminal, label); });
+        return h("span", { class: "agent-pill-wrap" },
+          focusBtn,
+          w.terminal ? h("button", { type: "button", class: "btn sm ghost", title: "Peek live terminal screen", onclick: () => openTermPeek(w.terminal, label) }, "Peek") : null);
       })
     );
   }
@@ -2085,6 +2374,7 @@ body.modal-open { overflow: hidden; }
       h("span", { class: "t2" }, str(e.title)), h("span", { class: "c2 acc" }, "epic"),
       h("span", { class: "c2 ok" }, str(e.merged) + "/" + (e.children || []).length + " merged"),
       e.waits ? h("span", { class: "c2 warn" }, e.waits + " waits") : null,
+      linearKeyOf(e.ticket || e.id) ? h("button", { type: "button", class: "btn sm", onclick: () => openLinearModal(linearKeyOf(e.ticket || e.id)) }, "Linear") : null,
       !e.terminal ? autopilotBtn("epics", e.repo_slug, e.id, Boolean(e.autopilot)) : null].filter(Boolean));
     if (!d) {
       $("efeed").replaceChildren(h("p", { class: edetail.error ? "msg err" : "empty" }, edetail.error || "Loading…"));
@@ -2244,7 +2534,9 @@ body.modal-open { overflow: hidden; }
     const git = (d && d.git) || {};
     const branchText = git.branch ? (git.base_branch ? git.branch + " → " + git.base_branch : git.branch) : null;
     const termBtn = m.attention && m.attention.terminal
-      ? h("button", { type: "button", class: "btn sm", onclick: () => copyText("orca terminal switch --terminal " + m.attention.terminal, "Copied terminal switch command") }, "Terminal: " + str(m.attention.terminal))
+      ? h("span", { class: "agent-pill-wrap" },
+          h("button", { type: "button", class: "btn sm", title: "Focus terminal in Orca", onclick: () => focusOrcaTerminal(m.attention.terminal, m.ticket || m.id) }, "Focus terminal"),
+          h("button", { type: "button", class: "btn sm ghost", title: "Peek terminal screen", onclick: () => openTermPeek(m.attention.terminal, m.ticket || m.id) }, "Peek"))
       : null;
 
     const actToggle = h("button", {
@@ -2264,8 +2556,20 @@ body.modal-open { overflow: hidden; }
         onclick: () => copyText(git.branch, "Copied branch name"),
       }, IC.branch(), h("span", { class: "bn" }, branchText)) : null,
       h("div", { class: "m-hero-acts" },
+        linearKeyOf(m.ticket || m.id) ? h("button", { type: "button", class: "btn sm", title: "View Linear ticket in app", onclick: () => openLinearModal(linearKeyOf(m.ticket || m.id)) }, "Linear: " + linearKeyOf(m.ticket || m.id)) : null,
         pr ? h("a", { class: "btn sm", href: pr, target: "_blank", rel: "noopener noreferrer" }, IC.pr(), "PR #" + str(m.pr.number) + " ↗") : null,
+        pr ? h("button", { type: "button", class: "btn sm ghost", title: "Copy PR URL", onclick: () => copyText(pr, "Copied PR #" + str(m.pr.number) + " link") }, "Copy PR") : null,
         termBtn,
+        !m.terminal && (m.status === "failed" || (m.stages_summary && m.stages_summary[m.stage] && m.stages_summary[m.stage].status === "failed")) ? h("button", {
+          type: "button", class: "btn sm pri", title: "Ask coordinator to retry the failed stage",
+          onclick: async () => {
+            const res = await api("/api/missions/" + encodeURIComponent(m.repo_slug) + "/" + encodeURIComponent(m.id) + "/retry", {
+              method: "POST", body: JSON.stringify({ stage: m.stage }),
+            });
+            if (res.ok) toast("Retry requested for stage " + str(m.stage));
+            else toast("Retry failed: " + str(res.body && res.body.error || res.status), "err");
+          },
+        }, "Retry " + str(m.stage)) : null,
         !m.terminal ? autopilotBtn("missions", m.repo_slug, m.id, Boolean(m.autopilot)) : null,
         actToggle));
 
@@ -2526,9 +2830,17 @@ body.modal-open { overflow: hidden; }
       if (tok.startsWith("**")) out.push(h("strong", {}, tok.slice(2, -2)));
       else if (tok.startsWith("`")) out.push(h("code", {}, tok.slice(1, -1)));
       else if (tok.startsWith("[")) {
-        const lm = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(tok);
-        const u = lm && safeUrl(lm[2]);
-        if (u) out.push(h("a", { href: u, target: "_blank", rel: "noopener noreferrer" }, lm[1]));
+        const lm = /^\[([^\]]+)\]\((?:<([^>]+)>|([^)]+))\)$/.exec(tok);
+        const rawU = lm && (lm[2] || lm[3]);
+        const u = rawU && safeUrl(rawU);
+        const linM = u && /linear\.app\/[^/]+\/issue\/([A-Za-z][A-Za-z0-9_-]*-\d+)/i.exec(u);
+        if (linM) {
+          out.push(h("a", {
+            href: u,
+            title: "View " + linM[1].toUpperCase() + " in app",
+            onclick: (ev) => { ev.preventDefault(); openLinearModal(linM[1].toUpperCase()); },
+          }, lm[1]));
+        } else if (u) out.push(h("a", { href: u, target: "_blank", rel: "noopener noreferrer" }, lm[1]));
         else out.push(lm ? lm[1] : tok);
       }
       last = m.index + tok.length;
@@ -3210,7 +3522,9 @@ body.modal-open { overflow: hidden; }
             h("b", { style: "font-size:13px" }, str(l.name))),
           h("div", { class: "m-agent-card-sub" },
             h("span", {}, "Running · " + dur(l.ms)),
-            l.w && l.w.terminal ? h("button", { type: "button", class: "btn sm", onclick: () => copyText("orca terminal switch --terminal " + l.w.terminal, "Copied terminal switch") }, "Terminal") : null));
+            l.w && l.w.terminal ? h("span", { class: "agent-pill-wrap" },
+              h("button", { type: "button", class: "btn sm", onclick: () => focusOrcaTerminal(l.w.terminal, l.name) }, "Focus"),
+              h("button", { type: "button", class: "btn sm ghost", onclick: () => openTermPeek(l.w.terminal, l.name) }, "Peek")) : null));
       }))) : null;
 
     const rows = enriched.map((l) => {
@@ -3317,10 +3631,12 @@ body.modal-open { overflow: hidden; }
   function head(it, chipClass, chipText, right) {
     const m = it.mission || {};
     const link = m.repo_slug && m.id ? h("a", { class: "tk", href: mhref(m) }, str(m.ticket || m.id)) : h("span", { class: "tk" }, str(m.ticket || m.id));
+    const linKey = linearKeyOf(m.ticket || m.id);
     return [
       h("div", { class: "ch" },
         h("span", { class: "chip " + chipClass }, chipText),
         link,
+        linKey ? h("button", { type: "button", class: "btn sm ghost", title: "View Linear ticket " + linKey, onclick: () => openLinearModal(linKey) }, "Linear") : null,
         m.repo_slug ? h("span", { class: "c2" }, str(m.repo_slug)) : null,
         h("span", { class: "age", title: str(it.created) }, right)),
       m.title ? h("p", { class: "mt" }, str(m.title)) : null,
@@ -3386,6 +3702,24 @@ body.modal-open { overflow: hidden; }
       render();
     });
 
+    const STATION_QUICK = {
+      validate: ["brainstorm", "proceed with assumptions"],
+      review: ["fix all", "approve as-is", "skip non-blocking"],
+      greptile: ["fix all", "approve as-is"],
+      ui_review: ["fix all", "approve as-is"],
+      implementer_failed: ["retry", "skip and continue"],
+      precheck: ["retry", "skip precheck and continue"],
+      qa_confirm: ["publish as-is"],
+      escalation: ["retry", "continue"],
+    };
+    const quickList = STATION_QUICK[it.station] || [];
+    const quickRow = quickList.length ? h("div", { class: "qchips" },
+      h("span", { class: "qlbl" }, "Quick:"),
+      ...quickList.map((txt) => h("button", {
+        type: "button", class: "qchip", disabled: busy,
+        onclick: () => { ta.value = txt; drafts.set(it.id, txt); mark(); ta.focus(); },
+      }, txt))) : null;
+
     const n = notes.get(it.id);
     const label = maybe ? "Maybe delivered" : failed ? "Not delivered" : (STATION[it.station] || str(it.station) || "Stop");
     const mTitle = str(it.mission && (it.mission.ticket || it.mission.id)) + " · " + label;
@@ -3402,6 +3736,7 @@ body.modal-open { overflow: hidden; }
           h("iframe", { class: "preview-frame", src: detailUrl, sandbox: "allow-scripts", title: mTitle }))) : null,
       threadEl,
       opts.length ? h("div", { class: "opts" }, opts) : null,
+      quickRow,
       it.recommendation ? h("div", { class: "rec" }, "Agent suggests: ", h("b", {}, str(it.recommendation))) : null,
       failed ? h("p", { class: "msg err" }, "Delivery failed: " + str(it.delivery && it.delivery.error || "unknown error")) : null,
       ta,
@@ -3556,10 +3891,79 @@ body.modal-open { overflow: hidden; }
       else { const d = new Date(now); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); setLocalDt(d); }
     });
   }
-  async function openLaunchModal() {
+  let prefixDefaults = {};
+  let defaultsLoaded = false;
+  async function loadDefaults() {
+    const r = await api("/api/defaults");
+    if (r.ok && r.body && r.body.prefixes) { prefixDefaults = r.body.prefixes; defaultsLoaded = true; }
+  }
+  function ticketPrefixOf(v) {
+    const m = /^([A-Za-z][A-Za-z0-9_-]{0,20})-\d+$/.exec(str(v).trim());
+    return m ? m[1].toUpperCase() : null;
+  }
+  function applyPrefixDefault() {
+    const pfx = ticketPrefixOf($("lm-ticket").value);
+    const wrap = $("lm-save-def-wrap");
+    if (wrap) {
+      wrap.hidden = !pfx;
+      if (pfx) $("lm-save-pfx").textContent = pfx;
+    }
+    if (!pfx || !prefixDefaults[pfx]) return;
+    const d = prefixDefaults[pfx];
+    const sel = $("lm-repo");
+    if (d.repo && [...sel.options].some((o) => o.value === d.repo)) sel.value = d.repo;
+    if (d.base_branch && !$("lm-base").value.trim()) $("lm-base").value = d.base_branch;
+  }
+  $("lm-ticket").addEventListener("input", applyPrefixDefault);
+
+  let staleWorktrees = [];
+  let staleWtLoaded = false;
+  async function loadStaleWorktrees(force = false) {
+    if (staleWtLoaded && !force) return;
+    const r = await api("/api/worktrees/stale");
+    if (r.ok && Array.isArray(r.body && r.body.worktrees)) {
+      staleWorktrees = r.body.worktrees;
+      staleWtLoaded = true;
+      renderStaleWorktrees();
+    }
+  }
+  function renderStaleWorktrees() {
+    const box = $("stale-wt-box");
+    const host = $("stale-wt-list");
+    if (!box || !host) return;
+    if (!staleWtLoaded) loadStaleWorktrees(false);
+    box.hidden = staleWorktrees.length === 0;
+    if (!staleWorktrees.length) return;
+    $("stale-wt-head").textContent = "Stale worktrees from finished missions (" + staleWorktrees.length + ")";
+    host.replaceChildren(...staleWorktrees.map((w) => h("div", { class: "sched-row" },
+      h("span", { class: "chip" }, str(w.stage)),
+      h("b", {}, str(w.ticket || w.id)),
+      h("span", { class: "t", style: "flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap", title: w.worktree_path }, str(w.repo_slug) + " · " + str(w.worktree_path)),
+      h("button", {
+        type: "button", class: "btn sm",
+        onclick: async (ev) => {
+          const btn = ev.currentTarget;
+          btn.disabled = true; btn.textContent = "Removing…";
+          const r = await api("/api/worktrees/cleanup", { method: "POST", body: JSON.stringify({ path: w.worktree_path }) });
+          if (r.ok) {
+            toast("Removed worktree for " + str(w.ticket || w.id));
+            staleWorktrees = staleWorktrees.filter((x) => x.worktree_path !== w.worktree_path);
+            renderStaleWorktrees();
+          } else {
+            btn.disabled = false; btn.textContent = "Remove";
+            toast("Remove failed: " + str(r.body && r.body.error || r.status), "err");
+          }
+        },
+      }, "Remove"))));
+  }
+
+  async function openLaunchModal(prefill) {
     $("lm-err").hidden = true; $("lm-err").textContent = "";
+    if ($("lm-save-def")) $("lm-save-def").checked = false;
+    if (prefill && prefill.ticket) $("lm-ticket").value = prefill.ticket;
     $("launch-modal").hidden = false;
     setTimeout(() => $("lm-ticket").focus(), 20);
+    if (!defaultsLoaded) await loadDefaults();
     if (!reposLoaded) {
       const sel = $("lm-repo");
       sel.replaceChildren(h("option", { value: "" }, "Loading repos…"));
@@ -3569,9 +3973,31 @@ body.modal-open { overflow: hidden; }
         sel.replaceChildren(...r.body.repos.map((rp) => h("option", { value: rp.path }, rp.name + " (" + rp.path + ")")));
       } else sel.replaceChildren(h("option", { value: "" }, "Could not load repos"));
     }
+    applyPrefixDefault();
+    populateLinearPicker();
   }
-  $("new-btn").addEventListener("click", openLaunchModal);
-  $("new-btn-2").addEventListener("click", openLaunchModal);
+  async function populateLinearPicker() {
+    const sel = $("lm-linear-pick");
+    if (!sel) return;
+    if (!linIssues.length && !linLoading) await loadLinearList(false, "assigned");
+    const opts = [h("option", { value: "" }, linIssues.length ? "Or pick from your Linear tickets…" : "No assigned Linear tickets loaded")];
+    for (const iss of linIssues.slice(0, 30)) {
+      const st = iss.state && iss.state.name ? " [" + iss.state.name + "]" : "";
+      opts.push(h("option", { value: str(iss.identifier) }, str(iss.identifier) + " — " + str(iss.title).slice(0, 72) + st));
+    }
+    sel.replaceChildren(...opts);
+  }
+  $("lm-linear-pick").addEventListener("change", () => {
+    const v = $("lm-linear-pick").value;
+    if (v) { $("lm-ticket").value = v; $("lm-ticket").dispatchEvent(new Event("input")); }
+  });
+  $("lm-preview-ticket").addEventListener("click", () => {
+    const k = linearKeyOf($("lm-ticket").value);
+    if (!k) { toast("Enter a Linear ticket key like WBS-15469", "err"); return; }
+    openLinearModal(k);
+  });
+  $("new-btn").addEventListener("click", () => openLaunchModal());
+  $("new-btn-2").addEventListener("click", () => openLaunchModal());
   $("lm-cancel").addEventListener("click", () => { $("launch-modal").hidden = true; });
   $("launch-modal").addEventListener("click", (e) => { if (e.target === $("launch-modal")) $("launch-modal").hidden = true; });
   for (const rad of document.querySelectorAll('input[name="lm-when"]')) {
@@ -3600,6 +4026,11 @@ body.modal-open { overflow: hidden; }
       const r = await api("/api/launch", { method: "POST", body: JSON.stringify({ ticket, prompt, repo, base_branch, start_at, autopilot, mode: launchMode }) });
       if (!r.ok) { errEl.textContent = str(r.body && r.body.error || ("HTTP " + r.status)); errEl.hidden = false; }
       else {
+        const pfx = ticketPrefixOf(ticket);
+        if (pfx && $("lm-save-def") && $("lm-save-def").checked) {
+          const dr = await api("/api/defaults", { method: "POST", body: JSON.stringify({ prefix: pfx, repo, base_branch }) });
+          if (dr.ok && dr.body && dr.body.prefixes) prefixDefaults = dr.body.prefixes;
+        }
         $("launch-modal").hidden = true;
         $("lm-ticket").value = ""; $("lm-prompt").value = ""; $("lm-base").value = "";
         toast(later ? "Mission scheduled" : "Sent to pipeline");
@@ -3607,6 +4038,245 @@ body.modal-open { overflow: hidden; }
       }
     } finally { $("lm-submit").disabled = false; }
   });
+
+  // ---------- In-App Linear Ticket Viewer & Triage View ----------
+  let linFilter = "assigned";
+  let linQuery = "";
+  let linIssues = [];
+  let linSearchResults = null;
+  let linLoading = false;
+  let linErr = "";
+  let linHistory = [];
+  let linCurrentId = null;
+  const linCache = new Map();
+
+  async function loadLinearList(refresh = false, filterOverride = null) {
+    if (filterOverride) linFilter = filterOverride;
+    linLoading = true; linErr = ""; linSearchResults = null;
+    if (route().view === "linear") renderLinearView();
+    try {
+      const qs = new URLSearchParams({ filter: linFilter, limit: "30" });
+      if (refresh) qs.set("refresh", "1");
+      const r = await api("/api/linear/list?" + qs.toString());
+      if (!r.ok) { linErr = str(r.body && r.body.error || ("HTTP " + r.status)); }
+      else { linIssues = Array.isArray(r.body && r.body.issues) ? r.body.issues : []; }
+    } catch (e) {
+      linErr = String(e && e.message || e);
+    } finally {
+      linLoading = false;
+      $("n-linear-c").textContent = linIssues.length ? String(linIssues.length) : "";
+      if (route().view === "linear") renderLinearView();
+    }
+  }
+
+  async function runLinearSearch(q) {
+    const query = str(q).trim();
+    if (!query) { linSearchResults = null; renderLinearView(); return; }
+    linLoading = true; linErr = "";
+    renderLinearView();
+    try {
+      const r = await api("/api/linear/search?q=" + encodeURIComponent(query) + "&limit=25");
+      if (!r.ok) linErr = str(r.body && r.body.error || ("HTTP " + r.status));
+      else linSearchResults = Array.isArray(r.body && r.body.issues) ? r.body.issues : [];
+    } catch (e) {
+      linErr = String(e && e.message || e);
+    } finally {
+      linLoading = false;
+      renderLinearView();
+    }
+  }
+
+  function renderLinearView() {
+    const errEl = $("lin-err");
+    errEl.textContent = linErr; errEl.hidden = !linErr;
+    const F = [["assigned", "Assigned to me"], ["open", "Open"], ["created", "Created by me"], ["all", "All"], ["completed", "Completed"]];
+    $("lin-filters").replaceChildren(...F.map(([k, lbl]) => {
+      const b = h("button", { type: "button", role: "tab", "aria-selected": String(linFilter === k && !linSearchResults), class: (linFilter === k && !linSearchResults) ? "on" : "" }, lbl);
+      b.addEventListener("click", () => { linFilter = k; linQuery = ""; $("lin-search").value = ""; loadLinearList(false); });
+      return b;
+    }));
+    const source = linSearchResults !== null ? linSearchResults : linIssues;
+    const ql = linQuery.toLowerCase();
+    const list = (linSearchResults === null && ql)
+      ? source.filter((it) => (str(it.identifier) + " " + str(it.title) + " " + str(it.project && it.project.name) + " " + str(it.state && it.state.name)).toLowerCase().includes(ql))
+      : source;
+    $("lin-count").textContent = linLoading ? "Loading…" : (list.length + (list.length === 1 ? " issue" : " issues") + (linSearchResults !== null ? " (search)" : ""));
+    if (linLoading && !list.length) {
+      $("lin-list").replaceChildren(h("p", { class: "empty", style: "padding:18px" }, "Loading Linear tickets…"));
+      return;
+    }
+    if (!list.length) {
+      $("lin-list").replaceChildren(h("div", { class: "empty-box" }, h("strong", {}, "No Linear issues"), linErr ? "Check Linear connection in Orca." : "Try another filter or press Enter to search Linear."));
+      return;
+    }
+    const openMissionByTicket = new Map();
+    for (const m of (state && state.missions) || []) {
+      const k = linearKeyOf(m.ticket || m.id);
+      if (k && !openMissionByTicket.has(k)) openMissionByTicket.set(k, m);
+    }
+    $("lin-list").replaceChildren(...list.map((iss) => {
+      const key = str(iss.identifier);
+      const st = iss.state || {};
+      const linked = openMissionByTicket.get(key.toUpperCase());
+      return h("div", { class: "lin-row", onclick: () => openLinearModal(key) },
+        h("span", { class: "lin-dot", style: st.color ? "background:" + st.color : "", title: str(st.name) }),
+        h("span", { class: "lin-key" }, key),
+        h("div", { style: "min-width:0" },
+          h("div", { class: "lin-title" }, str(iss.title)),
+          h("div", { class: "lin-sub" },
+            st.name ? h("span", {}, str(st.name)) : null,
+            iss.project && iss.project.name ? h("span", {}, "· " + str(iss.project.name)) : null,
+            iss.priorityLabel && iss.priorityLabel !== "none" ? h("span", {}, "· " + str(iss.priorityLabel)) : null,
+            iss.assignee && iss.assignee.displayName ? h("span", {}, "· @" + str(iss.assignee.displayName)) : null,
+            iss.updatedAt ? h("span", {}, "· " + age(iss.updatedAt)) : null)),
+        h("div", { class: "lin-acts", onclick: (ev) => ev.stopPropagation() },
+          linked ? h("a", { class: "btn sm", href: mhref(linked), title: "Open linked mission" }, str(linked.stage)) : null,
+          h("button", { type: "button", class: "btn sm pri", onclick: () => openLaunchModal({ ticket: key }) }, "Launch")));
+    }));
+  }
+
+  $("lin-refresh").addEventListener("click", () => {
+    if (linSearchResults !== null && linQuery) runLinearSearch(linQuery);
+    else loadLinearList(true);
+  });
+  $("lin-search").addEventListener("input", () => { linQuery = $("lin-search").value.trim(); if (!linQuery) linSearchResults = null; renderLinearView(); });
+  $("lin-search").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); runLinearSearch($("lin-search").value); } });
+  $("lin-jump").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      const k = linearKeyOf($("lin-jump").value);
+      if (!k) { toast("Enter a ticket key like WBS-15469", "err"); return; }
+      openLinearModal(k);
+      $("lin-jump").value = "";
+    }
+  });
+
+  async function openLinearModal(id, { pushHistory = true, refresh = false } = {}) {
+    const key = str(id).trim();
+    if (!key) return;
+    if (pushHistory && linCurrentId && linCurrentId.toUpperCase() !== key.toUpperCase()) linHistory.push(linCurrentId);
+    linCurrentId = key;
+    $("lin-m-back").hidden = linHistory.length === 0;
+    $("lin-m-key").textContent = key.toUpperCase();
+    $("lin-m-state").hidden = true;
+    $("lin-m-ext").hidden = true;
+    $("linear-modal").hidden = false;
+    const hit = !refresh && linCache.get(key.toUpperCase());
+    if (hit) { renderLinearModal(hit); return; }
+    $("lin-m-body").replaceChildren(h("p", { class: "empty", style: "padding:18px" }, h("span", { class: "spin", "aria-hidden": "true" }), "Loading " + key.toUpperCase() + " from Linear…"));
+    const qs = refresh ? "?refresh=1" : "";
+    const r = await api("/api/linear/issue/" + encodeURIComponent(key) + qs);
+    if (linCurrentId !== key) return;
+    if (!r.ok) {
+      $("lin-m-body").replaceChildren(h("p", { class: "msg err" }, "Could not load Linear ticket: " + str(r.body && r.body.error || ("HTTP " + r.status))));
+      return;
+    }
+    linCache.set(key.toUpperCase(), r.body);
+    renderLinearModal(r.body);
+  }
+
+  function renderLinearModal(data) {
+    const iss = data.issue || {};
+    const key = str(iss.identifier || linCurrentId);
+    $("lin-m-key").textContent = key;
+    const st = iss.state;
+    if (st && st.name) {
+      $("lin-m-state").hidden = false;
+      $("lin-m-state").replaceChildren(h("span", { class: "dot", style: st.color ? "background:" + st.color : "" }), str(st.name));
+    }
+    const extUrl = safeUrl(iss.url);
+    if (extUrl) { $("lin-m-ext").href = extUrl; $("lin-m-ext").hidden = false; }
+
+    const badges = [];
+    if (iss.team && iss.team.name) badges.push(h("span", { class: "lin-badge" }, "Team: " + str(iss.team.name)));
+    if (iss.project && iss.project.name) badges.push(h("span", { class: "lin-badge" }, h("span", { class: "dot", style: iss.project.color ? "background:" + iss.project.color : "" }), str(iss.project.name)));
+    if (iss.cycle && iss.cycle.name) badges.push(h("span", { class: "lin-badge" }, "Cycle: " + str(iss.cycle.name)));
+    if (iss.priorityLabel && iss.priorityLabel !== "none") badges.push(h("span", { class: "lin-badge" }, "Priority: " + str(iss.priorityLabel)));
+    if (iss.assignee && iss.assignee.displayName) badges.push(h("span", { class: "lin-badge" }, "Assignee: @" + str(iss.assignee.displayName)));
+    if (iss.estimate != null) badges.push(h("span", { class: "lin-badge" }, "Estimate: " + str(iss.estimate)));
+    if (iss.dueDate) badges.push(h("span", { class: "lin-badge" }, "Due: " + str(iss.dueDate)));
+    for (const lb of Array.isArray(iss.labels) ? iss.labels : []) {
+      badges.push(h("span", { class: "lin-badge" }, h("span", { class: "dot", style: lb.color ? "background:" + lb.color : "" }), str(lb.name)));
+    }
+    if (iss.branchName) {
+      badges.push(h("button", { type: "button", class: "btn sm ghost", title: "Copy suggested git branch", onclick: () => copyText(iss.branchName, "Copied branch name") }, "Branch: " + str(iss.branchName)));
+    }
+
+    const parts = [
+      h("h2", { class: "lin-title-h", id: "lin-m-title" }, str(iss.title)),
+      h("div", { class: "lin-meta-row" }, ...badges),
+    ];
+
+    if (iss.description) {
+      parts.push(h("div", { class: "lin-sec" }, h("p", { class: "lin-sec-h" }, "Description"), renderMarkdown(iss.description)));
+    } else {
+      parts.push(h("p", { class: "empty" }, "No description."));
+    }
+
+    const children = Array.isArray(data.children) ? data.children : [];
+    if (children.length) {
+      parts.push(h("div", { class: "lin-sec" },
+        h("p", { class: "lin-sec-h" }, "Sub-issues (" + children.length + ")"),
+        ...children.map((ch) => h("div", { class: "lin-rel-row clickable", onclick: () => openLinearModal(ch.identifier) },
+          h("span", { class: "lin-dot", style: ch.state && ch.state.color ? "background:" + ch.state.color : "" }),
+          h("span", { class: "lin-key" }, str(ch.identifier)),
+          h("span", { style: "flex:1" }, str(ch.title)),
+          ch.state && ch.state.name ? h("span", { class: "c2" }, str(ch.state.name)) : null))));
+    }
+
+    const rels = Array.isArray(data.relations) ? data.relations : [];
+    if (rels.length) {
+      parts.push(h("div", { class: "lin-sec" },
+        h("p", { class: "lin-sec-h" }, "Relations (" + rels.length + ")"),
+        ...rels.map((rel) => {
+          const ri = rel.relatedIssue || {};
+          return h("div", { class: "lin-rel-row" + (ri.identifier ? " clickable" : ""), onclick: ri.identifier ? () => openLinearModal(ri.identifier) : null },
+            h("span", { class: "chip" }, str(rel.relationship || rel.type)),
+            ri.identifier ? h("span", { class: "lin-key" }, str(ri.identifier)) : null,
+            h("span", { style: "flex:1" }, str(ri.title || ri.url || "")));
+        })));
+    }
+
+    const atts = Array.isArray(data.attachments) ? data.attachments : [];
+    if (atts.length) {
+      parts.push(h("div", { class: "lin-sec" },
+        h("p", { class: "lin-sec-h" }, "Attachments (" + atts.length + ")"),
+        ...atts.map((a) => {
+          const u = safeUrl(a.url);
+          return h("div", { class: "lin-rel-row" },
+            a.source && a.source.type ? h("span", { class: "chip" }, str(a.source.type)) : null,
+            u ? h("a", { href: u, target: "_blank", rel: "noopener noreferrer", style: "flex:1" }, str(a.title || u) + " ↗") : h("span", {}, str(a.title)));
+        })));
+    }
+
+    const comments = Array.isArray(data.comments) ? data.comments : [];
+    if (comments.length) {
+      const top = comments.filter((c) => !c.parentId);
+      const repliesBy = new Map();
+      for (const c of comments) if (c.parentId) { if (!repliesBy.has(c.parentId)) repliesBy.set(c.parentId, []); repliesBy.get(c.parentId).push(c); }
+      const renderC = (c, isReply) => h("div", { class: "lin-comment" + (isReply ? " reply" : "") },
+        h("div", { class: "lin-ch" },
+          h("b", {}, str(c.user && c.user.displayName || "User")),
+          c.createdAt ? h("span", { title: str(c.createdAt) }, age(c.createdAt)) : null),
+        renderMarkdown(c.body || ""));
+      const cNodes = [];
+      for (const c of top) {
+        cNodes.push(renderC(c, false));
+        for (const rep of repliesBy.get(c.id) || []) cNodes.push(renderC(rep, true));
+      }
+      parts.push(h("div", { class: "lin-sec" }, h("p", { class: "lin-sec-h" }, "Comments (" + comments.length + ")"), ...cNodes));
+    }
+
+    $("lin-m-body").replaceChildren(...parts);
+  }
+
+  function closeLinearModal() { $("linear-modal").hidden = true; linHistory = []; linCurrentId = null; }
+  $("lin-m-close").addEventListener("click", closeLinearModal);
+  $("linear-modal").addEventListener("click", (e) => { if (e.target === $("linear-modal")) closeLinearModal(); });
+  $("lin-m-back").addEventListener("click", () => { const prev = linHistory.pop(); if (prev) openLinearModal(prev, { pushHistory: false }); });
+  $("lin-m-refresh").addEventListener("click", () => { if (linCurrentId) openLinearModal(linCurrentId, { pushHistory: false, refresh: true }); });
+  $("lin-m-copy").addEventListener("click", () => { if (linCurrentId) copyText(linCurrentId.toUpperCase(), "Copied " + linCurrentId.toUpperCase()); });
+  $("lin-m-launch").addEventListener("click", () => { const k = linCurrentId; closeLinearModal(); openLaunchModal({ ticket: k }); });
 
   // ---------- command palette (⌘K) & keyboard shortcuts ----------
   let cmdSel = 0, cmdItems = [];
@@ -3616,6 +4286,7 @@ body.modal-open { overflow: hidden; }
       { label: "New mission / epic", sub: "Action", run: () => openLaunchModal() },
       { label: "Go to Inbox", sub: "View", run: () => { location.hash = "#/inbox"; } },
       { label: "Go to Missions", sub: "View", run: () => { location.hash = "#/missions"; } },
+      { label: "Go to Linear tickets", sub: "View", run: () => { location.hash = "#/linear"; } },
       { label: "Go to Health", sub: "View", run: () => { location.hash = "#/health"; } },
       { label: "Go to Improve", sub: "View", run: () => { location.hash = "#/improve"; } },
       { label: "Toggle theme (System / Dark / Light)", sub: "Preference", run: () => cycleTheme() },
@@ -3627,6 +4298,8 @@ body.modal-open { overflow: hidden; }
     for (const m of (state && state.missions) || []) {
       all.push({ label: (m.ticket || m.id) + " — " + str(m.title), sub: str(m.stage) + " · " + str(m.repo_slug), run: () => { location.hash = mhref(m); } });
     }
+    const qKey = linearKeyOf(q);
+    if (qKey) all.unshift({ label: "View Linear ticket " + qKey, sub: "Linear", run: () => openLinearModal(qKey) });
     return ql ? all.filter((x) => (x.label + " " + x.sub).toLowerCase().includes(ql)) : all.slice(0, 14);
   }
   function renderCmdList() {
@@ -3654,7 +4327,7 @@ body.modal-open { overflow: hidden; }
   let gMode = false;
   document.addEventListener("keydown", (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openCmdK(); return; }
-    if (e.key === "Escape") { $("launch-modal").hidden = true; $("cmdk-modal").hidden = true; $("help-modal").hidden = true; closeReader(); return; }
+    if (e.key === "Escape") { $("launch-modal").hidden = true; $("cmdk-modal").hidden = true; $("help-modal").hidden = true; $("term-modal").hidden = true; termPeekHandle = null; closeLinearModal(); closeReader(); return; }
     if (!$("reader-modal").hidden) {
       if (e.key === "f" || e.key === "F") { e.preventDefault(); readerFull = !readerFull; localStorage.setItem("factory-reader-full", readerFull ? "1" : "0"); applyReaderFull(); }
       else if (e.key === "+" || e.key === "=") { e.preventDefault(); stepReaderZoom(1); }
@@ -3670,11 +4343,26 @@ body.modal-open { overflow: hidden; }
     if (e.key === "?") { e.preventDefault(); $("help-modal").hidden = false; return; }
     if (e.key === "n") { e.preventDefault(); openLaunchModal(); return; }
     if (e.key === "[" && route().view === "mission") { e.preventDefault(); actCollapsed = !actCollapsed; render(); return; }
+    if ((e.key === "j" || e.key === "k") && route().view === "inbox") {
+      const cards = [...document.querySelectorAll("#wait .card")];
+      if (!cards.length) return;
+      e.preventDefault();
+      let idx = cards.findIndex((c) => c.classList.contains("kb-sel"));
+      idx = e.key === "j" ? Math.min(cards.length - 1, idx + 1) : Math.max(0, idx <= 0 ? 0 : idx - 1);
+      cards.forEach((c, i) => c.classList.toggle("kb-sel", i === idx));
+      cards[idx].scrollIntoView({ block: "nearest", behavior: "smooth" });
+      return;
+    }
+    if (e.key === "Enter" && route().view === "inbox") {
+      const sel = document.querySelector("#wait .card.kb-sel textarea");
+      if (sel) { e.preventDefault(); sel.focus(); return; }
+    }
     if (e.key === "r") { e.preventDefault(); load(); loadDetail(true); loadEpic(true); loadPhase2(); toast("Refreshed"); return; }
     if (gMode) {
       gMode = false;
       if (e.key === "i") location.hash = "#/inbox";
       else if (e.key === "m") location.hash = "#/missions";
+      else if (e.key === "l") location.hash = "#/linear";
       else if (e.key === "h") location.hash = "#/health";
       else if (e.key === "p") location.hash = "#/improve";
       return;
@@ -3684,7 +4372,7 @@ body.modal-open { overflow: hidden; }
 
   // ---------- live updates ----------
   $("refresh").addEventListener("click", () => { load(); loadDetail(true); loadEpic(true); loadPhase2(); toast("Refreshed"); });
-  window.addEventListener("hashchange", () => { render(); loadDetail(false); loadEpic(false); loadPhase2(); });
+  window.addEventListener("hashchange", () => { render(); loadDetail(false); loadEpic(false); loadPhase2(); if (route().view === "linear" && !linIssues.length && !linLoading) loadLinearList(false); });
   function connect() {
     const es = new EventSource("/api/events?t=" + encodeURIComponent(token));
     es.addEventListener("open", () => { $("conn").textContent = "SSE live"; });
@@ -3692,7 +4380,7 @@ body.modal-open { overflow: hidden; }
     es.addEventListener("error", () => { $("conn").textContent = es.readyState === EventSource.CLOSED ? "offline" : "reconnecting…"; });
   }
   if (!token) showErr("No token in the URL. Open the link that /inbox printed (it ends with ?t=…).");
-  render(); load(); loadEpic(false); loadPhase2(); connect();
+  render(); load(); loadEpic(false); loadPhase2(); if (route().view === "linear") loadLinearList(false); connect();
 })();
 </script>
 </body>

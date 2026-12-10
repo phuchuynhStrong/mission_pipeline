@@ -1,9 +1,10 @@
 // Overview of the line for the factory inbox: open missions, workers, open notices, items.
 // Contract: inbox/CONTRACT.md "inbox/lib/overview.mjs". Node built-ins only.
 import { execFile } from 'node:child_process';
-import { appendFile, readdir, readFile } from 'node:fs/promises';
+import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import crypto from 'node:crypto';
 
 const TERMINAL = ['done', 'aborted']; // scripts/state.py TERMINAL
 const NOT_MISSION_DIRS = new Set(['files', 'escalations', 'proposals', 'epics', 'schedules']); // state.py NOT_SLUGS
@@ -178,8 +179,35 @@ export async function readCoordinatorHealth(home, nowMs = Date.now()) {
     heartbeat_at: hbAt,
     heartbeat_age_sec: ageSec,
     watchdog_paused: paused,
+    watchdog_failures: Number(wd?.failures || 0),
+    watchdog_last_launch_ms: typeof wd?.last_launch_ms === 'number' ? wd.last_launch_ms : null,
     status,
   };
+}
+
+/** Resume a paused watchdog (same semantics as `watchdog.py resume`) and clear open watchdog notices. */
+export async function resumeWatchdog(home = pipelineHome()) {
+  await mkdir(home, { recursive: true });
+  const file = join(home, 'watchdog.json');
+  const existing = (await readJson(file)) || {};
+  const next = { ...existing, paused: false, failures: 0 };
+  const tmp = file + '.tmp-' + process.pid + '-' + crypto.randomBytes(4).toString('hex');
+  try {
+    await writeFile(tmp, JSON.stringify(next, null, 2) + '\n', { encoding: 'utf8', flag: 'wx' });
+    await rename(tmp, file);
+  } catch (err) {
+    await rm(tmp, { force: true });
+    throw err;
+  }
+  const open = await readOpenNotices(home);
+  let cleared = 0;
+  for (const n of open) {
+    if ((n.kind === 'watchdog' || n.source === 'watchdog') && n.id) {
+      await appendFile(join(home, 'notices.jsonl'), JSON.stringify({ id: n.id, cleared: true, at: new Date().toISOString() }) + '\n', 'utf8');
+      cleared++;
+    }
+  }
+  return { ok: true, paused: false, failures: 0, cleared_notices: cleared };
 }
 
 async function workersFor(runId, workerList, nowMs) {
@@ -249,6 +277,9 @@ export async function overview({ workerList = defaultWorkerList, listItems, home
   const { listSchedules } = await import('./schedules.mjs');
   const schedules = await listSchedules({ home, now });
   const coordinator = await readCoordinatorHealth(home, now());
+  const activeWorkers = workers.filter((w) => w.liveness === 'live' || w.state === 'running' || w.state === 'waiting').length;
+  coordinator.active_workers = activeWorkers;
+  coordinator.safe_to_restart = !workers_error && activeWorkers === 0;
 
   return { generated: new Date(now()).toISOString(), missions, workers, workers_error, notices, items, epics, schedules, coordinator };
 }
