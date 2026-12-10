@@ -1366,6 +1366,19 @@ body.modal-open { overflow: hidden; }
   .mrow { grid-template-columns: 22px minmax(0, 1fr) 64px; }
   .mrow .prog, .mrow .chips { display: none; }
 }
+.fleet-box { margin-top: 10px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); display: flex; flex-direction: column; gap: 3px; }
+.fleet-hdr { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 2px 4px 4px; display: flex; justify-content: space-between; align-items: center; }
+.fleet-row { display: flex; align-items: center; gap: 7px; padding: 5px 6px; border-radius: 6px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 12px; cursor: pointer; text-align: left; width: 100%; }
+.fleet-row:hover { background: var(--surface-hover); }
+.fleet-row.on { background: var(--surface-hover); font-weight: 600; }
+.fleet-row .fn { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fleet-row .fc { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fleet-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--muted); }
+.fleet-dot.online { background: var(--ok); }
+.fleet-dot.draining { background: var(--warn); }
+.fleet-dot.offline { background: var(--err, #e5534b); opacity: .75; }
+.c2.mach { border: 1px solid var(--border); background: var(--surface); color: var(--muted); }
+.c2.mach.offline { opacity: .65; text-decoration: line-through; }
 </style>
 </head>
 <body>
@@ -1408,6 +1421,7 @@ body.modal-open { overflow: hidden; }
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
     Improve <span class="n" id="n-improve-c"></span>
   </a>
+  <div class="fleet-box" id="fleet-box" hidden></div>
   <div class="side-foot">
     <div class="coord-box" id="coord-box">
       <div class="coord-top"><span class="pulse-dot" id="coord-dot"></span><span id="coord-lbl">Coordinator</span></div>
@@ -1572,6 +1586,10 @@ body.modal-open { overflow: hidden; }
       <label for="lm-prompt">Or describe what you want built (include goal, edge cases &amp; expected UI)</label>
       <textarea id="lm-prompt" placeholder="Optional mission text when not using a ticket"></textarea>
     </div>
+    <div class="field" id="lm-machine-wrap" hidden>
+      <label for="lm-machine">Target Mac</label>
+      <select id="lm-machine"></select>
+    </div>
     <div class="row2">
       <div class="field">
         <label for="lm-repo">Repository</label>
@@ -1589,6 +1607,10 @@ body.modal-open { overflow: hidden; }
         <button type="button" data-mode="brainstorm">Brainstorm spec</button>
         <button type="button" data-mode="plan">Plan only</button>
       </div>
+    </div>
+    <div class="field" id="lm-machine-wrap" hidden>
+      <label for="lm-machine">Target Mac</label>
+      <select id="lm-machine"></select>
     </div>
     <div class="row2">
       <label class="chk"><input type="radio" name="lm-when" value="now" checked> Start now</label>
@@ -1902,11 +1924,13 @@ body.modal-open { overflow: hidden; }
   $("reader-modal").addEventListener("click", (e) => { if (e.target === $("reader-modal")) closeReader(); });
 
   let loading = null, again = false;
+  let machineFilter = "";
   async function load() {
     if (loading) { again = true; return loading; }
     loading = (async () => {
       try {
-        const r = await api("/api/state");
+        const qs = machineFilter ? "?machine=" + encodeURIComponent(machineFilter) : "";
+        const r = await api("/api/state" + qs);
         if (!r.ok || !r.body) throw new Error(r.status === 403 ? "The token in the URL is wrong or missing (403)." : "GET /api/state failed: HTTP " + r.status);
         state = r.body;
         showErr("");
@@ -1963,6 +1987,17 @@ body.modal-open { overflow: hidden; }
     const safeEl = $("coord-safe");
     const actsEl = $("coord-acts");
     if (!c) { dot.className = "pulse-dot"; lbl.textContent = "Coordinator"; ag.textContent = "—"; if (safeEl) safeEl.textContent = ""; if (actsEl) actsEl.hidden = true; return; }
+    const brandTag = document.querySelector(".brand-tag");
+    if (brandTag) brandTag.textContent = state && state.mode === "hub" ? "Hub" : "v0.9";
+    if (state && state.mode === "hub") {
+      dot.className = "pulse-dot " + (c.status || "");
+      const on = Number(c.online_machines || 0), tot = Number(c.total_machines || 0);
+      lbl.textContent = tot ? "Fleet " + on + "/" + tot + " online" : "Fleet Hub (no Macs)";
+      ag.textContent = ageSecFmt(c.heartbeat_age_sec);
+      if (safeEl) safeEl.textContent = c.active_workers > 0 ? c.active_workers + (c.active_workers === 1 ? " worker active" : " workers active") : "Fleet Hub active";
+      if (actsEl) actsEl.hidden = true;
+      return;
+    }
     dot.className = "pulse-dot " + (c.status || "");
     lbl.textContent = c.status === "live" ? "Coordinator live" : c.status === "paused" ? "Watchdog paused" : c.status === "stale" ? "Coordinator stale" : "Coordinator";
     ag.textContent = ageSecFmt(c.heartbeat_age_sec);
@@ -1994,6 +2029,30 @@ body.modal-open { overflow: hidden; }
     }
   }
 
+  function renderFleet(machines) {
+    const box = $("fleet-box");
+    if (!box) return;
+    if (!state || state.mode !== "hub") { box.hidden = true; return; }
+    box.hidden = false;
+    const list = Array.isArray(machines) ? machines : [];
+    const totalActive = list.reduce((s, m) => s + Number(m.active_missions || 0), 0);
+    const rows = [
+      h("div", { class: "fleet-hdr" }, h("span", {}, "Fleet Machines"), h("span", {}, list.filter((m) => m.status !== "offline").length + "/" + list.length)),
+      h("button", {
+        type: "button",
+        class: "fleet-row" + (!machineFilter ? " on" : ""),
+        onclick: () => { machineFilter = ""; load(); },
+      }, h("span", { class: "fleet-dot " + (list.some((m) => m.status !== "offline") ? "online" : "offline") }), h("span", { class: "fn" }, "All machines"), h("span", { class: "fc" }, String(totalActive))),
+      ...list.map((m) => h("button", {
+        type: "button",
+        class: "fleet-row" + (machineFilter === m.id ? " on" : ""),
+        title: str(m.name) + " (" + str(m.status) + ")",
+        onclick: () => { machineFilter = m.id; load(); },
+      }, h("span", { class: "fleet-dot " + str(m.status || "offline") }), h("span", { class: "fn" }, str(m.name || m.id)), h("span", { class: "fc" }, String(m.active_missions || 0)))),
+    ];
+    box.replaceChildren(...rows);
+  }
+
   function render() {
     const r = route();
     show(r.view);
@@ -2005,6 +2064,7 @@ body.modal-open { overflow: hidden; }
     const missions = Array.isArray(state.missions) ? state.missions : [];
     const workers = Array.isArray(state.workers) ? state.workers : [];
     const notices = Array.isArray(state.notices) ? state.notices : [];
+    renderFleet(state.machines);
     renderCoordinator(state.coordinator);
 
     const waiting = items.filter((i) => i.status === "open" || i.status === "delivery_failed" || i.status === "sending" || pending.has(i.id));
@@ -2230,6 +2290,7 @@ body.modal-open { overflow: hidden; }
         str(m.title)),
       stageProgress(m),
       h("span", { class: "chips" },
+        m.machine_name ? h("span", { class: "c2 mach" + (m.machine_status === "offline" ? " offline" : ""), title: "Machine: " + str(m.machine_name) + " (" + str(m.machine_status || "unknown") + ")" }, str(m.machine_name)) : null,
         m.autopilot ? h("span", { class: "c2 auto" }, "autopilot") : null,
         !m.terminal ? h("span", { class: "c2" + (m.waiting ? " warn" : "") }, str(m.stage)) : null,
         waits ? h("span", { class: "c2 warn" }, waits) : null,
@@ -2249,6 +2310,7 @@ body.modal-open { overflow: hidden; }
         str(e.title)),
       h("div", { class: "gb-bar", title: pct + "% merged" }, h("i", { style: "width:" + pct + "%" })),
       h("span", { class: "chips" },
+        e.machine_name ? h("span", { class: "c2 mach" + (e.machine_status === "offline" ? " offline" : ""), title: "Machine: " + str(e.machine_name) + " (" + str(e.machine_status || "unknown") + ")" }, str(e.machine_name)) : null,
         h("span", { class: "c2 acc" }, "epic"),
         e.autopilot ? h("span", { class: "c2 auto" }, "autopilot") : null,
         h("span", { class: "c2 ok" }, e.merged + "/" + (e.children || []).length + " merged"),
@@ -2319,7 +2381,8 @@ body.modal-open { overflow: hidden; }
     const seq = ++eseq;
     if (edetail && edetail.key === key) edetail.loading = true;
     try {
-      const res = await api("/api/epics/" + encodeURIComponent(r.slug) + "/" + encodeURIComponent(r.id));
+      const mq = machineFilter ? "?machine=" + encodeURIComponent(machineFilter) : "";
+      const res = await api("/api/epics/" + encodeURIComponent(r.slug) + "/" + encodeURIComponent(r.id) + mq);
       if (seq !== eseq || mkey(route().slug, route().id) !== key) return;
       edetail = { key, data: res.ok ? res.body : null, error: res.ok ? null : res.status === 404 ? "No such epic." : "GET epic failed: HTTP " + res.status };
     } catch (e) {
@@ -2433,7 +2496,8 @@ body.modal-open { overflow: hidden; }
     const seq = ++detailSeq;
     if (detail && detail.key === key) detail.loading = true;
     try {
-      const res = await api("/api/missions/" + encodeURIComponent(r.slug) + "/" + encodeURIComponent(r.id));
+      const mq = machineFilter ? "?machine=" + encodeURIComponent(machineFilter) : "";
+      const res = await api("/api/missions/" + encodeURIComponent(r.slug) + "/" + encodeURIComponent(r.id) + mq);
       if (seq !== detailSeq || mkey(route().slug, route().id) !== key) return;
       detail = { key, data: res.ok ? res.body : null, error: res.ok ? null : res.status === 404 ? "No such mission." : "GET mission failed: HTTP " + res.status };
     } catch (e) {
@@ -3962,6 +4026,26 @@ body.modal-open { overflow: hidden; }
     if ($("lm-save-def")) $("lm-save-def").checked = false;
     if (prefill && prefill.ticket) $("lm-ticket").value = prefill.ticket;
     $("launch-modal").hidden = false;
+    const mw = $("lm-machine-wrap");
+    const msel = $("lm-machine");
+    if (mw && msel) {
+      if (state && state.mode === "hub") {
+        mw.hidden = false;
+        const machines = Array.isArray(state.machines) ? state.machines : [];
+        const online = machines.filter((m) => m.status === "online");
+        const preferred = (machineFilter && online.some((m) => m.id === machineFilter)) ? machineFilter : (online[0] ? online[0].id : "");
+        const mopts = machines.length
+          ? machines.map((m) => h("option", {
+              value: m.id,
+              disabled: m.status !== "online",
+              selected: m.id === preferred,
+            }, str(m.name || m.id) + " (" + str(m.status) + " · " + Number(m.active_missions || 0) + " active)"))
+          : [h("option", { value: "", disabled: true, selected: true }, "No Macs connected")];
+        msel.replaceChildren(...mopts);
+      } else {
+        mw.hidden = true;
+      }
+    }
     setTimeout(() => $("lm-ticket").focus(), 20);
     if (!defaultsLoaded) await loadDefaults();
     if (!reposLoaded) {
@@ -4021,9 +4105,15 @@ body.modal-open { overflow: hidden; }
       if (Number.isNaN(d.getTime())) { errEl.textContent = "Invalid start time."; errEl.hidden = false; return; }
       start_at = d.toISOString();
     }
+    const machine_id = state && state.mode === "hub" && $("lm-machine") ? $("lm-machine").value.trim() : "";
+    if (state && state.mode === "hub" && !machine_id) {
+      errEl.textContent = "No online Mac selected."; errEl.hidden = false; return;
+    }
     $("lm-submit").disabled = true;
     try {
-      const r = await api("/api/launch", { method: "POST", body: JSON.stringify({ ticket, prompt, repo, base_branch, start_at, autopilot, mode: launchMode }) });
+      const payload = { ticket, prompt, repo, base_branch, start_at, autopilot, mode: launchMode };
+      if (machine_id) payload.machine_id = machine_id;
+      const r = await api("/api/launch", { method: "POST", body: JSON.stringify(payload) });
       if (!r.ok) { errEl.textContent = str(r.body && r.body.error || ("HTTP " + r.status)); errEl.hidden = false; }
       else {
         const pfx = ticketPrefixOf(ticket);
