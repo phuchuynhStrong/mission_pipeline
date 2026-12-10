@@ -4,13 +4,14 @@ import 'package:flutter/services.dart';
 import '../models/fleet_models.dart';
 import '../state/fleet_store.dart';
 import '../theme/fleet_theme.dart';
+import '../widgets/linear_primitives.dart';
 import '../widgets/status_badges.dart';
 import 'mission_detail_screen.dart';
 
 enum _MissionStatusFilter { all, active, waiting, done }
 
-/// Filterable Missions & Epics list with Pending Fleet Queue banner,
-/// stage progress bars, and streamlined Launch Sheet FAB.
+/// Linear-style Missions & Queue list — monochrome header action, calm
+/// hairline issue rows, whisper-thin stage progress, and streamlined Launch Sheet.
 class MissionsScreen extends StatefulWidget {
   const MissionsScreen({super.key, required this.store});
 
@@ -136,8 +137,7 @@ class _MissionsScreenState extends State<MissionsScreen> {
       listenable: widget.store,
       builder: (context, _) {
         final store = widget.store;
-        final scheme = Theme.of(context).colorScheme;
-        final isDark = Theme.of(context).brightness == Brightness.dark;
+        final p = FleetPalette.of(context);
         final machines = store.state.machines;
         final queue = store.state.queue;
         final missions = store.state.missions
@@ -157,54 +157,67 @@ class _MissionsScreenState extends State<MissionsScreen> {
           appBar: AppBar(
             title: const Text('Missions'),
             actions: [
+              LinearButton(
+                key: const Key('missions_launch_fab'),
+                label: 'Launch',
+                icon: Icons.add_rounded,
+                compact: true,
+                onPressed: _openLaunchSheet,
+              ),
+              const SizedBox(width: 4),
               IconButton(
                 tooltip: 'Refresh',
                 onPressed: store.loading
                     ? null
                     : () => store.refresh(bypassEtag: true),
-                icon: const Icon(Icons.refresh_rounded),
+                icon: const Icon(Icons.refresh_rounded, size: 19),
               ),
+              const SizedBox(width: 8),
             ],
-          ),
-          floatingActionButton: FloatingActionButton.extended(
-            key: const Key('missions_launch_fab'),
-            onPressed: _openLaunchSheet,
-            icon: const Icon(Icons.rocket_launch_rounded),
-            label: const Text('Launch'),
           ),
           body: AdaptivePageBody(
             child: RefreshIndicator(
               onRefresh: () => store.refresh(bypassEtag: true),
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 6, 16, 96),
+                padding: const EdgeInsets.fromLTRB(20, 6, 20, 36),
                 children: [
-                  // Search Bar
+                  // Minimal recessed search input
                   TextField(
                     key: const Key('missions_search_field'),
                     controller: _searchController,
+                    style: TextStyle(fontSize: 13.5, color: p.textPrimary),
                     decoration: InputDecoration(
-                      hintText: 'Search missions, tickets, repos...',
-                      prefixIcon: const Icon(Icons.search_rounded),
+                      hintText: 'Filter missions, tickets, repos...',
+                      prefixIcon: Icon(
+                        Icons.search_rounded,
+                        size: 18,
+                        color: p.textTertiary,
+                      ),
                       suffixIcon: _query.isNotEmpty
                           ? IconButton(
                               onPressed: () {
                                 _searchController.clear();
                                 setState(() => _query = '');
                               },
-                              icon: const Icon(Icons.clear_rounded),
+                              icon: Icon(
+                                Icons.close_rounded,
+                                size: 16,
+                                color: p.textTertiary,
+                              ),
                             )
                           : null,
                     ),
                     onChanged: (v) => setState(() => _query = v.trim()),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 14),
 
-                  // Status & Machine Filters
+                  // Clean underline/minimal text tabs + Mac filter
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     child: Row(
                       children: [
                         ..._MissionStatusFilter.values.map((f) {
+                          final selected = _statusFilter == f;
                           final label = switch (f) {
                             _MissionStatusFilter.all => 'All',
                             _MissionStatusFilter.active => 'Active',
@@ -212,11 +225,11 @@ class _MissionsScreenState extends State<MissionsScreen> {
                             _MissionStatusFilter.done => 'Done',
                           };
                           return Padding(
-                            padding: const EdgeInsets.only(right: 6),
-                            child: ChoiceChip(
-                              label: Text(label),
-                              selected: _statusFilter == f,
-                              onSelected: (_) {
+                            padding: const EdgeInsets.only(right: 4),
+                            child: _QuietFilterTab(
+                              label: label,
+                              selected: selected,
+                              onTap: () {
                                 HapticFeedback.selectionClick();
                                 setState(() => _statusFilter = f);
                               },
@@ -225,36 +238,29 @@ class _MissionsScreenState extends State<MissionsScreen> {
                         }),
                         if (machines.isNotEmpty) ...[
                           Container(
-                            height: 20,
+                            height: 14,
                             width: 1,
-                            margin: const EdgeInsets.symmetric(horizontal: 6),
-                            color: scheme.outlineVariant,
+                            margin: const EdgeInsets.symmetric(horizontal: 10),
+                            color: p.border,
                           ),
-                          ChoiceChip(
-                            label: const Text('All Macs'),
+                          _QuietFilterTab(
+                            label: 'All Macs',
                             selected: store.machineFilter == null,
-                            onSelected: (_) {
+                            onTap: () {
                               HapticFeedback.selectionClick();
                               store.setMachineFilter(null);
                             },
                           ),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 4),
                           ...machines.map(
                             (m) => Padding(
-                              padding: const EdgeInsets.only(right: 6),
-                              child: ChoiceChip(
+                              padding: const EdgeInsets.only(right: 4),
+                              child: _QuietFilterTab(
                                 key: Key('machine_filter_${m.id}'),
-                                avatar: Container(
-                                  width: 7,
-                                  height: 7,
-                                  decoration: BoxDecoration(
-                                    color: machineStatusColor(m.status),
-                                    shape: BoxShape.circle,
-                                  ),
-                                ),
-                                label: Text(m.name),
+                                label: m.name,
+                                dotColor: machineStatusColor(m.status, p),
                                 selected: store.machineFilter == m.id,
-                                onSelected: (_) {
+                                onTap: () {
                                   HapticFeedback.selectionClick();
                                   store.setMachineFilter(m.id);
                                 },
@@ -266,292 +272,274 @@ class _MissionsScreenState extends State<MissionsScreen> {
                     ),
                   ),
 
-                  // Pending Fleet Queue Banner
+                  // Pending Fleet Queue
                   if (queue.isNotEmpty) ...[
-                    const SizedBox(height: 16),
-                    Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: scheme.primary.withValues(
-                          alpha: isDark ? 0.14 : 0.07,
-                        ),
-                        borderRadius: BorderRadius.circular(FleetTheme.cardRadius),
-                        border: Border.all(
-                          color: scheme.primary.withValues(
-                            alpha: isDark ? 0.34 : 0.22,
+                    const SizedBox(height: 22),
+                    LinearSectionHeader(
+                      title: 'Pending Fleet Queue',
+                      count: queue.length,
+                    ),
+                    LinearGroup(
+                      children: queue.map((q) {
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 11,
                           ),
-                        ),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
+                          child: Row(
                             children: [
-                              Icon(
-                                Icons.queue_play_next_rounded,
-                                size: 18,
-                                color: scheme.primary,
+                              StatusDot(color: p.signalAmber, size: 7),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      q.displayLabel,
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w500,
+                                        color: p.textPrimary,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '${q.repo.split('/').last} · ${q.mode} · ${q.status}',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: p.textTertiary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
-                              const SizedBox(width: 8),
-                              Text(
-                                'Pending Fleet Queue (${queue.length})',
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .titleSmall
-                                    ?.copyWith(color: scheme.primary),
+                              LinearButton(
+                                key: Key('queue_assign_${q.id}'),
+                                label: 'Assign',
+                                variant: LinearButtonVariant.secondary,
+                                compact: true,
+                                onPressed: store.actionBusy
+                                    ? null
+                                    : () => _assignQueueItem(q),
+                              ),
+                              const SizedBox(width: 4),
+                              LinearButton(
+                                key: Key('queue_cancel_${q.id}'),
+                                label: 'Cancel',
+                                variant: LinearButtonVariant.ghost,
+                                compact: true,
+                                onPressed: store.actionBusy
+                                    ? null
+                                    : () => _cancelQueueItem(q),
                               ),
                             ],
                           ),
-                          const SizedBox(height: 10),
-                          ...queue.map(
-                            (q) => Padding(
-                              padding: const EdgeInsets.only(top: 6),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          q.displayLabel,
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .bodyMedium
-                                              ?.copyWith(
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                        ),
-                                        Text(
-                                          '${q.repo.split('/').last} · ${q.mode} · ${q.status}',
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .bodySmall
-                                              ?.copyWith(
-                                                color: scheme.onSurfaceVariant,
-                                              ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  TextButton(
-                                    key: Key('queue_assign_${q.id}'),
-                                    onPressed: store.actionBusy
-                                        ? null
-                                        : () => _assignQueueItem(q),
-                                    child: const Text('Assign'),
-                                  ),
-                                  TextButton(
-                                    key: Key('queue_cancel_${q.id}'),
-                                    onPressed: store.actionBusy
-                                        ? null
-                                        : () => _cancelQueueItem(q),
-                                    child: const Text('Cancel'),
-                                  ),
-                                ],
+                        );
+                      }).toList(),
+                    ),
+                  ],
+
+                  // Epics
+                  if (epics.isNotEmpty) ...[
+                    const SizedBox(height: 24),
+                    LinearSectionHeader(title: 'Epics', count: epics.length),
+                    LinearGroup(
+                      children: epics.map((e) {
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.layers_outlined,
+                                size: 16,
+                                color: p.textTertiary,
                               ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      e.displayTitle,
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w500,
+                                        color: p.textPrimary,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      [
+                                        e.repoSlug,
+                                        if (e.stage != null) e.stage!,
+                                        if (e.missionsCount > 0)
+                                          '${e.missionsCount} missions',
+                                        if (e.machineName != null)
+                                          e.machineName!,
+                                      ].join(' · '),
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: p.textTertiary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ],
+
+                  // Missions
+                  const SizedBox(height: 24),
+                  LinearSectionHeader(title: 'Missions', count: missions.length),
+                  if (missions.isEmpty)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 32,
+                      ),
+                      decoration: BoxDecoration(
+                        color: p.surface,
+                        borderRadius: BorderRadius.circular(FleetTheme.radiusMd),
+                        border: Border.all(color: p.border),
+                      ),
+                      child: Column(
+                        children: [
+                          Text(
+                            'No missions match this filter',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w500,
+                              color: p.textPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Clear your search or launch a new mission.',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: p.textTertiary,
                             ),
                           ),
                         ],
                       ),
-                    ),
-                  ],
-
-                  // Epics Section
-                  if (epics.isNotEmpty) ...[
-                    const SizedBox(height: 20),
-                    Text(
-                      'Epics (${epics.length})',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    const SizedBox(height: 8),
-                    ...epics.map(
-                      (e) => Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: Card(
-                          child: ListTile(
-                            leading: Container(
-                              width: 36,
-                              height: 36,
-                              decoration: BoxDecoration(
-                                color: scheme.primary.withValues(alpha: 0.12),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Icon(
-                                Icons.layers_outlined,
-                                size: 20,
-                                color: scheme.primary,
-                              ),
-                            ),
-                            title: Text(
-                              e.displayTitle,
-                              style: Theme.of(context).textTheme.titleSmall,
-                            ),
-                            subtitle: Text(
-                              '${e.repoSlug} · ${e.stage ?? 'active'}${e.missionsCount > 0 ? ' · ${e.missionsCount} missions' : ''}',
-                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
-                            trailing: e.machineName != null
-                                ? MachineBadge(
-                                    name: e.machineName!,
-                                    status: e.machineStatus,
-                                  )
-                                : null,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-
-                  const SizedBox(height: 20),
-                  Text(
-                    'Missions (${missions.length})',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 8),
-                  if (missions.isEmpty)
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Column(
-                          children: [
-                            Icon(
-                              Icons.rocket_launch_outlined,
-                              size: 32,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                            const SizedBox(height: 10),
-                            Text(
-                              'No missions match this filter',
-                              style: Theme.of(context).textTheme.titleSmall,
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              'Try clearing your search or launch a new mission with the button below.',
-                              textAlign: TextAlign.center,
-                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
                     )
                   else
-                    ...missions.map(
-                      (m) {
+                    LinearGroup(
+                      children: missions.map((m) {
                         final updatedAge = formatIsoAge(m.updated);
-                        return Padding(
-                          padding: const EdgeInsets.only(bottom: 10),
-                          child: Card(
-                            child: InkWell(
-                              key: Key('mission_card_${m.id}'),
-                              borderRadius:
-                                  BorderRadius.circular(FleetTheme.cardRadius),
-                              onTap: () {
-                                Navigator.of(context).push(
-                                  MaterialPageRoute<void>(
-                                    builder: (_) => MissionDetailScreen(
-                                      store: store,
-                                      summary: m,
-                                    ),
-                                  ),
-                                );
-                              },
-                              child: Padding(
-                                padding: const EdgeInsets.all(15),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Expanded(
-                                          child: Wrap(
-                                            spacing: 6,
-                                            runSpacing: 6,
-                                            children: [
-                                              StatusPill(
-                                                label: m.stage ?? 'unknown',
-                                                color: stageStatusColor(
-                                                  m.stage,
-                                                  m.status,
-                                                  waiting: m.waiting,
-                                                ),
-                                              ),
-                                              if (m.waiting)
-                                                const StatusPill(
-                                                  label: 'Waiting',
-                                                  color: FleetColors.amber,
-                                                  icon: Icons.hourglass_top_rounded,
-                                                ),
-                                              if (m.machineName != null)
-                                                MachineBadge(
-                                                  name: m.machineName!,
-                                                  status: m.machineStatus,
-                                                ),
-                                              if (m.autopilot)
-                                                const StatusPill(
-                                                  label: 'Autopilot',
-                                                  color: FleetColors.emerald,
-                                                  icon: Icons.bolt_rounded,
-                                                ),
-                                              if (m.prNumber != null)
-                                                StatusPill(
-                                                  label: 'PR #${m.prNumber}',
-                                                  color: scheme.primary,
-                                                ),
-                                            ],
-                                          ),
-                                        ),
-                                        if (updatedAge != null) ...[
-                                          const SizedBox(width: 8),
-                                          Text(
-                                            updatedAge,
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .bodySmall
-                                                ?.copyWith(
-                                                  color: scheme.onSurfaceVariant,
-                                                ),
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                                    const SizedBox(height: 10),
-                                    Text(
-                                      m.displayTitle,
-                                      style:
-                                          Theme.of(context).textTheme.titleMedium,
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      '${m.repoSlug} · ${m.ticket ?? m.id}',
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .bodySmall
-                                          ?.copyWith(
-                                            color: scheme.onSurfaceVariant,
-                                            fontFamily: 'monospace',
-                                          ),
-                                    ),
-                                    if (m.stagesOrder.isNotEmpty) ...[
-                                      const SizedBox(height: 12),
-                                      StageProgressBar(
-                                        stagesOrder: m.stagesOrder,
-                                        stagesSummary: m.stagesSummary,
-                                        currentStage: m.stage,
-                                        waiting: m.waiting,
-                                      ),
-                                    ],
-                                  ],
+                        final dotColor = stageStatusColor(
+                          m.stage,
+                          m.status,
+                          waiting: m.waiting,
+                          palette: p,
+                        );
+                        final meta = <String>[
+                          m.repoSlug,
+                          if (m.stage != null) m.stage!,
+                          if (m.machineName != null) m.machineName!,
+                          if (m.prNumber != null) 'PR #${m.prNumber}',
+                          if (m.autopilot) 'Autopilot',
+                        ];
+                        return InkWell(
+                          key: Key('mission_card_${m.id}'),
+                          onTap: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => MissionDetailScreen(
+                                  store: store,
+                                  summary: m,
                                 ),
                               ),
+                            );
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(14, 13, 14, 13),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    StatusDot(
+                                      color: dotColor,
+                                      size: 7,
+                                      glow: m.waiting,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      m.ticket ?? m.id,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontFamily: 'monospace',
+                                        fontWeight: FontWeight.w500,
+                                        color: p.textSecondary,
+                                      ),
+                                    ),
+                                    if (m.waiting) ...[
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        'Waiting for you',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w500,
+                                          color: p.signalAmber,
+                                        ),
+                                      ),
+                                    ],
+                                    const Spacer(),
+                                    if (updatedAge != null)
+                                      Text(
+                                        updatedAge,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: p.textTertiary,
+                                          fontFeatures: const [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  m.displayTitle,
+                                  style: TextStyle(
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w500,
+                                    letterSpacing: -0.15,
+                                    color: p.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 5),
+                                Text(
+                                  meta.join(' · '),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: p.textTertiary,
+                                  ),
+                                ),
+                                if (m.stagesOrder.isNotEmpty) ...[
+                                  const SizedBox(height: 10),
+                                  StageProgressBar(
+                                    stagesOrder: m.stagesOrder,
+                                    stagesSummary: m.stagesSummary,
+                                    currentStage: m.stage,
+                                    waiting: m.waiting,
+                                  ),
+                                ],
+                              ],
                             ),
                           ),
                         );
-                      },
+                      }).toList(),
                     ),
                 ],
               ),
@@ -559,6 +547,58 @@ class _MissionsScreenState extends State<MissionsScreen> {
           ),
         );
       },
+    );
+  }
+}
+
+class _QuietFilterTab extends StatelessWidget {
+  const _QuietFilterTab({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.dotColor,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final Color? dotColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = FleetPalette.of(context);
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: selected ? p.surfaceRaised : Colors.transparent,
+          borderRadius: BorderRadius.circular(FleetTheme.radiusSm),
+          border: Border.all(
+            color: selected ? p.border : Colors.transparent,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (dotColor != null) ...[
+              StatusDot(color: dotColor!, size: 6),
+              const SizedBox(width: 6),
+            ],
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                color: selected ? p.textPrimary : p.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -657,6 +697,7 @@ class _LaunchMissionSheetState extends State<_LaunchMissionSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final p = FleetPalette.of(context);
     final onlineMachines = widget.store.state.machines
         .where((m) => m.isOnline)
         .toList(growable: false);
@@ -664,7 +705,7 @@ class _LaunchMissionSheetState extends State<_LaunchMissionSheet> {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
     return Padding(
-      padding: EdgeInsets.fromLTRB(20, 4, 20, bottomInset + 20),
+      padding: EdgeInsets.fromLTRB(20, 4, 20, bottomInset + 22),
       child: SingleChildScrollView(
         child: Form(
           key: _formKey,
@@ -676,163 +717,187 @@ class _LaunchMissionSheetState extends State<_LaunchMissionSheet> {
                 'Launch Mission',
                 style: Theme.of(context).textTheme.titleLarge,
               ),
-              const SizedBox(height: 16),
-              DropdownButtonFormField<String>(
-                key: const Key('launch_target_dropdown'),
-                initialValue: _targetMachineId,
-                decoration: const InputDecoration(
-                  labelText: 'Target Mac or Fleet Queue',
+              const SizedBox(height: 18),
+              LinearLabeledField(
+                label: 'Target',
+                child: DropdownButtonFormField<String>(
+                  key: const Key('launch_target_dropdown'),
+                  initialValue: _targetMachineId,
+                  items: [
+                    const DropdownMenuItem(
+                      value: '__queue__',
+                      child: Text('Fleet Queue (Auto-dispatch)'),
+                    ),
+                    ...onlineMachines.map(
+                      (m) => DropdownMenuItem(
+                        value: m.id,
+                        child: Text('${m.name} (${m.activeMissions} active)'),
+                      ),
+                    ),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setState(() => _targetMachineId = v);
+                  },
                 ),
-                items: [
-                  const DropdownMenuItem(
-                    value: '__queue__',
-                    child: Text('Fleet Queue (Auto-dispatch)'),
+              ),
+              const SizedBox(height: 14),
+              LinearLabeledField(
+                label: 'Ticket',
+                child: TextFormField(
+                  key: const Key('launch_ticket_field'),
+                  controller: _ticketController,
+                  textInputAction: TextInputAction.next,
+                  decoration: const InputDecoration(hintText: 'WBS-15469'),
+                ),
+              ),
+              const SizedBox(height: 14),
+              LinearLabeledField(
+                label: 'Prompt',
+                child: TextFormField(
+                  key: const Key('launch_prompt_field'),
+                  controller: _promptController,
+                  maxLines: 3,
+                  decoration: const InputDecoration(
+                    hintText: 'Describe the mission objective...',
                   ),
-                  ...onlineMachines.map(
-                    (m) => DropdownMenuItem(
-                      value: m.id,
-                      child: Text('${m.name} (${m.activeMissions} active)'),
+                ),
+              ),
+              const SizedBox(height: 14),
+              if (repos.isNotEmpty && !_customRepo)
+                LinearLabeledField(
+                  label: 'Repository',
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          key: const Key('launch_repo_dropdown'),
+                          initialValue:
+                              repos.any((r) => r.path == _repoController.text)
+                                  ? _repoController.text
+                                  : repos.first.path,
+                          items: repos
+                              .map(
+                                (r) => DropdownMenuItem(
+                                  value: r.path,
+                                  child: Text(r.name),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: (v) {
+                            if (v != null) {
+                              setState(() => _repoController.text = v);
+                            }
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      IconButton(
+                        tooltip: 'Enter custom repo path',
+                        onPressed: () => setState(() => _customRepo = true),
+                        icon: Icon(
+                          Icons.edit_outlined,
+                          size: 18,
+                          color: p.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else
+                LinearLabeledField(
+                  label: 'Repo Path / Slug',
+                  child: TextFormField(
+                    key: const Key('launch_repo_field'),
+                    controller: _repoController,
+                    decoration: InputDecoration(
+                      hintText: '/Users/me/repos/app',
+                      suffixIcon: repos.isNotEmpty
+                          ? IconButton(
+                              tooltip: 'Pick from known repos',
+                              onPressed: () => setState(() {
+                                _customRepo = false;
+                                _repoController.text = repos.first.path;
+                              }),
+                              icon: const Icon(Icons.list_rounded, size: 18),
+                            )
+                          : null,
+                    ),
+                    validator: (v) => (v == null || v.trim().isEmpty)
+                        ? 'Repo is required'
+                        : null,
+                  ),
+                ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: LinearLabeledField(
+                      label: 'Base Branch',
+                      child: TextFormField(
+                        controller: _branchController,
+                        decoration: const InputDecoration(hintText: 'main'),
+                      ),
                     ),
                   ),
-                ],
-                onChanged: (v) {
-                  if (v != null) setState(() => _targetMachineId = v);
-                },
-              ),
-              const SizedBox(height: 12),
-              TextFormField(
-                key: const Key('launch_ticket_field'),
-                controller: _ticketController,
-                textInputAction: TextInputAction.next,
-                decoration: const InputDecoration(
-                  labelText: 'Ticket (optional)',
-                  hintText: 'WBS-15469',
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextFormField(
-                key: const Key('launch_prompt_field'),
-                controller: _promptController,
-                maxLines: 3,
-                decoration: const InputDecoration(
-                  labelText: 'Prompt (optional if Ticket provided)',
-                  hintText: 'Describe the mission objective...',
-                ),
-              ),
-              const SizedBox(height: 12),
-              if (repos.isNotEmpty && !_customRepo) ...[
-                Row(
-                  children: [
-                    Expanded(
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: LinearLabeledField(
+                      label: 'Mode',
                       child: DropdownButtonFormField<String>(
-                        key: const Key('launch_repo_dropdown'),
-                        initialValue: repos.any((r) => r.path == _repoController.text)
-                            ? _repoController.text
-                            : repos.first.path,
-                        decoration: const InputDecoration(
-                          labelText: 'Repository',
-                        ),
-                        items: repos
-                            .map(
-                              (r) => DropdownMenuItem(
-                                value: r.path,
-                                child: Text(r.name),
-                              ),
-                            )
-                            .toList(),
+                        initialValue: _mode,
+                        items: const [
+                          DropdownMenuItem(value: 'normal', child: Text('Normal')),
+                          DropdownMenuItem(value: 'plan', child: Text('Plan')),
+                          DropdownMenuItem(
+                            value: 'brainstorm',
+                            child: Text('Brainstorm'),
+                          ),
+                        ],
                         onChanged: (v) {
-                          if (v != null) {
-                            setState(() => _repoController.text = v);
-                          }
+                          if (v != null) setState(() => _mode = v);
                         },
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    IconButton(
-                      tooltip: 'Enter custom repo path',
-                      onPressed: () => setState(() => _customRepo = true),
-                      icon: const Icon(Icons.edit_outlined),
-                    ),
-                  ],
-                ),
-              ] else ...[
-                TextFormField(
-                  key: const Key('launch_repo_field'),
-                  controller: _repoController,
-                  decoration: InputDecoration(
-                    labelText: 'Repo Path / Slug',
-                    hintText: '/Users/me/repos/app',
-                    suffixIcon: repos.isNotEmpty
-                        ? IconButton(
-                            tooltip: 'Pick from known repos',
-                            onPressed: () => setState(() {
-                              _customRepo = false;
-                              _repoController.text = repos.first.path;
-                            }),
-                            icon: const Icon(Icons.list_rounded),
-                          )
-                        : null,
                   ),
-                  validator: (v) =>
-                      (v == null || v.trim().isEmpty) ? 'Repo is required' : null,
-                ),
-              ],
+                ],
+              ),
               const SizedBox(height: 12),
               Row(
                 children: [
                   Expanded(
-                    child: TextFormField(
-                      controller: _branchController,
-                      decoration: const InputDecoration(
-                        labelText: 'Base Branch',
-                        hintText: 'main',
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: DropdownButtonFormField<String>(
-                      initialValue: _mode,
-                      decoration: const InputDecoration(labelText: 'Mode'),
-                      items: const [
-                        DropdownMenuItem(value: 'normal', child: Text('Normal')),
-                        DropdownMenuItem(value: 'plan', child: Text('Plan')),
-                        DropdownMenuItem(
-                          value: 'brainstorm',
-                          child: Text('Brainstorm'),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Autopilot',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w500,
+                            color: p.textPrimary,
+                          ),
+                        ),
+                        Text(
+                          'Auto-advance safe gates',
+                          style: TextStyle(fontSize: 12, color: p.textTertiary),
                         ),
                       ],
-                      onChanged: (v) {
-                        if (v != null) setState(() => _mode = v);
-                      },
                     ),
+                  ),
+                  Switch(
+                    value: _autopilot,
+                    onChanged: (v) => setState(() => _autopilot = v),
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Autopilot'),
-                subtitle: const Text('Auto-advance safe gates'),
-                value: _autopilot,
-                onChanged: (v) => setState(() => _autopilot = v),
-              ),
-              const SizedBox(height: 12),
-              FilledButton.icon(
+              const SizedBox(height: 18),
+              LinearButton(
                 key: const Key('launch_submit_btn'),
+                label: _targetMachineId == '__queue__'
+                    ? 'Enqueue Mission'
+                    : 'Launch Mission',
+                loading: _submitting,
+                expand: true,
                 onPressed: _submitting ? null : _submit,
-                icon: _submitting
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.rocket_launch_rounded),
-                label: Text(
-                  _targetMachineId == '__queue__'
-                      ? 'Enqueue Mission'
-                      : 'Launch Mission',
-                ),
               ),
             ],
           ),

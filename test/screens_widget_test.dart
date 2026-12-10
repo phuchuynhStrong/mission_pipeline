@@ -207,10 +207,10 @@ void main() {
     await tester.pumpWidget(_wrap(InboxScreen(store: store)));
 
     expect(find.text('Approve approach for auth refactor?'), findsOneWidget);
-    expect(find.text('Recommended: Approve'), findsOneWidget);
-    expect(find.text('MacBook Pro'), findsOneWidget);
+    expect(find.text('Recommended'), findsOneWidget);
+    expect(find.textContaining('MacBook Pro'), findsOneWidget);
 
-    await tester.tap(find.text('Approve'));
+    await tester.tap(find.text('Approve').first);
     await tester.pump();
     await tester.tap(find.byKey(const Key('inbox_answer_btn_esc-1')));
     await tester.pumpAndSettle();
@@ -224,7 +224,7 @@ void main() {
 
     await tester.pumpWidget(_wrap(MissionsScreen(store: store)));
 
-    expect(find.text('Pending Fleet Queue (1)'), findsOneWidget);
+    expect(find.text('Pending Fleet Queue'), findsOneWidget);
     expect(find.text('WBS-777'), findsOneWidget);
     expect(find.text('Auth refactor'), findsOneWidget);
     expect(find.text('Auth Epic'), findsOneWidget);
@@ -333,11 +333,8 @@ void main() {
     );
     expect(find.text('QA handoff'), findsOneWidget);
 
-    await tester.scrollUntilVisible(
-      find.byKey(const Key('detail_transfer_btn')),
-      -200,
-      scrollable: find.byType(Scrollable).first,
-    );
+    await tester.drag(find.byType(ListView), const Offset(0, -350));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('detail_transfer_btn')));
     await tester.pumpAndSettle();
     expect(calls, contains('POST /api/missions/app/m1/transfer'));

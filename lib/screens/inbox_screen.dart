@@ -4,11 +4,12 @@ import 'package:flutter/services.dart';
 import '../models/fleet_models.dart';
 import '../state/fleet_store.dart';
 import '../theme/fleet_theme.dart';
+import '../widgets/linear_primitives.dart';
 import '../widgets/status_badges.dart';
 import 'artifact_viewer_screen.dart';
 
-/// Displays escalations waiting for user response with 1-tap recommended action
-/// and progressive custom reply / discuss / close controls.
+/// Linear-style calm escalation triage queue — zero pill clutter, crisp
+/// inline metadata, selectable option rows, and one-tap primary approval.
 class InboxScreen extends StatefulWidget {
   const InboxScreen({super.key, required this.store});
 
@@ -27,22 +28,25 @@ class _InboxScreenState extends State<InboxScreen> {
       listenable: widget.store,
       builder: (context, _) {
         final store = widget.store;
+        final p = FleetPalette.of(context);
         final allItems = store.state.items;
         final items = _showResolved
             ? allItems
             : allItems.where((i) => i.isClaimable).toList(growable: false);
-        final scheme = Theme.of(context).colorScheme;
 
         return Scaffold(
           appBar: AppBar(
             title: const Text('Inbox'),
             actions: [
-              ChoiceChip(
-                label: Text(_showResolved ? 'All (${allItems.length})' : 'Open (${store.state.openEscalationCount})'),
-                selected: _showResolved,
-                onSelected: (v) {
+              LinearButton(
+                label: _showResolved
+                    ? 'All (${allItems.length})'
+                    : 'Open (${store.state.openEscalationCount})',
+                variant: LinearButtonVariant.secondary,
+                compact: true,
+                onPressed: () {
                   HapticFeedback.selectionClick();
-                  setState(() => _showResolved = v);
+                  setState(() => _showResolved = !_showResolved);
                 },
               ),
               const SizedBox(width: 4),
@@ -51,8 +55,9 @@ class _InboxScreenState extends State<InboxScreen> {
                 onPressed: store.loading
                     ? null
                     : () => store.refresh(bypassEtag: true),
-                icon: const Icon(Icons.refresh_rounded),
+                icon: const Icon(Icons.refresh_rounded, size: 19),
               ),
+              const SizedBox(width: 8),
             ],
           ),
           body: AdaptivePageBody(
@@ -63,45 +68,42 @@ class _InboxScreenState extends State<InboxScreen> {
                       physics: const AlwaysScrollableScrollPhysics(),
                       padding: const EdgeInsets.all(32),
                       children: [
-                        const SizedBox(height: 80),
+                        const SizedBox(height: 96),
                         Center(
-                          child: Container(
-                            width: 64,
-                            height: 64,
-                            decoration: BoxDecoration(
-                              color: FleetColors.emerald.withValues(alpha: 0.12),
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(
-                              Icons.check_circle_outline_rounded,
-                              size: 34,
-                              color: FleetColors.emerald,
-                            ),
+                          child: Icon(
+                            Icons.check_circle_outline_rounded,
+                            size: 36,
+                            color: p.textTertiary,
                           ),
                         ),
-                        const SizedBox(height: 16),
+                        const SizedBox(height: 14),
                         Text(
                           _showResolved
-                              ? 'No escalations recorded yet'
+                              ? 'No escalations yet'
                               : 'All caught up',
                           textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.titleLarge,
+                          style: Theme.of(context).textTheme.titleMedium,
                         ),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: 6),
                         Text(
-                          'Review stops, risk gates, and agent questions across your connected Macs will appear here for one-tap decisions.',
+                          'Review stops, risk gates, and agent questions across your Macs appear here.',
                           textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                            color: scheme.onSurfaceVariant,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            color: p.textSecondary,
                           ),
                         ),
                       ],
                     )
                   : ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                      padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
                       itemCount: items.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 12),
-                      itemBuilder: (context, index) => _EscalationCard(
+                      separatorBuilder: (_, _) => Divider(
+                        height: 36,
+                        thickness: 1,
+                        color: p.borderSubtle,
+                      ),
+                      itemBuilder: (context, index) => _EscalationItemView(
                         item: items[index],
                         store: store,
                       ),
@@ -114,20 +116,29 @@ class _InboxScreenState extends State<InboxScreen> {
   }
 }
 
-class _EscalationCard extends StatefulWidget {
-  const _EscalationCard({required this.item, required this.store});
+class _EscalationItemView extends StatefulWidget {
+  const _EscalationItemView({required this.item, required this.store});
 
   final EscalationItem item;
   final FleetStore store;
 
   @override
-  State<_EscalationCard> createState() => _EscalationCardState();
+  State<_EscalationItemView> createState() => _EscalationItemViewState();
 }
 
-class _EscalationCardState extends State<_EscalationCard> {
+class _EscalationItemViewState extends State<_EscalationItemView> {
   final _replyController = TextEditingController();
   String? _selectedOption;
   bool _showCustomInput = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.item.recommendation != null &&
+        widget.item.options.contains(widget.item.recommendation)) {
+      _selectedOption = widget.item.recommendation;
+    }
+  }
 
   @override
   void dispose() {
@@ -150,10 +161,7 @@ class _EscalationCardState extends State<_EscalationCard> {
       );
       if (mounted) {
         _replyController.clear();
-        setState(() {
-          _selectedOption = null;
-          _showCustomInput = false;
-        });
+        setState(() => _showCustomInput = false);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Answer sent to coordinator')),
         );
@@ -172,23 +180,26 @@ class _EscalationCardState extends State<_EscalationCard> {
     final text = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Discuss with Coordinator'),
+        title: const Text('Discuss'),
         content: TextField(
           controller: ctrl,
           maxLines: 3,
           autofocus: true,
           decoration: const InputDecoration(
-            hintText: 'Ask a follow-up question without closing the item...',
+            hintText: 'Ask a follow-up question without closing...',
           ),
         ),
         actions: [
-          TextButton(
+          LinearButton(
+            label: 'Cancel',
+            variant: LinearButtonVariant.ghost,
+            compact: true,
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
           ),
-          FilledButton(
+          LinearButton(
+            label: 'Send',
+            compact: true,
             onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
-            child: const Text('Send'),
           ),
         ],
       ),
@@ -225,18 +236,20 @@ class _EscalationCardState extends State<_EscalationCard> {
         content: TextField(
           controller: ctrl,
           decoration: const InputDecoration(
-            labelText: 'Reason (optional)',
-            hintText: 'e.g. Resolved manually',
+            hintText: 'Reason (optional)',
           ),
         ),
         actions: [
-          TextButton(
+          LinearButton(
+            label: 'Cancel',
+            variant: LinearButtonVariant.ghost,
+            compact: true,
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
           ),
-          FilledButton(
+          LinearButton(
+            label: 'Close',
+            compact: true,
             onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
-            child: const Text('Close Item'),
           ),
         ],
       ),
@@ -281,247 +294,245 @@ class _EscalationCardState extends State<_EscalationCard> {
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
-    final scheme = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final p = FleetPalette.of(context);
     final waitAge = formatIsoAge(item.created);
     final pendingAnswer = _replyController.text.trim().isNotEmpty
         ? _replyController.text.trim()
         : (_selectedOption ?? item.recommendation ?? '');
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Metadata header row
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      StatusPill(
-                        label: item.station.replaceAll('_', ' '),
-                        color: item.status == 'delivery_failed'
-                            ? FleetColors.crimson
-                            : scheme.primary,
-                        icon: Icons.flag_outlined,
-                      ),
-                      if (item.machineName != null)
-                        MachineBadge(
-                          name: item.machineName!,
-                          status: item.machineStatus,
-                        ),
-                      if (item.missionTicket != null)
-                        StatusPill(
-                          label: item.missionTicket!,
-                          color: FleetColors.slateMuted,
-                        ),
-                      if (!item.isClaimable)
-                        StatusPill(
-                          label: item.status,
-                          color: FleetColors.emerald,
-                        ),
-                    ],
-                  ),
-                ),
-                if (waitAge != null) ...[
-                  const SizedBox(width: 8),
-                  Text(
-                    waitAge,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ],
-            ),
+    final metaParts = <String>[
+      item.station.replaceAll('_', ' '),
+      if (item.missionTicket != null) item.missionTicket!,
+      if (item.machineName != null) item.machineName!,
+    ];
 
-            if (item.missionTitle != null && item.missionTitle!.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              Text(
-                item.missionTitle!,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                  fontWeight: FontWeight.w500,
-                ),
+    final dotColor = !item.isClaimable
+        ? p.signalGreen
+        : item.status == 'delivery_failed'
+            ? p.signalRed
+            : p.signalAmber;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Quiet single-line metadata header
+        Row(
+          children: [
+            StatusDot(color: dotColor, size: 7, glow: item.isClaimable),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                metaParts.join(' · '),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w500,
+                  color: p.textSecondary,
+                ),
               ),
-            ],
-
-            const SizedBox(height: 6),
-            Text(
-              item.question,
-              style: Theme.of(context).textTheme.titleMedium,
             ),
-
-            if (item.recommendation != null &&
-                item.recommendation!.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 10,
-                ),
-                decoration: BoxDecoration(
-                  color: FleetColors.emerald.withValues(
-                    alpha: isDark ? 0.14 : 0.09,
-                  ),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: FleetColors.emerald.withValues(
-                      alpha: isDark ? 0.34 : 0.28,
-                    ),
-                  ),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Padding(
-                      padding: EdgeInsets.only(top: 1),
-                      child: Icon(
-                        Icons.auto_awesome_rounded,
-                        size: 16,
-                        color: FleetColors.emerald,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Recommended: ${item.recommendation!}',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          fontWeight: FontWeight.w600,
-                          color: isDark
-                              ? FleetColors.emeraldLightText
-                              : FleetColors.emeraldDarkText,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-
-            if (item.options.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: item.options.map((opt) {
-                  final selected = _selectedOption == opt;
-                  return ChoiceChip(
-                    label: Text(opt),
-                    selected: selected,
-                    onSelected: item.isClaimable
-                        ? (isSel) {
-                            HapticFeedback.selectionClick();
-                            setState(() {
-                              _selectedOption = isSel ? opt : null;
-                              if (isSel) _replyController.text = opt;
-                            });
-                          }
-                        : null,
-                  );
-                }).toList(),
-              ),
-            ],
-
-            if (item.answerText != null && item.answerText!.isNotEmpty) ...[
-              const SizedBox(height: 10),
+            if (waitAge != null) ...[
+              const SizedBox(width: 8),
               Text(
-                'Answered: ${item.answerText!}',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
+                waitAge,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: p.textTertiary,
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
-              ),
-            ],
-
-            if (item.isClaimable) ...[
-              if (_showCustomInput) ...[
-                const SizedBox(height: 12),
-                TextField(
-                  key: Key('inbox_reply_${item.id}'),
-                  controller: _replyController,
-                  minLines: 1,
-                  maxLines: 3,
-                  autofocus: true,
-                  decoration: const InputDecoration(
-                    hintText: 'Write a custom answer...',
-                  ),
-                  onChanged: (_) => setState(() {}),
-                ),
-              ],
-              const SizedBox(height: 14),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  FilledButton.icon(
-                    key: Key('inbox_answer_btn_${item.id}'),
-                    onPressed: widget.store.actionBusy
-                        ? null
-                        : () => _sendAnswer(pendingAnswer),
-                    icon: const Icon(Icons.send_rounded, size: 16),
-                    label: Text(
-                      _selectedOption == null &&
-                              _replyController.text.trim().isEmpty &&
-                              item.recommendation != null
-                          ? 'Approve Recommended'
-                          : 'Answer',
-                    ),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: () {
-                      HapticFeedback.selectionClick();
-                      setState(() => _showCustomInput = !_showCustomInput);
-                    },
-                    icon: Icon(
-                      _showCustomInput
-                          ? Icons.keyboard_hide_outlined
-                          : Icons.edit_outlined,
-                      size: 16,
-                    ),
-                    label: Text(_showCustomInput ? 'Hide' : 'Custom'),
-                  ),
-                  OutlinedButton.icon(
-                    key: Key('inbox_discuss_btn_${item.id}'),
-                    onPressed:
-                        widget.store.actionBusy ? null : _openDiscussDialog,
-                    icon: const Icon(Icons.chat_bubble_outline_rounded, size: 16),
-                    label: const Text('Discuss'),
-                  ),
-                  TextButton(
-                    key: Key('inbox_close_btn_${item.id}'),
-                    onPressed:
-                        widget.store.actionBusy ? null : _openCloseDialog,
-                    child: const Text('Close'),
-                  ),
-                  if (item.hasDetail)
-                    TextButton.icon(
-                      key: Key('inbox_detail_btn_${item.id}'),
-                      onPressed: _openDetail,
-                      icon: const Icon(Icons.article_outlined, size: 16),
-                      label: const Text('Detail'),
-                    ),
-                ],
-              ),
-            ] else if (item.hasDetail) ...[
-              const SizedBox(height: 8),
-              TextButton.icon(
-                onPressed: _openDetail,
-                icon: const Icon(Icons.article_outlined, size: 16),
-                label: const Text('View Detail'),
               ),
             ],
           ],
         ),
-      ),
+        const SizedBox(height: 10),
+
+        // Question headline
+        Text(
+          item.question,
+          style: TextStyle(
+            fontSize: 15.5,
+            fontWeight: FontWeight.w600,
+            letterSpacing: -0.2,
+            height: 1.38,
+            color: p.textPrimary,
+          ),
+        ),
+
+        if (item.missionTitle != null && item.missionTitle!.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text(
+            item.missionTitle!,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 13, color: p.textTertiary),
+          ),
+        ],
+
+        // Clean vertical selectable option rows (zero pill soup)
+        if (item.options.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          LinearGroup(
+            children: item.options.map((opt) {
+              final selected = _selectedOption == opt;
+              final isRec = item.recommendation == opt;
+              return InkWell(
+                onTap: item.isClaimable
+                    ? () {
+                        HapticFeedback.selectionClick();
+                        setState(() {
+                          _selectedOption = opt;
+                          _replyController.clear();
+                        });
+                      }
+                    : null,
+                child: Container(
+                  color: selected ? p.surfaceRaised : Colors.transparent,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 11,
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 15,
+                        height: 15,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: selected ? p.primaryBg : Colors.transparent,
+                          border: Border.all(
+                            color: selected ? p.primaryBg : p.border,
+                            width: 1.4,
+                          ),
+                        ),
+                        child: selected
+                            ? Icon(Icons.check, size: 10, color: p.primaryFg)
+                            : null,
+                      ),
+                      const SizedBox(width: 11),
+                      Expanded(
+                        child: Text(
+                          opt,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight:
+                                selected ? FontWeight.w500 : FontWeight.w400,
+                            color: selected ? p.textPrimary : p.textSecondary,
+                          ),
+                        ),
+                      ),
+                      if (isRec) ...[
+                        const SizedBox(width: 8),
+                        Text(
+                          'Recommended',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w500,
+                            color: p.signalGreen,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ] else if (item.recommendation != null &&
+            item.recommendation!.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Text(
+            'Recommended: ${item.recommendation!}',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+              color: p.signalGreen,
+            ),
+          ),
+        ],
+
+        if (item.answerText != null && item.answerText!.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Text(
+            'Answered: ${item.answerText!}',
+            style: TextStyle(fontSize: 13, color: p.textSecondary),
+          ),
+        ],
+
+        if (item.isClaimable) ...[
+          if (_showCustomInput) ...[
+            const SizedBox(height: 12),
+            TextField(
+              key: Key('inbox_reply_${item.id}'),
+              controller: _replyController,
+              minLines: 1,
+              maxLines: 3,
+              autofocus: true,
+              style: TextStyle(fontSize: 14, color: p.textPrimary),
+              decoration: const InputDecoration(
+                hintText: 'Write a custom answer...',
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+          ],
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              LinearButton(
+                key: Key('inbox_answer_btn_${item.id}'),
+                label: 'Approve',
+                compact: true,
+                onPressed: widget.store.actionBusy
+                    ? null
+                    : () => _sendAnswer(pendingAnswer),
+              ),
+              LinearButton(
+                label: _showCustomInput ? 'Hide reply' : 'Custom',
+                variant: LinearButtonVariant.secondary,
+                compact: true,
+                onPressed: () {
+                  HapticFeedback.selectionClick();
+                  setState(() => _showCustomInput = !_showCustomInput);
+                },
+              ),
+              LinearButton(
+                key: Key('inbox_discuss_btn_${item.id}'),
+                label: 'Discuss',
+                variant: LinearButtonVariant.ghost,
+                compact: true,
+                onPressed:
+                    widget.store.actionBusy ? null : _openDiscussDialog,
+              ),
+              LinearButton(
+                key: Key('inbox_close_btn_${item.id}'),
+                label: 'Close',
+                variant: LinearButtonVariant.ghost,
+                compact: true,
+                onPressed: widget.store.actionBusy ? null : _openCloseDialog,
+              ),
+              if (item.hasDetail)
+                LinearButton(
+                  key: Key('inbox_detail_btn_${item.id}'),
+                  label: 'Detail',
+                  variant: LinearButtonVariant.ghost,
+                  compact: true,
+                  onPressed: _openDetail,
+                ),
+            ],
+          ),
+        ] else if (item.hasDetail) ...[
+          const SizedBox(height: 10),
+          LinearButton(
+            label: 'View detail',
+            variant: LinearButtonVariant.ghost,
+            compact: true,
+            onPressed: _openDetail,
+          ),
+        ],
+      ],
     );
   }
 }

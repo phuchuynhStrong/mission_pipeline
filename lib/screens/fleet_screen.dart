@@ -4,10 +4,11 @@ import 'package:flutter/services.dart';
 import '../models/fleet_models.dart';
 import '../state/fleet_store.dart';
 import '../theme/fleet_theme.dart';
+import '../widgets/linear_primitives.dart';
 import '../widgets/status_badges.dart';
 
-/// Displays connected Macs with capacity bars, Drain/Resume controls,
-/// Auto-dispatch scheduler config, 3-way theme selector, and Disconnect/Unpair.
+/// Linear-style Fleet management screen — hairline-grouped Macs with crisp
+/// 3px capacity meters, Drain confirmation, Scheduler settings, and Appearance.
 class FleetScreen extends StatelessWidget {
   const FleetScreen({super.key, required this.store});
 
@@ -42,15 +43,18 @@ class FleetScreen extends StatelessWidget {
                 ],
               ),
               actions: [
-                TextButton(
+                LinearButton(
+                  label: 'Cancel',
+                  variant: LinearButtonVariant.ghost,
+                  compact: true,
                   onPressed: () => Navigator.pop(ctx),
-                  child: const Text('Cancel'),
                 ),
-                FilledButton(
+                LinearButton(
                   key: const Key('fleet_drain_confirm_btn'),
+                  label: 'Drain Mac',
+                  compact: true,
                   onPressed: () =>
                       Navigator.pop(ctx, (confirmed: true, checkpoint: cp)),
-                  child: const Text('Drain Mac'),
                 ),
               ],
             ),
@@ -111,16 +115,20 @@ class FleetScreen extends StatelessWidget {
       builder: (ctx) => AlertDialog(
         title: const Text('Disconnect from Fleet Hub?'),
         content: const Text(
-          'This removes the saved Hub credentials from this device. You can pair again anytime.',
+          'Removes saved Hub credentials from this device. You can pair again anytime.',
         ),
         actions: [
-          TextButton(
+          LinearButton(
+            label: 'Cancel',
+            variant: LinearButtonVariant.ghost,
+            compact: true,
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
           ),
-          FilledButton(
+          LinearButton(
+            label: 'Disconnect',
+            variant: LinearButtonVariant.destructive,
+            compact: true,
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Disconnect'),
           ),
         ],
       ),
@@ -136,10 +144,10 @@ class FleetScreen extends StatelessWidget {
     return ListenableBuilder(
       listenable: store,
       builder: (context, _) {
+        final p = FleetPalette.of(context);
         final machines = store.state.machines;
         final scheduler = store.state.scheduler;
         final coord = store.state.coordinator;
-        final scheme = Theme.of(context).colorScheme;
 
         return Scaffold(
           appBar: AppBar(
@@ -150,271 +158,207 @@ class FleetScreen extends StatelessWidget {
                 onPressed: store.loading
                     ? null
                     : () => store.refresh(bypassEtag: true),
-                icon: const Icon(Icons.refresh_rounded),
+                icon: const Icon(Icons.refresh_rounded, size: 19),
               ),
+              const SizedBox(width: 8),
             ],
           ),
           body: AdaptivePageBody(
             child: RefreshIndicator(
               onRefresh: () => store.refresh(bypassEtag: true),
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+                padding: const EdgeInsets.fromLTRB(20, 6, 20, 40),
                 children: [
-                  // Hub Connection Card
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 40,
-                            height: 40,
-                            decoration: BoxDecoration(
-                              color: scheme.primary.withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(11),
-                            ),
-                            child: Icon(
-                              Icons.cloud_done_outlined,
-                              color: scheme.primary,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  store.config?.normalizedHubUrl ??
-                                      'Connected Hub',
-                                  style: Theme.of(context).textTheme.titleSmall,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                const SizedBox(height: 6),
-                                Wrap(
-                                  spacing: 8,
-                                  runSpacing: 4,
-                                  children: [
-                                    StatusPill(
-                                      label: store.sseConnected
-                                          ? 'Live SSE'
-                                          : 'Polling',
-                                      color: store.sseConnected
-                                          ? FleetColors.emerald
-                                          : FleetColors.amber,
-                                      showDot: true,
-                                    ),
-                                    StatusPill(
-                                      label:
-                                          '${coord.onlineMachines}/${coord.totalMachines} Macs online',
-                                      color: scheme.primary,
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
+                  // Minimal Hub status strip
+                  Row(
+                    children: [
+                      StatusDot(
+                        color:
+                            store.sseConnected ? p.signalGreen : p.signalAmber,
+                        size: 7,
+                        glow: store.sseConnected,
                       ),
-                    ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          store.config?.normalizedHubUrl ?? 'Connected Hub',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontFamily: 'monospace',
+                            color: p.textSecondary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '${coord.onlineMachines}/${coord.totalMachines} online',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: p.textTertiary,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
                   ),
 
-                  const SizedBox(height: 18),
-                  Text(
-                    'Connected Macs (${machines.length})',
-                    style: Theme.of(context).textTheme.titleMedium,
+                  const SizedBox(height: 22),
+                  LinearSectionHeader(
+                    title: 'Machines',
+                    count: machines.length,
                   ),
-                  const SizedBox(height: 8),
                   if (machines.isEmpty)
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(20),
-                        child: Text(
-                          'No Macs registered with this Fleet Hub yet.',
-                          style: Theme.of(context)
-                              .textTheme
-                              .bodyMedium
-                              ?.copyWith(color: scheme.onSurfaceVariant),
-                        ),
+                    Container(
+                      padding: const EdgeInsets.all(20),
+                      decoration: BoxDecoration(
+                        color: p.surface,
+                        borderRadius: BorderRadius.circular(FleetTheme.radiusMd),
+                        border: Border.all(color: p.border),
+                      ),
+                      child: Text(
+                        'No Macs registered with this Fleet Hub yet.',
+                        style: TextStyle(fontSize: 13, color: p.textTertiary),
                       ),
                     )
                   else
-                    ...machines.map(
-                      (m) {
+                    LinearGroup(
+                      children: machines.map((m) {
                         final maxM = m.maxMissions ?? 3;
                         final ratio = maxM > 0
                             ? (m.activeMissions / maxM).clamp(0.0, 1.0)
                             : 0.0;
-                        final loadColor = ratio >= 1.0
-                            ? FleetColors.amber
-                            : scheme.primary;
+                        final dotColor = machineStatusColor(m.status, p);
+                        final barColor = m.isOffline
+                            ? p.textTertiary
+                            : ratio >= 1.0
+                                ? p.signalAmber
+                                : p.textPrimary;
+
                         return Padding(
-                          padding: const EdgeInsets.only(bottom: 10),
-                          child: Card(
-                            child: Padding(
-                              padding: const EdgeInsets.all(15),
+                          padding: const EdgeInsets.all(15),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  StatusDot(
+                                    color: dotColor,
+                                    size: 7,
+                                    glow: m.isOnline,
+                                  ),
+                                  const SizedBox(width: 9),
+                                  Expanded(
+                                    child: Text(
+                                      m.name,
+                                      style: TextStyle(
+                                        fontSize: 14.5,
+                                        fontWeight: FontWeight.w500,
+                                        color: p.textPrimary,
+                                      ),
+                                    ),
+                                  ),
+                                  Text(
+                                    '${m.activeMissions}/$maxM',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: p.textSecondary,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  LinearButton(
+                                    key: Key('fleet_drain_btn_${m.id}'),
+                                    label: m.isDraining ? 'Resume' : 'Drain',
+                                    variant: LinearButtonVariant.secondary,
+                                    compact: true,
+                                    onPressed: (store.actionBusy || m.isOffline)
+                                        ? null
+                                        : () => _toggleDrain(context, m),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(999),
+                                child: LinearProgressIndicator(
+                                  value: ratio,
+                                  minHeight: 3,
+                                  backgroundColor: p.borderSubtle,
+                                  valueColor: AlwaysStoppedAnimation(barColor),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                '${m.status} · ${m.openEscalations} escalations · seen ${formatRelativeAge(m.lastSeenAgeSec)}',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: p.textTertiary,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }).toList(),
+                    ),
+
+                  const SizedBox(height: 26),
+                  const LinearSectionHeader(title: 'Scheduler'),
+                  LinearGroup(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 15,
+                          vertical: 12,
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          m.name,
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .titleMedium,
-                                        ),
-                                      ),
-                                      StatusPill(
-                                        label: m.status,
-                                        color: machineStatusColor(m.status),
-                                        showDot: true,
-                                      ),
-                                    ],
+                                  Text(
+                                    'Auto-Dispatch',
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w500,
+                                      color: p.textPrimary,
+                                    ),
                                   ),
-                                  const SizedBox(height: 10),
-                                  // Capacity load bar
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: ClipRRect(
-                                          borderRadius:
-                                              BorderRadius.circular(999),
-                                          child: LinearProgressIndicator(
-                                            value: ratio,
-                                            minHeight: 6,
-                                            backgroundColor:
-                                                scheme.surfaceContainerHighest,
-                                            valueColor: AlwaysStoppedAnimation(
-                                              m.isOffline
-                                                  ? FleetColors.slateMuted
-                                                  : loadColor,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 12),
-                                      Text(
-                                        '${m.activeMissions}/$maxM slots',
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .labelMedium,
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 10),
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: Wrap(
-                                          spacing: 12,
-                                          runSpacing: 4,
-                                          children: [
-                                            Text(
-                                              'Escalations: ${m.openEscalations}',
-                                              style: Theme.of(context)
-                                                  .textTheme
-                                                  .bodySmall
-                                                  ?.copyWith(
-                                                    color:
-                                                        scheme.onSurfaceVariant,
-                                                  ),
-                                            ),
-                                            Text(
-                                              'Seen ${formatRelativeAge(m.lastSeenAgeSec)}',
-                                              style: Theme.of(context)
-                                                  .textTheme
-                                                  .bodySmall
-                                                  ?.copyWith(
-                                                    color:
-                                                        scheme.onSurfaceVariant,
-                                                  ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                      OutlinedButton.icon(
-                                        key: Key('fleet_drain_btn_${m.id}'),
-                                        onPressed:
-                                            (store.actionBusy || m.isOffline)
-                                                ? null
-                                                : () => _toggleDrain(context, m),
-                                        icon: Icon(
-                                          m.isDraining
-                                              ? Icons.play_arrow_rounded
-                                              : Icons.pause_circle_outline_rounded,
-                                          size: 18,
-                                        ),
-                                        label: Text(
-                                          m.isDraining ? 'Resume' : 'Drain',
-                                        ),
-                                      ),
-                                    ],
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'Assign queued missions when capacity frees up.',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: p.textTertiary,
+                                    ),
                                   ),
                                 ],
                               ),
                             ),
-                          ),
-                        );
-                      },
-                    ),
-
-                  const SizedBox(height: 18),
-                  Text(
-                    'Scheduler & Appearance',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 8),
-
-                  // Auto-Dispatch Scheduler Card
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'Auto-Dispatch Scheduler',
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .titleSmall,
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      'Assign queued missions automatically when slots free up.',
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .bodySmall
-                                          ?.copyWith(
-                                            color: scheme.onSurfaceVariant,
-                                          ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              Switch(
-                                key: const Key('fleet_autodispatch_switch'),
-                                value: scheduler.enabled,
-                                onChanged: store.actionBusy
-                                    ? null
-                                    : (val) =>
-                                        _updateScheduler(context, enabled: val),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          DropdownButtonFormField<String>(
+                            Switch(
+                              key: const Key('fleet_autodispatch_switch'),
+                              value: scheduler.enabled,
+                              onChanged: store.actionBusy
+                                  ? null
+                                  : (val) =>
+                                      _updateScheduler(context, enabled: val),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.all(15),
+                        child: LinearLabeledField(
+                          label: 'Dispatch Policy',
+                          child: DropdownButtonFormField<String>(
                             key: const Key('fleet_policy_dropdown'),
                             initialValue: scheduler.policy,
-                            decoration: const InputDecoration(
-                              labelText: 'Dispatch Policy',
-                            ),
                             items: const [
                               DropdownMenuItem(
                                 value: 'least_loaded',
@@ -437,67 +381,30 @@ class FleetScreen extends StatelessWidget {
                                     }
                                   },
                           ),
-                        ],
+                        ),
                       ),
-                    ),
+                    ],
                   ),
 
-                  const SizedBox(height: 12),
-
-                  // 3-Way Appearance Card
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Appearance',
-                            style: Theme.of(context).textTheme.titleSmall,
-                          ),
-                          const SizedBox(height: 10),
-                          SizedBox(
-                            width: double.infinity,
-                            child: SegmentedButton<ThemeMode>(
-                              segments: const [
-                                ButtonSegment(
-                                  value: ThemeMode.system,
-                                  label: Text('System'),
-                                  icon: Icon(Icons.brightness_auto_outlined, size: 16),
-                                ),
-                                ButtonSegment(
-                                  value: ThemeMode.light,
-                                  label: Text('Light'),
-                                  icon: Icon(Icons.light_mode_outlined, size: 16),
-                                ),
-                                ButtonSegment(
-                                  value: ThemeMode.dark,
-                                  label: Text('Dark'),
-                                  icon: Icon(Icons.dark_mode_outlined, size: 16),
-                                ),
-                              ],
-                              selected: {store.themeMode},
-                              onSelectionChanged: (next) {
-                                HapticFeedback.selectionClick();
-                                store.setThemeMode(next.first);
-                              },
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                  const SizedBox(height: 26),
+                  const LinearSectionHeader(title: 'Appearance'),
+                  LinearSegmentedControl<ThemeMode>(
+                    value: store.themeMode,
+                    options: const [
+                      (value: ThemeMode.system, label: 'System'),
+                      (value: ThemeMode.light, label: 'Light'),
+                      (value: ThemeMode.dark, label: 'Dark'),
+                    ],
+                    onChanged: (mode) => store.setThemeMode(mode),
                   ),
 
-                  const SizedBox(height: 20),
-                  OutlinedButton.icon(
+                  const SizedBox(height: 28),
+                  LinearButton(
                     key: const Key('fleet_disconnect_btn'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: scheme.error,
-                      side: BorderSide(color: scheme.error.withValues(alpha: 0.5)),
-                    ),
+                    label: 'Disconnect Device',
+                    variant: LinearButtonVariant.destructive,
+                    expand: true,
                     onPressed: () => _confirmDisconnect(context),
-                    icon: const Icon(Icons.logout_rounded),
-                    label: const Text('Disconnect / Unpair Device'),
                   ),
                 ],
               ),

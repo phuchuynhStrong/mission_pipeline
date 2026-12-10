@@ -5,11 +5,13 @@ import '../models/fleet_models.dart';
 import '../state/fleet_store.dart';
 import '../theme/fleet_theme.dart';
 import '../widgets/lane_timeline.dart';
+import '../widgets/linear_primitives.dart';
 import '../widgets/status_badges.dart';
 import 'artifact_viewer_screen.dart';
 
-/// Displays mission hero, segmented stage progress, compact Transfer/Retry bar,
-/// CustomPainter lane timeline above the fold, Artifacts, and Events.
+/// Linear-style Mission Detail view — calm typographic hero, whisper-thin
+/// stage progress, CustomPainter lane timeline above the fold, Artifacts,
+/// Transfer/Retry controls, and Events.
 class MissionDetailScreen extends StatefulWidget {
   const MissionDetailScreen({
     super.key,
@@ -132,8 +134,7 @@ class _MissionDetailScreenState extends State<MissionDetailScreen> {
       listenable: widget.store,
       builder: (context, _) {
         final mission = _detail?.mission ?? widget.summary;
-        final scheme = Theme.of(context).colorScheme;
-        final isDark = Theme.of(context).brightness == Brightness.dark;
+        final p = FleetPalette.of(context);
         final transferTargets = widget.store.state.machines
             .where((m) => m.isOnline && m.id != mission.machineId)
             .toList(growable: false);
@@ -152,416 +153,400 @@ class _MissionDetailScreenState extends State<MissionDetailScreen> {
           _selectedRetryStage = 'current';
         }
 
+        final dotColor = stageStatusColor(
+          mission.stage,
+          mission.status,
+          waiting: mission.waiting,
+          palette: p,
+        );
+        final metaParts = <String>[
+          if (mission.stage != null) mission.stage!,
+          if (mission.machineName != null) mission.machineName!,
+          if (mission.prNumber != null) 'PR #${mission.prNumber}',
+          if (mission.autopilot) 'Autopilot',
+        ];
+
         return Scaffold(
           appBar: AppBar(
-            title: Text(mission.ticket ?? mission.id),
+            title: Text(
+              mission.ticket ?? mission.id,
+              style: TextStyle(
+                fontSize: 15,
+                fontFamily: 'monospace',
+                fontWeight: FontWeight.w500,
+                color: p.textSecondary,
+              ),
+            ),
             actions: [
               IconButton(
                 tooltip: 'Refresh',
                 onPressed: _loading ? null : _load,
-                icon: const Icon(Icons.refresh_rounded),
+                icon: const Icon(Icons.refresh_rounded, size: 19),
               ),
+              const SizedBox(width: 8),
             ],
           ),
           body: AdaptivePageBody(
             child: RefreshIndicator(
               onRefresh: _load,
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 40),
                 children: [
-                  // Hero Card
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                  // Typographic Hero (no boxy card wrapper)
+                  Row(
+                    children: [
+                      StatusDot(color: dotColor, size: 7, glow: mission.waiting),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          metaParts.join(' · '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
+                            color: p.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    mission.displayTitle,
+                    style: Theme.of(context).textTheme.headlineSmall,
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 14,
+                    runSpacing: 4,
+                    children: [
+                      Text(
+                        '${mission.repoSlug}/${mission.id}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontFamily: 'monospace',
+                          color: p.textTertiary,
+                        ),
+                      ),
+                      if (_detail?.git.branch != null)
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.account_tree_outlined,
+                              size: 13,
+                              color: p.textTertiary,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              _detail!.git.branch!,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontFamily: 'monospace',
+                                color: p.textTertiary,
+                              ),
+                            ),
+                          ],
+                        ),
+                    ],
+                  ),
+                  if (mission.stagesOrder.isNotEmpty) ...[
+                    const SizedBox(height: 16),
+                    StageProgressBar(
+                      stagesOrder: mission.stagesOrder,
+                      stagesSummary: mission.stagesSummary,
+                      currentStage: mission.stage,
+                      waiting: mission.waiting,
+                    ),
+                  ],
+                  if (mission.attention != null &&
+                      mission.attention!.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: p.signalAmber.withValues(alpha: 0.10),
+                        borderRadius: BorderRadius.circular(FleetTheme.radiusSm),
+                        border: Border.all(
+                          color: p.signalAmber.withValues(alpha: 0.28),
+                        ),
+                      ),
+                      child: Row(
                         children: [
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: [
-                              StatusPill(
-                                label: mission.stage ?? 'unknown',
-                                color: stageStatusColor(
-                                  mission.stage,
-                                  mission.status,
-                                  waiting: mission.waiting,
-                                ),
+                          StatusDot(color: p.signalAmber, size: 7),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              mission.attention!,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                                color: p.signalAmber,
                               ),
-                              if (mission.status != null)
-                                StatusPill(
-                                  label: mission.status!,
-                                  color: FleetColors.slateMuted,
-                                ),
-                              if (mission.machineName != null)
-                                MachineBadge(
-                                  name: mission.machineName!,
-                                  status: mission.machineStatus,
-                                ),
-                              if (mission.autopilot)
-                                const StatusPill(
-                                  label: 'Autopilot',
-                                  color: FleetColors.emerald,
-                                  icon: Icons.bolt_rounded,
-                                ),
-                              if (mission.prNumber != null)
-                                StatusPill(
-                                  label: 'PR #${mission.prNumber}',
-                                  color: scheme.primary,
-                                  icon: Icons.merge_type_rounded,
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            mission.displayTitle,
-                            style: Theme.of(context).textTheme.titleLarge,
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            '${mission.repoSlug} / ${mission.id}',
-                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: scheme.onSurfaceVariant,
-                              fontFamily: 'monospace',
                             ),
                           ),
-                          if (_detail?.git.branch != null) ...[
-                            const SizedBox(height: 4),
-                            Row(
-                              children: [
-                                Icon(
-                                  Icons.account_tree_outlined,
-                                  size: 14,
-                                  color: scheme.onSurfaceVariant,
-                                ),
-                                const SizedBox(width: 5),
-                                Expanded(
-                                  child: Text(
-                                    _detail!.git.branch!,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodySmall
-                                        ?.copyWith(
-                                          color: scheme.onSurfaceVariant,
-                                          fontFamily: 'monospace',
-                                        ),
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                          if (mission.stagesOrder.isNotEmpty) ...[
-                            const SizedBox(height: 14),
-                            StageProgressBar(
-                              stagesOrder: mission.stagesOrder,
-                              stagesSummary: mission.stagesSummary,
-                              currentStage: mission.stage,
-                              waiting: mission.waiting,
-                            ),
-                          ],
-                          if (mission.attention != null &&
-                              mission.attention!.isNotEmpty) ...[
-                            const SizedBox(height: 12),
-                            Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 10,
-                              ),
-                              decoration: BoxDecoration(
-                                color: FleetColors.amber.withValues(
-                                  alpha: isDark ? 0.16 : 0.11,
-                                ),
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(
-                                  color: FleetColors.amber.withValues(
-                                    alpha: isDark ? 0.34 : 0.28,
-                                  ),
-                                ),
-                              ),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Icon(
-                                    Icons.warning_amber_rounded,
-                                    size: 16,
-                                    color: FleetColors.amber,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      mission.attention!,
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .bodySmall
-                                          ?.copyWith(
-                                            fontWeight: FontWeight.w600,
-                                            color: isDark
-                                                ? FleetColors.amberLightText
-                                                : FleetColors.amberDarkText,
-                                          ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
                         ],
                       ),
                     ),
-                  ),
+                  ],
 
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 26),
 
-                  // Agent Lane Timeline — promoted above the fold
-                  Text(
-                    'Agent Lane Timeline',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 8),
+                  // Agent Lane Timeline
+                  const LinearSectionHeader(title: 'Agent Lane Timeline'),
                   if (_loading)
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          children: List.generate(
-                            3,
-                            (i) => Container(
-                              height: 18,
-                              margin: EdgeInsets.only(bottom: i == 2 ? 0 : 10),
-                              decoration: BoxDecoration(
-                                color: scheme.surfaceContainerHighest,
-                                borderRadius: BorderRadius.circular(6),
-                              ),
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: p.surface,
+                        borderRadius: BorderRadius.circular(FleetTheme.radiusMd),
+                        border: Border.all(color: p.border),
+                      ),
+                      child: Column(
+                        children: List.generate(
+                          3,
+                          (i) => Container(
+                            height: 16,
+                            margin: EdgeInsets.only(bottom: i == 2 ? 0 : 10),
+                            decoration: BoxDecoration(
+                              color: p.surfaceRecessed,
+                              borderRadius: BorderRadius.circular(4),
                             ),
                           ),
                         ),
                       ),
                     )
                   else if (_error != null)
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Text(
-                          'Could not load full mission detail: $_error',
-                          style: TextStyle(color: scheme.error),
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: p.signalRed.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(FleetTheme.radiusMd),
+                        border: Border.all(
+                          color: p.signalRed.withValues(alpha: 0.25),
                         ),
+                      ),
+                      child: Text(
+                        'Could not load mission detail: $_error',
+                        style: TextStyle(fontSize: 13, color: p.signalRed),
                       ),
                     )
                   else if (_detail != null) ...[
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: LaneTimelineWidget(timeline: _detail!.timeline),
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: p.surface,
+                        borderRadius: BorderRadius.circular(FleetTheme.radiusMd),
+                        border: Border.all(color: p.border),
                       ),
+                      child: LaneTimelineWidget(timeline: _detail!.timeline),
                     ),
-                    const SizedBox(height: 18),
+                    const SizedBox(height: 26),
 
                     // Artifacts
-                    Text(
-                      'Artifacts (${_detail!.artifacts.length})',
-                      style: Theme.of(context).textTheme.titleMedium,
+                    LinearSectionHeader(
+                      title: 'Artifacts',
+                      count: _detail!.artifacts.length,
                     ),
-                    const SizedBox(height: 8),
                     if (_detail!.artifacts.isEmpty)
-                      Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Text(
-                            'No artifacts published for this mission yet.',
-                            style: Theme.of(context)
-                                .textTheme
-                                .bodySmall
-                                ?.copyWith(color: scheme.onSurfaceVariant),
-                          ),
-                        ),
+                      Text(
+                        'No artifacts published yet.',
+                        style: TextStyle(fontSize: 13, color: p.textTertiary),
                       )
                     else
-                      Card(
-                        child: Column(
-                          children: [
-                            for (var i = 0; i < _detail!.artifacts.length; i++) ...[
-                              if (i > 0) const Divider(height: 1),
-                              Builder(
-                                builder: (context) {
-                                  final art = _detail!.artifacts[i];
-                                  return ListTile(
-                                    key: Key('artifact_tile_${art.index}'),
-                                    leading: Container(
-                                      width: 34,
-                                      height: 34,
-                                      decoration: BoxDecoration(
-                                        color: scheme.surfaceContainerHighest,
-                                        borderRadius: BorderRadius.circular(9),
-                                      ),
-                                      child: Icon(
-                                        art.isHtml
-                                            ? Icons.web_outlined
-                                            : art.kind == 'url'
-                                                ? Icons.open_in_new_rounded
-                                                : Icons.description_outlined,
-                                        size: 18,
-                                      ),
-                                    ),
-                                    title: Text(
-                                      art.label,
-                                      style: Theme.of(context).textTheme.titleSmall,
-                                    ),
-                                    subtitle: Text(
-                                      art.isHtml ? 'HTML preview' : (art.format ?? art.kind),
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .bodySmall
-                                          ?.copyWith(color: scheme.onSurfaceVariant),
-                                    ),
-                                    trailing: art.previewable
-                                        ? const Icon(Icons.chevron_right_rounded)
-                                        : null,
-                                    onTap: art.previewable
-                                        ? () => _openArtifact(mission, art)
-                                        : null,
-                                  );
-                                },
+                      LinearGroup(
+                        children: _detail!.artifacts.map((art) {
+                          return InkWell(
+                            key: Key('artifact_tile_${art.index}'),
+                            onTap: art.previewable
+                                ? () => _openArtifact(mission, art)
+                                : null,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 12,
                               ),
-                            ],
-                          ],
-                        ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    art.isHtml
+                                        ? Icons.web_outlined
+                                        : art.kind == 'url'
+                                            ? Icons.open_in_new_rounded
+                                            : Icons.description_outlined,
+                                    size: 16,
+                                    color: p.textTertiary,
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Text(
+                                      art.label,
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w500,
+                                        color: p.textPrimary,
+                                      ),
+                                    ),
+                                  ),
+                                  Text(
+                                    art.isHtml
+                                        ? 'HTML'
+                                        : (art.format ?? art.kind).toUpperCase(),
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontFamily: 'monospace',
+                                      color: p.textTertiary,
+                                    ),
+                                  ),
+                                  if (art.previewable) ...[
+                                    const SizedBox(width: 6),
+                                    Icon(
+                                      Icons.chevron_right_rounded,
+                                      size: 16,
+                                      color: p.textTertiary,
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          );
+                        }).toList(),
                       ),
                   ],
 
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 26),
 
-                  // Mission Controls (Transfer & Retry)
-                  Text(
-                    'Mission Controls',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 8),
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: DropdownButtonFormField<String>(
-                                  key: const Key('detail_transfer_dropdown'),
-                                  initialValue: effectiveTarget,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Transfer to Mac',
-                                  ),
-                                  items: transferTargets
-                                      .map(
-                                        (m) => DropdownMenuItem(
-                                          value: m.id,
-                                          child: Text(m.name),
-                                        ),
-                                      )
-                                      .toList(),
-                                  onChanged: transferTargets.isEmpty
-                                      ? null
-                                      : (v) => setState(
-                                            () => _selectedTransferMachineId = v,
-                                          ),
+                  // Controls
+                  const LinearSectionHeader(title: 'Controls'),
+                  LinearGroup(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: DropdownButtonFormField<String>(
+                                key: const Key('detail_transfer_dropdown'),
+                                initialValue: effectiveTarget,
+                                decoration: const InputDecoration(
+                                  hintText: 'Target Mac',
                                 ),
-                              ),
-                              const SizedBox(width: 10),
-                              FilledButton.tonalIcon(
-                                key: const Key('detail_transfer_btn'),
-                                onPressed: (widget.store.actionBusy ||
-                                        effectiveTarget == null)
+                                items: transferTargets
+                                    .map(
+                                      (m) => DropdownMenuItem(
+                                        value: m.id,
+                                        child: Text(m.name),
+                                      ),
+                                    )
+                                    .toList(),
+                                onChanged: transferTargets.isEmpty
                                     ? null
-                                    : () => _transferMission(
-                                          mission,
-                                          effectiveTarget,
+                                    : (v) => setState(
+                                          () => _selectedTransferMachineId = v,
                                         ),
-                                icon: const Icon(Icons.swap_horiz_rounded),
-                                label: const Text('Transfer'),
                               ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: DropdownButtonFormField<String>(
-                                  key: const Key('detail_retry_stage_dropdown'),
-                                  initialValue: _selectedRetryStage,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Retry Stage',
-                                  ),
-                                  items: retryStages
-                                      .map(
-                                        (s) => DropdownMenuItem(
-                                          value: s,
-                                          child: Text(s),
-                                        ),
-                                      )
-                                      .toList(),
-                                  onChanged: (v) {
-                                    if (v != null) {
-                                      setState(() => _selectedRetryStage = v);
-                                    }
-                                  },
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              OutlinedButton.icon(
-                                key: const Key('detail_retry_btn'),
-                                onPressed: widget.store.actionBusy
-                                    ? null
-                                    : () => _retryMission(mission),
-                                icon: const Icon(Icons.replay_rounded),
-                                label: const Text('Retry'),
-                              ),
-                            ],
-                          ),
-                        ],
+                            ),
+                            const SizedBox(width: 10),
+                            LinearButton(
+                              key: const Key('detail_transfer_btn'),
+                              label: 'Transfer',
+                              variant: LinearButtonVariant.secondary,
+                              onPressed: (widget.store.actionBusy ||
+                                      effectiveTarget == null)
+                                  ? null
+                                  : () => _transferMission(
+                                        mission,
+                                        effectiveTarget,
+                                      ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
+                      Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: DropdownButtonFormField<String>(
+                                key: const Key('detail_retry_stage_dropdown'),
+                                initialValue: _selectedRetryStage,
+                                items: retryStages
+                                    .map(
+                                      (s) => DropdownMenuItem(
+                                        value: s,
+                                        child: Text('Stage: $s'),
+                                      ),
+                                    )
+                                    .toList(),
+                                onChanged: (v) {
+                                  if (v != null) {
+                                    setState(() => _selectedRetryStage = v);
+                                  }
+                                },
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            LinearButton(
+                              key: const Key('detail_retry_btn'),
+                              label: 'Retry',
+                              variant: LinearButtonVariant.secondary,
+                              onPressed: widget.store.actionBusy
+                                  ? null
+                                  : () => _retryMission(mission),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
 
                   if (_detail != null && _detail!.events.isNotEmpty) ...[
-                    const SizedBox(height: 18),
-                    Text(
-                      'Recent Events',
-                      style: Theme.of(context).textTheme.titleMedium,
+                    const SizedBox(height: 26),
+                    LinearSectionHeader(
+                      title: 'Activity',
+                      count: _detail!.events.length,
                     ),
-                    const SizedBox(height: 8),
-                    Card(
-                      child: Column(
-                        children: [
-                          for (var i = 0;
-                              i < _detail!.events.reversed.take(12).length;
-                              i++) ...[
-                            if (i > 0) const Divider(height: 1),
-                            Builder(
-                              builder: (context) {
-                                final ev =
-                                    _detail!.events.reversed.elementAt(i);
-                                return ListTile(
-                                  dense: true,
-                                  title: Text(ev.text),
-                                  subtitle: ev.at != null
-                                      ? Text(
-                                          ev.at!,
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .bodySmall
-                                              ?.copyWith(
-                                                color: scheme.onSurfaceVariant,
-                                              ),
-                                        )
-                                      : null,
-                                );
-                              },
-                            ),
-                          ],
-                        ],
-                      ),
+                    LinearGroup(
+                      children: _detail!.events.reversed.take(12).map((ev) {
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (ev.at != null) ...[
+                                SizedBox(
+                                  width: 44,
+                                  child: Text(
+                                    ev.at!,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontFamily: 'monospace',
+                                      color: p.textTertiary,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                              ],
+                              Expanded(
+                                child: Text(
+                                  ev.text,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: p.textSecondary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }).toList(),
                     ),
                   ],
                 ],

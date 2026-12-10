@@ -3,12 +3,13 @@ import 'package:flutter/services.dart';
 
 import '../state/fleet_store.dart';
 import '../theme/fleet_theme.dart';
+import '../widgets/linear_primitives.dart';
 import 'fleet_screen.dart';
 import 'inbox_screen.dart';
 import 'missions_screen.dart';
 
-/// Adaptive top-level navigation shell: NavigationBar on compact screens,
-/// NavigationRail on wide screens (>680px), plus persistent connection banner.
+/// Bespoke Linear/Raycast adaptive shell — ultra-clean monochrome sidebar on
+/// wide screens (>680px) and hairline bottom bar on compact screens.
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key, required this.store});
 
@@ -55,9 +56,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       listenable: widget.store,
       builder: (context, _) {
         final store = widget.store;
+        final p = FleetPalette.of(context);
         final openCount = store.state.openEscalationCount;
         final queueCount = store.state.queue.length;
-        final scheme = Theme.of(context).colorScheme;
 
         final screens = [
           InboxScreen(store: store),
@@ -65,56 +66,68 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           FleetScreen(store: store),
         ];
 
+        final navItems = [
+          (
+            label: 'Inbox',
+            icon: Icons.inbox_outlined,
+            activeIcon: Icons.inbox_rounded,
+            count: openCount,
+          ),
+          (
+            label: 'Missions',
+            icon: Icons.bolt_outlined,
+            activeIcon: Icons.bolt_rounded,
+            count: queueCount,
+          ),
+          (
+            label: 'Fleet',
+            icon: Icons.dns_outlined,
+            activeIcon: Icons.dns_rounded,
+            count: 0,
+          ),
+        ];
+
         final content = Column(
           children: [
             if (store.error != null)
-              Material(
-                color: scheme.errorContainer,
+              Container(
+                color: p.signalRed.withValues(alpha: 0.12),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
                 child: SafeArea(
                   bottom: false,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 8,
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.cloud_off_rounded,
-                          size: 18,
-                          color: scheme.onErrorContainer,
+                  child: Row(
+                    children: [
+                      StatusDot(color: p.signalRed, size: 7),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          store.error!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12.5, color: p.signalRed),
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            store.error!,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              color: scheme.onErrorContainer,
-                            ),
-                          ),
-                        ),
-                        TextButton(
-                          onPressed: () => store.refresh(bypassEtag: true),
-                          child: Text(
-                            'Retry',
-                            style: TextStyle(color: scheme.onErrorContainer),
-                          ),
-                        ),
-                        IconButton(
-                          visualDensity: VisualDensity.compact,
-                          tooltip: 'Dismiss',
-                          onPressed: store.clearError,
-                          icon: Icon(
+                      ),
+                      LinearButton(
+                        label: 'Retry',
+                        variant: LinearButtonVariant.ghost,
+                        compact: true,
+                        onPressed: () => store.refresh(bypassEtag: true),
+                      ),
+                      GestureDetector(
+                        onTap: store.clearError,
+                        child: Padding(
+                          padding: const EdgeInsets.all(4),
+                          child: Icon(
                             Icons.close_rounded,
                             size: 16,
-                            color: scheme.onErrorContainer,
+                            color: p.signalRed,
                           ),
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -126,50 +139,73 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
         return LayoutBuilder(
           builder: (context, constraints) {
-            final useRail = constraints.maxWidth > FleetTheme.railBreakpoint;
-            if (useRail) {
+            final useSidebar = constraints.maxWidth > FleetTheme.railBreakpoint;
+            if (useSidebar) {
               return Scaffold(
                 body: Row(
                   children: [
-                    NavigationRail(
-                      selectedIndex: _selectedIndex,
-                      onDestinationSelected: _selectTab,
-                      labelType: NavigationRailLabelType.all,
-                      destinations: [
-                        NavigationRailDestination(
-                          icon: Badge(
-                            isLabelVisible: openCount > 0,
-                            label: Text('$openCount'),
-                            child: const Icon(Icons.inbox_outlined),
-                          ),
-                          selectedIcon: Badge(
-                            isLabelVisible: openCount > 0,
-                            label: Text('$openCount'),
-                            child: const Icon(Icons.inbox_rounded),
-                          ),
-                          label: const Text('Inbox'),
+                    Container(
+                      width: 196,
+                      color: p.surface,
+                      child: SafeArea(
+                        right: false,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 18, 16, 18),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.hub_outlined,
+                                    size: 18,
+                                    color: p.textPrimary,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      'Fleet Hub',
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w600,
+                                        letterSpacing: -0.2,
+                                        color: p.textPrimary,
+                                      ),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  StatusDot(
+                                    color: store.sseConnected
+                                        ? p.signalGreen
+                                        : p.signalAmber,
+                                    size: 6.5,
+                                    glow: store.sseConnected,
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                              child: Column(
+                                children: [
+                                  for (var i = 0; i < navItems.length; i++)
+                                    _SidebarNavItem(
+                                      label: navItems[i].label,
+                                      icon: _selectedIndex == i
+                                          ? navItems[i].activeIcon
+                                          : navItems[i].icon,
+                                      count: navItems[i].count,
+                                      selected: _selectedIndex == i,
+                                      onTap: () => _selectTab(i),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
-                        NavigationRailDestination(
-                          icon: Badge(
-                            isLabelVisible: queueCount > 0,
-                            label: Text('$queueCount'),
-                            child: const Icon(Icons.rocket_launch_outlined),
-                          ),
-                          selectedIcon: Badge(
-                            isLabelVisible: queueCount > 0,
-                            label: Text('$queueCount'),
-                            child: const Icon(Icons.rocket_launch_rounded),
-                          ),
-                          label: const Text('Missions'),
-                        ),
-                        const NavigationRailDestination(
-                          icon: Icon(Icons.dns_outlined),
-                          selectedIcon: Icon(Icons.dns_rounded),
-                          label: Text('Fleet'),
-                        ),
-                      ],
+                      ),
                     ),
-                    const VerticalDivider(width: 1),
+                    VerticalDivider(width: 1, thickness: 1, color: p.borderSubtle),
                     Expanded(child: content),
                   ],
                 ),
@@ -178,53 +214,170 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
             return Scaffold(
               body: content,
-              bottomNavigationBar: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Divider(height: 1),
-                  NavigationBar(
-                    selectedIndex: _selectedIndex,
-                    onDestinationSelected: _selectTab,
-                    destinations: [
-                      NavigationDestination(
-                        icon: Badge(
-                          isLabelVisible: openCount > 0,
-                          label: Text('$openCount'),
-                          child: const Icon(Icons.inbox_outlined),
-                        ),
-                        selectedIcon: Badge(
-                          isLabelVisible: openCount > 0,
-                          label: Text('$openCount'),
-                          child: const Icon(Icons.inbox_rounded),
-                        ),
-                        label: 'Inbox',
-                      ),
-                      NavigationDestination(
-                        icon: Badge(
-                          isLabelVisible: queueCount > 0,
-                          label: Text('$queueCount'),
-                          child: const Icon(Icons.rocket_launch_outlined),
-                        ),
-                        selectedIcon: Badge(
-                          isLabelVisible: queueCount > 0,
-                          label: Text('$queueCount'),
-                          child: const Icon(Icons.rocket_launch_rounded),
-                        ),
-                        label: 'Missions',
-                      ),
-                      const NavigationDestination(
-                        icon: Icon(Icons.dns_outlined),
-                        selectedIcon: Icon(Icons.dns_rounded),
-                        label: 'Fleet',
-                      ),
-                    ],
+              bottomNavigationBar: Container(
+                decoration: BoxDecoration(
+                  color: p.surface,
+                  border: Border(top: BorderSide(color: p.borderSubtle)),
+                ),
+                child: SafeArea(
+                  top: false,
+                  child: SizedBox(
+                    height: 58,
+                    child: Row(
+                      children: [
+                        for (var i = 0; i < navItems.length; i++)
+                          Expanded(
+                            child: _BottomNavItem(
+                              label: navItems[i].label,
+                              icon: _selectedIndex == i
+                                  ? navItems[i].activeIcon
+                                  : navItems[i].icon,
+                              count: navItems[i].count,
+                              selected: _selectedIndex == i,
+                              onTap: () => _selectTab(i),
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
-                ],
+                ),
               ),
             );
           },
         );
       },
+    );
+  }
+}
+
+class _SidebarNavItem extends StatelessWidget {
+  const _SidebarNavItem({
+    required this.label,
+    required this.icon,
+    required this.count,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final IconData icon;
+  final int count;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = FleetPalette.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: Material(
+        color: selected ? p.surfaceRaised : Colors.transparent,
+        borderRadius: BorderRadius.circular(FleetTheme.radiusSm),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(FleetTheme.radiusSm),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            child: Row(
+              children: [
+                Icon(
+                  icon,
+                  size: 17,
+                  color: selected ? p.textPrimary : p.textTertiary,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
+                      color: selected ? p.textPrimary : p.textSecondary,
+                    ),
+                  ),
+                ),
+                if (count > 0)
+                  Text(
+                    '$count',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: selected ? p.textPrimary : p.textTertiary,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BottomNavItem extends StatelessWidget {
+  const _BottomNavItem({
+    required this.label,
+    required this.icon,
+    required this.count,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final IconData icon;
+  final int count;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = FleetPalette.of(context);
+    final color = selected ? p.textPrimary : p.textTertiary;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Icon(icon, size: 21, color: color),
+              if (count > 0)
+                Positioned(
+                  right: -8,
+                  top: -4,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: p.primaryBg,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '$count',
+                      style: TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w700,
+                        color: p.primaryFg,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 3),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+              color: color,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

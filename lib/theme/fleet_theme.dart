@@ -1,270 +1,310 @@
 import 'package:flutter/material.dart';
 
-/// Design tokens and Material 3 light/dark themes for Fleet Hub Mobile.
-///
-/// Mode: Operate — restrained slate neutrals, one crisp cobalt accent for
-/// primary actions and selection, state-rich semantic colors, single-source
-/// elevation (subtle borders, no border+shadow stacking), tabular figures.
-class FleetColors {
-  static const Color accentLight = Color(0xFF2563EB);
-  static const Color accentDark = Color(0xFF3B82F6);
+/// True neutral monochrome palette (Linear / Raycast aesthetic) with semantic
+/// signal dots reserved strictly for live status.
+@immutable
+class FleetPalette extends ThemeExtension<FleetPalette> {
+  const FleetPalette({
+    required this.canvas,
+    required this.surface,
+    required this.surfaceRaised,
+    required this.surfaceRecessed,
+    required this.border,
+    required this.borderSubtle,
+    required this.textPrimary,
+    required this.textSecondary,
+    required this.textTertiary,
+    required this.primaryBg,
+    required this.primaryFg,
+    required this.signalGreen,
+    required this.signalAmber,
+    required this.signalRed,
+    required this.signalViolet,
+  });
 
-  static const Color emerald = Color(0xFF10B981);
-  static const Color emeraldDarkText = Color(0xFF065F46);
-  static const Color emeraldLightText = Color(0xFF6EE7B7);
+  final Color canvas;
+  final Color surface;
+  final Color surfaceRaised;
+  final Color surfaceRecessed;
+  final Color border;
+  final Color borderSubtle;
+  final Color textPrimary;
+  final Color textSecondary;
+  final Color textTertiary;
+  final Color primaryBg;
+  final Color primaryFg;
+  final Color signalGreen;
+  final Color signalAmber;
+  final Color signalRed;
+  final Color signalViolet;
 
-  static const Color amber = Color(0xFFF59E0B);
-  static const Color amberDarkText = Color(0xFF92400E);
-  static const Color amberLightText = Color(0xFFFCD34D);
+  static const FleetPalette dark = FleetPalette(
+    canvas: Color(0xFF09090B),
+    surface: Color(0xFF111113),
+    surfaceRaised: Color(0xFF18181B),
+    surfaceRecessed: Color(0xFF141417),
+    border: Color(0xFF27272A),
+    borderSubtle: Color(0xFF1E1E22),
+    textPrimary: Color(0xFFFAFAFA),
+    textSecondary: Color(0xFFA1A1AA),
+    textTertiary: Color(0xFF71717A),
+    primaryBg: Color(0xFFFAFAFA),
+    primaryFg: Color(0xFF09090B),
+    signalGreen: Color(0xFF22C55E),
+    signalAmber: Color(0xFFF59E0B),
+    signalRed: Color(0xFFEF4444),
+    signalViolet: Color(0xFFA78BFA),
+  );
 
-  static const Color crimson = Color(0xFFEF4444);
-  static const Color crimsonDarkText = Color(0xFF991B1B);
-  static const Color crimsonLightText = Color(0xFFFCA5A5);
+  static const FleetPalette light = FleetPalette(
+    canvas: Color(0xFFFFFFFF),
+    surface: Color(0xFFFAFAFA),
+    surfaceRaised: Color(0xFFFFFFFF),
+    surfaceRecessed: Color(0xFFF4F4F5),
+    border: Color(0xFFE4E4E7),
+    borderSubtle: Color(0xFFEEEEEE),
+    textPrimary: Color(0xFF09090B),
+    textSecondary: Color(0xFF52525B),
+    textTertiary: Color(0xFFA1A1AA),
+    primaryBg: Color(0xFF09090B),
+    primaryFg: Color(0xFFFFFFFF),
+    signalGreen: Color(0xFF16A34A),
+    signalAmber: Color(0xFFD97706),
+    signalRed: Color(0xFFDC2626),
+    signalViolet: Color(0xFF7C3AED),
+  );
 
-  static const Color slateMuted = Color(0xFF64748B);
+  static FleetPalette of(BuildContext context) {
+    return Theme.of(context).extension<FleetPalette>() ??
+        (Theme.of(context).brightness == Brightness.dark ? dark : light);
+  }
+
+  @override
+  FleetPalette copyWith({
+    Color? canvas,
+    Color? surface,
+    Color? surfaceRaised,
+    Color? surfaceRecessed,
+    Color? border,
+    Color? borderSubtle,
+    Color? textPrimary,
+    Color? textSecondary,
+    Color? textTertiary,
+    Color? primaryBg,
+    Color? primaryFg,
+    Color? signalGreen,
+    Color? signalAmber,
+    Color? signalRed,
+    Color? signalViolet,
+  }) {
+    return FleetPalette(
+      canvas: canvas ?? this.canvas,
+      surface: surface ?? this.surface,
+      surfaceRaised: surfaceRaised ?? this.surfaceRaised,
+      surfaceRecessed: surfaceRecessed ?? this.surfaceRecessed,
+      border: border ?? this.border,
+      borderSubtle: borderSubtle ?? this.borderSubtle,
+      textPrimary: textPrimary ?? this.textPrimary,
+      textSecondary: textSecondary ?? this.textSecondary,
+      textTertiary: textTertiary ?? this.textTertiary,
+      primaryBg: primaryBg ?? this.primaryBg,
+      primaryFg: primaryFg ?? this.primaryFg,
+      signalGreen: signalGreen ?? this.signalGreen,
+      signalAmber: signalAmber ?? this.signalAmber,
+      signalRed: signalRed ?? this.signalRed,
+      signalViolet: signalViolet ?? this.signalViolet,
+    );
+  }
+
+  @override
+  FleetPalette lerp(ThemeExtension<FleetPalette>? other, double t) {
+    if (other is! FleetPalette) return this;
+    return FleetPalette(
+      canvas: Color.lerp(canvas, other.canvas, t)!,
+      surface: Color.lerp(surface, other.surface, t)!,
+      surfaceRaised: Color.lerp(surfaceRaised, other.surfaceRaised, t)!,
+      surfaceRecessed: Color.lerp(surfaceRecessed, other.surfaceRecessed, t)!,
+      border: Color.lerp(border, other.border, t)!,
+      borderSubtle: Color.lerp(borderSubtle, other.borderSubtle, t)!,
+      textPrimary: Color.lerp(textPrimary, other.textPrimary, t)!,
+      textSecondary: Color.lerp(textSecondary, other.textSecondary, t)!,
+      textTertiary: Color.lerp(textTertiary, other.textTertiary, t)!,
+      primaryBg: Color.lerp(primaryBg, other.primaryBg, t)!,
+      primaryFg: Color.lerp(primaryFg, other.primaryFg, t)!,
+      signalGreen: Color.lerp(signalGreen, other.signalGreen, t)!,
+      signalAmber: Color.lerp(signalAmber, other.signalAmber, t)!,
+      signalRed: Color.lerp(signalRed, other.signalRed, t)!,
+      signalViolet: Color.lerp(signalViolet, other.signalViolet, t)!,
+    );
+  }
 }
 
 class FleetTheme {
-  static const double cardRadius = 14;
-  static const double controlRadius = 12;
-  static const double maxContentWidth = 760;
+  static const double radiusSm = 8;
+  static const double radiusMd = 11;
+  static const double radiusLg = 14;
+  static const double maxContentWidth = 740;
   static const double railBreakpoint = 680;
 
-  static ThemeData light() {
-    const canvas = Color(0xFFF6F7F9);
-    const surface = Color(0xFFFFFFFF);
-    const surfaceMuted = Color(0xFFEEF1F6);
-    const border = Color(0xFFE2E6EE);
-    const onSurface = Color(0xFF0F172A);
-    const onSurfaceVariant = Color(0xFF475569);
+  static ThemeData light() => _build(Brightness.light, FleetPalette.light);
+  static ThemeData dark() => _build(Brightness.dark, FleetPalette.dark);
 
-    final scheme = ColorScheme.fromSeed(
-      seedColor: FleetColors.accentLight,
-      brightness: Brightness.light,
-      primary: FleetColors.accentLight,
-      surface: surface,
-      onSurface: onSurface,
-      onSurfaceVariant: onSurfaceVariant,
-      outlineVariant: border,
-      surfaceContainerHighest: surfaceMuted,
+  static ThemeData _build(Brightness brightness, FleetPalette p) {
+    final isDark = brightness == Brightness.dark;
+    final scheme = ColorScheme(
+      brightness: brightness,
+      primary: p.primaryBg,
+      onPrimary: p.primaryFg,
+      secondary: p.textSecondary,
+      onSecondary: p.canvas,
+      error: p.signalRed,
+      onError: Colors.white,
+      errorContainer: p.signalRed.withValues(alpha: isDark ? 0.16 : 0.10),
+      onErrorContainer: isDark ? const Color(0xFFFCA5A5) : const Color(0xFF991B1B),
+      surface: p.surface,
+      onSurface: p.textPrimary,
+      onSurfaceVariant: p.textSecondary,
+      outline: p.border,
+      outlineVariant: p.borderSubtle,
+      surfaceContainerHighest: p.surfaceRecessed,
     );
 
-    return _buildTheme(
-      scheme: scheme,
-      scaffoldBg: canvas,
-      cardColor: surface,
-      borderColor: border,
-      inputFill: surfaceMuted,
-    );
-  }
-
-  static ThemeData dark() {
-    const canvas = Color(0xFF0B0E14);
-    const surface = Color(0xFF131822);
-    const surfaceMuted = Color(0xFF1A2130);
-    const border = Color(0xFF252E40);
-    const onSurface = Color(0xFFF1F5F9);
-    const onSurfaceVariant = Color(0xFF94A3B8);
-
-    final scheme = ColorScheme.fromSeed(
-      seedColor: FleetColors.accentDark,
-      brightness: Brightness.dark,
-      primary: FleetColors.accentDark,
-      onPrimary: Colors.white,
-      surface: surface,
-      onSurface: onSurface,
-      onSurfaceVariant: onSurfaceVariant,
-      outlineVariant: border,
-      surfaceContainerHighest: surfaceMuted,
-    );
-
-    return _buildTheme(
-      scheme: scheme,
-      scaffoldBg: canvas,
-      cardColor: surface,
-      borderColor: border,
-      inputFill: surfaceMuted,
-    );
-  }
-
-  static ThemeData _buildTheme({
-    required ColorScheme scheme,
-    required Color scaffoldBg,
-    required Color cardColor,
-    required Color borderColor,
-    required Color inputFill,
-  }) {
-    final baseText = Typography.material2021(
+    final base = Typography.material2021(
       platform: TargetPlatform.iOS,
-    ).dense.apply(
-      bodyColor: scheme.onSurface,
-      displayColor: scheme.onSurface,
-    );
+    ).dense.apply(bodyColor: p.textPrimary, displayColor: p.textPrimary);
 
-    final textTheme = baseText.copyWith(
-      headlineSmall: baseText.headlineSmall?.copyWith(
-        fontSize: 22,
-        fontWeight: FontWeight.w700,
-        letterSpacing: -0.4,
+    final textTheme = base.copyWith(
+      headlineSmall: base.headlineSmall?.copyWith(
+        fontSize: 23,
+        fontWeight: FontWeight.w600,
+        letterSpacing: -0.6,
+        height: 1.2,
       ),
-      titleLarge: baseText.titleLarge?.copyWith(
+      titleLarge: base.titleLarge?.copyWith(
         fontSize: 19,
-        fontWeight: FontWeight.w700,
-        letterSpacing: -0.3,
-      ),
-      titleMedium: baseText.titleMedium?.copyWith(
-        fontSize: 15.5,
         fontWeight: FontWeight.w600,
-        letterSpacing: -0.15,
-        height: 1.32,
+        letterSpacing: -0.4,
+        height: 1.25,
       ),
-      titleSmall: baseText.titleSmall?.copyWith(
+      titleMedium: base.titleMedium?.copyWith(
+        fontSize: 15,
+        fontWeight: FontWeight.w600,
+        letterSpacing: -0.2,
+        height: 1.35,
+      ),
+      titleSmall: base.titleSmall?.copyWith(
         fontSize: 13.5,
-        fontWeight: FontWeight.w600,
+        fontWeight: FontWeight.w500,
         letterSpacing: -0.1,
       ),
-      bodyMedium: baseText.bodyMedium?.copyWith(
+      bodyMedium: base.bodyMedium?.copyWith(
         fontSize: 14,
+        fontWeight: FontWeight.w400,
         height: 1.45,
       ),
-      bodySmall: baseText.bodySmall?.copyWith(
+      bodySmall: base.bodySmall?.copyWith(
         fontSize: 12.5,
+        fontWeight: FontWeight.w400,
         height: 1.38,
+        color: p.textSecondary,
         fontFeatures: const [FontFeature.tabularFigures()],
       ),
-      labelMedium: baseText.labelMedium?.copyWith(
+      labelMedium: base.labelMedium?.copyWith(
         fontSize: 12,
-        fontWeight: FontWeight.w600,
+        fontWeight: FontWeight.w500,
         fontFeatures: const [FontFeature.tabularFigures()],
       ),
     );
 
     return ThemeData(
       useMaterial3: true,
+      brightness: brightness,
       colorScheme: scheme,
-      scaffoldBackgroundColor: scaffoldBg,
+      scaffoldBackgroundColor: p.canvas,
       textTheme: textTheme,
+      extensions: [p],
+      splashFactory: NoSplash.splashFactory,
+      highlightColor: p.textPrimary.withValues(alpha: 0.04),
+      hoverColor: p.textPrimary.withValues(alpha: 0.03),
       appBarTheme: AppBarTheme(
-        backgroundColor: scaffoldBg,
+        backgroundColor: p.canvas,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: false,
-        titleTextStyle: textTheme.titleLarge?.copyWith(
-          color: scheme.onSurface,
-        ),
-        iconTheme: IconThemeData(color: scheme.onSurface),
-      ),
-      navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: cardColor,
-        surfaceTintColor: Colors.transparent,
-        elevation: 0,
-        indicatorColor: scheme.primary.withValues(alpha: 0.14),
-        labelTextStyle: WidgetStateProperty.resolveWith((states) {
-          final selected = states.contains(WidgetState.selected);
-          return TextStyle(
-            fontSize: 12,
-            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-            color: selected ? scheme.primary : scheme.onSurfaceVariant,
-          );
-        }),
-      ),
-      navigationRailTheme: NavigationRailThemeData(
-        backgroundColor: cardColor,
-        indicatorColor: scheme.primary.withValues(alpha: 0.14),
-        selectedIconTheme: IconThemeData(color: scheme.primary),
-        unselectedIconTheme: IconThemeData(color: scheme.onSurfaceVariant),
-      ),
-      cardTheme: CardThemeData(
-        elevation: 0,
-        color: cardColor,
-        surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(cardRadius),
-          side: BorderSide(color: borderColor, width: 1),
-        ),
-        margin: EdgeInsets.zero,
+        titleSpacing: 20,
+        titleTextStyle: textTheme.titleLarge?.copyWith(color: p.textPrimary),
+        iconTheme: IconThemeData(color: p.textSecondary, size: 20),
       ),
       dividerTheme: DividerThemeData(
-        color: borderColor,
+        color: p.borderSubtle,
         thickness: 1,
         space: 1,
       ),
-      filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          minimumSize: const Size(0, 44),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(controlRadius),
-          ),
-          textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-        ),
-      ),
-      outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(
-          minimumSize: const Size(0, 44),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          side: BorderSide(color: borderColor),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(controlRadius),
-          ),
-          textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-        ),
-      ),
-      textButtonTheme: TextButtonThemeData(
-        style: TextButton.styleFrom(
-          minimumSize: const Size(0, 40),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(controlRadius),
-          ),
-          textStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-        ),
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: inputFill,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(controlRadius),
-          borderSide: BorderSide(color: borderColor),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(controlRadius),
-          borderSide: BorderSide(color: borderColor),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(controlRadius),
-          borderSide: BorderSide(color: scheme.primary, width: 1.5),
-        ),
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 14,
-          vertical: 12,
-        ),
-      ),
-      chipTheme: ChipThemeData(
+      dialogTheme: DialogThemeData(
+        backgroundColor: p.surfaceRaised,
+        surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(999),
+          borderRadius: BorderRadius.circular(radiusLg),
+          side: BorderSide(color: p.border),
         ),
-        side: BorderSide(color: borderColor),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       ),
       bottomSheetTheme: BottomSheetThemeData(
-        backgroundColor: cardColor,
+        backgroundColor: p.surfaceRaised,
         surfaceTintColor: Colors.transparent,
         showDragHandle: true,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        dragHandleColor: p.border,
+        shape: RoundedRectangleBorder(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
+          side: BorderSide(color: p.border),
         ),
       ),
       snackBarTheme: SnackBarThemeData(
+        backgroundColor: p.primaryBg,
+        contentTextStyle: TextStyle(
+          color: p.primaryFg,
+          fontSize: 13.5,
+          fontWeight: FontWeight.w500,
+        ),
         behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(radiusMd),
+        ),
+      ),
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? p.primaryFg : p.textTertiary,
+        ),
+        trackColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? p.primaryBg : p.surfaceRecessed,
+        ),
+        trackOutlineColor: WidgetStatePropertyAll(p.border),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: p.surfaceRecessed,
+        hintStyle: TextStyle(color: p.textTertiary, fontSize: 14),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(radiusSm),
+          borderSide: BorderSide(color: p.border),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(radiusSm),
+          borderSide: BorderSide(color: p.border),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(radiusSm),
+          borderSide: BorderSide(color: p.textPrimary, width: 1.2),
+        ),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 12,
+          vertical: 11,
+        ),
       ),
     );
   }
 }
 
-/// Constrains content width on large displays (tablets, desktop, landscape)
-/// while remaining full-bleed on phones.
 class AdaptivePageBody extends StatelessWidget {
   const AdaptivePageBody({super.key, required this.child});
 

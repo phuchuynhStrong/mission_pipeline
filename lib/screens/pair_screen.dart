@@ -4,10 +4,12 @@ import 'package:flutter/services.dart';
 
 import '../state/demo_fleet_data.dart';
 import '../state/fleet_store.dart';
+import '../theme/fleet_theme.dart';
+import '../widgets/linear_primitives.dart';
 
 enum _PairMethod { pairingCode, directToken }
 
-/// Connects the mobile app to a Cloud Fleet Hub via 8-char Pairing Code OR direct Hub URL + Token.
+/// Linear/Raycast-inspired minimal onboarding & pairing screen.
 class PairScreen extends StatefulWidget {
   const PairScreen({super.key, required this.store});
 
@@ -77,7 +79,7 @@ class _PairScreenState extends State<PairScreen> {
         );
       }
     } catch (_) {
-      // Error is rendered inline via store.error.
+      // Rendered inline via store.error.
     }
   }
 
@@ -87,271 +89,267 @@ class _PairScreenState extends State<PairScreen> {
       listenable: widget.store,
       builder: (context, _) {
         final store = widget.store;
-        final scheme = Theme.of(context).colorScheme;
+        final p = FleetPalette.of(context);
         return Scaffold(
           body: SafeArea(
             child: Center(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 24,
-                  vertical: 28,
+                  vertical: 32,
                 ),
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 440),
+                  constraints: const BoxConstraints(maxWidth: 400),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      // Minimal monochrome mark
                       Center(
                         child: Container(
-                          width: 60,
-                          height: 60,
+                          width: 48,
+                          height: 48,
                           decoration: BoxDecoration(
-                            color: scheme.primary.withValues(alpha: 0.12),
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                              color: scheme.primary.withValues(alpha: 0.25),
-                            ),
+                            color: p.surfaceRaised,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: p.border),
                           ),
                           child: Icon(
-                            Icons.hub_rounded,
-                            size: 32,
-                            color: scheme.primary,
+                            Icons.hub_outlined,
+                            size: 24,
+                            color: p.textPrimary,
                           ),
                         ),
                       ),
-                      const SizedBox(height: 18),
+                      const SizedBox(height: 20),
                       Text(
                         'Fleet Hub Mobile',
                         textAlign: TextAlign.center,
                         style: Theme.of(context).textTheme.headlineSmall,
                       ),
-                      const SizedBox(height: 6),
+                      const SizedBox(height: 8),
                       Text(
-                        'Answer escalations, monitor mission timelines, and orchestrate your Macs from anywhere.',
+                        'Connect to your Cloud Fleet Hub to triage escalations and orchestrate your Macs.',
                         textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: scheme.onSurfaceVariant,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          height: 1.45,
+                          color: p.textSecondary,
                         ),
                       ),
-                      const SizedBox(height: 24),
-                      SegmentedButton<_PairMethod>(
-                        segments: const [
-                          ButtonSegment(
-                            value: _PairMethod.pairingCode,
-                            label: Text('Pairing Code'),
-                            icon: Icon(Icons.qr_code_2_rounded, size: 18),
-                          ),
-                          ButtonSegment(
-                            value: _PairMethod.directToken,
-                            label: Text('Direct Token'),
-                            icon: Icon(Icons.key_rounded, size: 18),
-                          ),
+                      const SizedBox(height: 28),
+                      LinearSegmentedControl<_PairMethod>(
+                        value: _method,
+                        options: const [
+                          (value: _PairMethod.pairingCode, label: 'Pairing Code'),
+                          (value: _PairMethod.directToken, label: 'Direct Token'),
                         ],
-                        selected: {_method},
-                        onSelectionChanged: store.loading
+                        onChanged: store.loading
                             ? null
                             : (next) {
-                                HapticFeedback.selectionClick();
                                 store.clearError();
-                                setState(() => _method = next.first);
+                                setState(() => _method = next);
                               },
                       ),
-                      const SizedBox(height: 18),
-                      Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(20),
-                          child: Form(
-                            key: _formKey,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                TextFormField(
-                                  key: const Key('pair_hub_url_field'),
-                                  controller: _hubUrlController,
-                                  keyboardType: TextInputType.url,
-                                  textInputAction: TextInputAction.next,
+                      const SizedBox(height: 24),
+                      Form(
+                        key: _formKey,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            LinearLabeledField(
+                              label: 'Hub URL',
+                              child: TextFormField(
+                                key: const Key('pair_hub_url_field'),
+                                controller: _hubUrlController,
+                                keyboardType: TextInputType.url,
+                                textInputAction: TextInputAction.next,
+                                autocorrect: false,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  color: p.textPrimary,
+                                ),
+                                decoration: const InputDecoration(
+                                  hintText: 'https://hub.example.com',
+                                ),
+                                validator: (value) {
+                                  final v = value?.trim() ?? '';
+                                  if (v.isEmpty) return 'Enter your Hub URL';
+                                  final uri = Uri.tryParse(v);
+                                  if (uri == null ||
+                                      !(uri.isScheme('http') ||
+                                          uri.isScheme('https')) ||
+                                      uri.host.isEmpty) {
+                                    return 'Enter a valid http:// or https:// URL';
+                                  }
+                                  return null;
+                                },
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                            if (_method == _PairMethod.pairingCode) ...[
+                              LinearLabeledField(
+                                label: 'Pairing Code',
+                                child: TextFormField(
+                                  key: const Key('pair_code_field'),
+                                  controller: _codeController,
                                   autocorrect: false,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Hub URL',
-                                    hintText: 'https://hub.example.com',
-                                    prefixIcon: Icon(Icons.link_rounded),
+                                  textInputAction: TextInputAction.next,
+                                  textCapitalization:
+                                      TextCapitalization.characters,
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontFamily: 'monospace',
+                                    letterSpacing: 1.2,
+                                    color: p.textPrimary,
+                                  ),
+                                  decoration: InputDecoration(
+                                    hintText: 'ABCD1234',
+                                    suffixIcon: IconButton(
+                                      tooltip: 'Paste code',
+                                      onPressed: () =>
+                                          _pasteInto(_codeController),
+                                      icon: Icon(
+                                        Icons.content_paste_rounded,
+                                        size: 16,
+                                        color: p.textTertiary,
+                                      ),
+                                    ),
                                   ),
                                   validator: (value) {
                                     final v = value?.trim() ?? '';
-                                    if (v.isEmpty) return 'Enter your Hub URL';
-                                    final uri = Uri.tryParse(v);
-                                    if (uri == null ||
-                                        !(uri.isScheme('http') ||
-                                            uri.isScheme('https')) ||
-                                        uri.host.isEmpty) {
-                                      return 'Enter a valid http:// or https:// URL';
+                                    if (v.length < 4) {
+                                      return 'Enter the 8-char pairing code';
                                     }
                                     return null;
                                   },
                                 ),
-                                const SizedBox(height: 14),
-                                if (_method == _PairMethod.pairingCode) ...[
-                                  TextFormField(
-                                    key: const Key('pair_code_field'),
-                                    controller: _codeController,
-                                    autocorrect: false,
-                                    textInputAction: TextInputAction.next,
-                                    textCapitalization:
-                                        TextCapitalization.characters,
-                                    decoration: InputDecoration(
-                                      labelText: '8-Char Pairing Code',
-                                      hintText: 'ABCD1234',
-                                      prefixIcon: const Icon(Icons.pin_outlined),
-                                      suffixIcon: IconButton(
-                                        tooltip: 'Paste code',
-                                        onPressed: () =>
-                                            _pasteInto(_codeController),
-                                        icon: const Icon(
-                                          Icons.content_paste_rounded,
-                                          size: 18,
-                                        ),
-                                      ),
-                                    ),
-                                    validator: (value) {
-                                      final v = value?.trim() ?? '';
-                                      if (v.length < 4) {
-                                        return 'Enter the pairing code from the Hub dashboard';
-                                      }
-                                      return null;
-                                    },
+                              ),
+                              const SizedBox(height: 16),
+                              LinearLabeledField(
+                                label: 'Device Name',
+                                child: TextFormField(
+                                  key: const Key('pair_device_name_field'),
+                                  controller: _deviceNameController,
+                                  textInputAction: TextInputAction.done,
+                                  onFieldSubmitted: (_) => _submit(),
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    color: p.textPrimary,
                                   ),
-                                  const SizedBox(height: 14),
-                                  TextFormField(
-                                    key: const Key('pair_device_name_field'),
-                                    controller: _deviceNameController,
-                                    textInputAction: TextInputAction.done,
-                                    onFieldSubmitted: (_) => _submit(),
-                                    decoration: const InputDecoration(
-                                      labelText: 'Device Name',
-                                      hintText: "Phuc's iPhone",
-                                      prefixIcon: Icon(Icons.smartphone_rounded),
-                                    ),
+                                  decoration: const InputDecoration(
+                                    hintText: "Phuc's iPhone",
                                   ),
-                                ] else ...[
-                                  TextFormField(
-                                    key: const Key('pair_token_field'),
-                                    controller: _tokenController,
-                                    obscureText: _obscureToken,
-                                    autocorrect: false,
-                                    textInputAction: TextInputAction.done,
-                                    onFieldSubmitted: (_) => _submit(),
-                                    decoration: InputDecoration(
-                                      labelText: 'HUB_TOKEN',
-                                      hintText: '32-char hex token',
-                                      prefixIcon: const Icon(Icons.vpn_key_rounded),
-                                      suffixIcon: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          IconButton(
-                                            tooltip: 'Paste token',
-                                            onPressed: () =>
-                                                _pasteInto(_tokenController),
-                                            icon: const Icon(
-                                              Icons.content_paste_rounded,
-                                              size: 18,
-                                            ),
-                                          ),
-                                          IconButton(
-                                            tooltip: _obscureToken
-                                                ? 'Show token'
-                                                : 'Hide token',
-                                            onPressed: () => setState(
-                                              () =>
-                                                  _obscureToken = !_obscureToken,
-                                            ),
-                                            icon: Icon(
-                                              _obscureToken
-                                                  ? Icons.visibility_outlined
-                                                  : Icons
-                                                      .visibility_off_outlined,
-                                              size: 18,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    validator: (value) {
-                                      final v = value?.trim() ?? '';
-                                      if (v.isEmpty) {
-                                        return 'Enter your HUB_TOKEN';
-                                      }
-                                      return null;
-                                    },
+                                ),
+                              ),
+                            ] else ...[
+                              LinearLabeledField(
+                                label: 'HUB_TOKEN',
+                                child: TextFormField(
+                                  key: const Key('pair_token_field'),
+                                  controller: _tokenController,
+                                  obscureText: _obscureToken,
+                                  autocorrect: false,
+                                  textInputAction: TextInputAction.done,
+                                  onFieldSubmitted: (_) => _submit(),
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontFamily: 'monospace',
+                                    color: p.textPrimary,
                                   ),
-                                ],
-                                if (store.error != null) ...[
-                                  const SizedBox(height: 14),
-                                  Container(
-                                    padding: const EdgeInsets.all(12),
-                                    decoration: BoxDecoration(
-                                      color: scheme.errorContainer,
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: Row(
+                                  decoration: InputDecoration(
+                                    hintText: '32-char hex token',
+                                    suffixIcon: Row(
+                                      mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        Icon(
-                                          Icons.error_outline_rounded,
-                                          size: 18,
-                                          color: scheme.onErrorContainer,
+                                        IconButton(
+                                          tooltip: 'Paste token',
+                                          onPressed: () =>
+                                              _pasteInto(_tokenController),
+                                          icon: Icon(
+                                            Icons.content_paste_rounded,
+                                            size: 16,
+                                            color: p.textTertiary,
+                                          ),
                                         ),
-                                        const SizedBox(width: 8),
-                                        Expanded(
-                                          child: Text(
-                                            store.error!,
-                                            style: TextStyle(
-                                              color: scheme.onErrorContainer,
-                                              fontSize: 13,
-                                            ),
+                                        IconButton(
+                                          tooltip: _obscureToken
+                                              ? 'Show token'
+                                              : 'Hide token',
+                                          onPressed: () => setState(
+                                            () => _obscureToken = !_obscureToken,
+                                          ),
+                                          icon: Icon(
+                                            _obscureToken
+                                                ? Icons.visibility_outlined
+                                                : Icons.visibility_off_outlined,
+                                            size: 16,
+                                            color: p.textTertiary,
                                           ),
                                         ),
                                       ],
                                     ),
                                   ),
-                                ],
-                                const SizedBox(height: 20),
-                                FilledButton.icon(
-                                  key: const Key('pair_submit_button'),
-                                  onPressed: store.loading ? null : _submit,
-                                  icon: store.loading
-                                      ? const SizedBox(
-                                          width: 18,
-                                          height: 18,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                          ),
-                                        )
-                                      : Icon(
-                                          _method == _PairMethod.pairingCode
-                                              ? Icons.link_rounded
-                                              : Icons.login_rounded,
-                                        ),
-                                  label: Text(
-                                    _method == _PairMethod.pairingCode
-                                        ? 'Pair Device'
-                                        : 'Connect with Token',
+                                  validator: (value) {
+                                    final v = value?.trim() ?? '';
+                                    if (v.isEmpty) {
+                                      return 'Enter your HUB_TOKEN';
+                                    }
+                                    return null;
+                                  },
+                                ),
+                              ),
+                            ],
+                            if (store.error != null) ...[
+                              const SizedBox(height: 16),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 10,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: p.signalRed.withValues(alpha: 0.10),
+                                  borderRadius:
+                                      BorderRadius.circular(FleetTheme.radiusSm),
+                                  border: Border.all(
+                                    color: p.signalRed.withValues(alpha: 0.30),
                                   ),
                                 ),
-                              ],
+                                child: Text(
+                                  store.error!,
+                                  style: TextStyle(
+                                    color: p.signalRed,
+                                    fontSize: 12.5,
+                                  ),
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 22),
+                            LinearButton(
+                              key: const Key('pair_submit_button'),
+                              label: _method == _PairMethod.pairingCode
+                                  ? 'Pair Device'
+                                  : 'Connect',
+                              loading: store.loading,
+                              expand: true,
+                              onPressed: store.loading ? null : _submit,
                             ),
-                          ),
+                          ],
                         ),
                       ),
-                      const SizedBox(height: 16),
-                      TextButton.icon(
-                        key: const Key('pair_demo_button'),
-                        onPressed: store.loading
-                            ? null
-                            : () {
-                                HapticFeedback.selectionClick();
-                                DemoFleetHub.activateDemoOn(store);
-                              },
-                        icon: const Icon(Icons.play_circle_outline_rounded, size: 18),
-                        label: const Text('Explore Demo Fleet'),
+                      const SizedBox(height: 18),
+                      Center(
+                        child: LinearButton(
+                          key: const Key('pair_demo_button'),
+                          label: 'Explore Demo Fleet',
+                          variant: LinearButtonVariant.ghost,
+                          compact: true,
+                          onPressed: store.loading
+                              ? null
+                              : () {
+                                  HapticFeedback.selectionClick();
+                                  DemoFleetHub.activateDemoOn(store);
+                                },
+                        ),
                       ),
                     ],
                   ),

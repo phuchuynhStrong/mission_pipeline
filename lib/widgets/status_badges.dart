@@ -1,121 +1,39 @@
 import 'package:flutter/material.dart';
 
 import '../theme/fleet_theme.dart';
+import 'linear_primitives.dart';
 
-Color machineStatusColor(String? status) {
+Color machineStatusColor(String? status, [FleetPalette? palette]) {
+  final p = palette ?? FleetPalette.dark;
   switch (status) {
     case 'online':
-      return FleetColors.emerald;
+      return p.signalGreen;
     case 'draining':
-      return FleetColors.amber;
+      return p.signalAmber;
     case 'offline':
     default:
-      return FleetColors.crimson;
+      return p.signalRed;
   }
 }
 
-Color stageStatusColor(String? stage, String? status, {bool waiting = false}) {
-  if (waiting || status == 'waiting_user') return FleetColors.amber;
+Color stageStatusColor(
+  String? stage,
+  String? status, {
+  bool waiting = false,
+  FleetPalette? palette,
+}) {
+  final p = palette ?? FleetPalette.dark;
+  if (waiting || status == 'waiting_user') return p.signalAmber;
   if (stage == 'done' || status == 'done' || status == 'succeeded') {
-    return FleetColors.emerald;
+    return p.signalGreen;
   }
   if (stage == 'aborted' || status == 'failed' || status == 'error') {
-    return FleetColors.crimson;
+    return p.signalRed;
   }
-  return FleetColors.accentLight;
+  return p.signalViolet;
 }
 
-/// High-contrast semantic pill badge that adapts foreground luminance for
-/// both light and dark modes (WCAG AA compliant).
-class StatusPill extends StatelessWidget {
-  const StatusPill({
-    super.key,
-    required this.label,
-    required this.color,
-    this.icon,
-    this.showDot = false,
-  });
-
-  final String label;
-  final Color color;
-  final IconData? icon;
-  final bool showDot;
-
-  Color _foreground(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    if (isDark) {
-      return Color.lerp(color, Colors.white, 0.35)!;
-    }
-    return Color.lerp(color, Colors.black, 0.25)!;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final fg = _foreground(context);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: isDark ? 0.18 : 0.11),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(
-          color: color.withValues(alpha: isDark ? 0.34 : 0.28),
-        ),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (showDot) ...[
-            Container(
-              width: 6.5,
-              height: 6.5,
-              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-            ),
-            const SizedBox(width: 5),
-          ] else if (icon != null) ...[
-            Icon(icon, size: 12.5, color: fg),
-            const SizedBox(width: 4),
-          ],
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w600,
-              color: fg,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class MachineBadge extends StatelessWidget {
-  const MachineBadge({
-    super.key,
-    required this.name,
-    this.status,
-  });
-
-  final String name;
-  final String? status;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = status != null
-        ? machineStatusColor(status)
-        : Theme.of(context).colorScheme.primary;
-    return StatusPill(
-      label: name,
-      color: color,
-      showDot: status != null,
-      icon: status == null ? Icons.laptop_mac_rounded : null,
-    );
-  }
-}
-
-/// Compact segmented progress bar showing a mission's pipeline stages at a glance.
+/// Whisper-thin 3px segmented stage progress indicator.
 class StageProgressBar extends StatelessWidget {
   const StageProgressBar({
     super.key,
@@ -133,7 +51,7 @@ class StageProgressBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (stagesOrder.isEmpty) return const SizedBox.shrink();
-    final scheme = Theme.of(context).colorScheme;
+    final p = FleetPalette.of(context);
     final currentIdx = currentStage != null
         ? stagesOrder.indexOf(currentStage!)
         : -1;
@@ -147,22 +65,24 @@ class StageProgressBar extends StatelessWidget {
           final st = info is Object ? _extractStatus(info) : null;
           final isCurrent = stage == currentStage;
           Color segColor;
-          if (st == 'done' || st == 'succeeded' || (currentIdx > i && st == null)) {
-            segColor = FleetColors.emerald;
+          if (st == 'done' ||
+              st == 'succeeded' ||
+              (currentIdx > i && st == null)) {
+            segColor = p.signalGreen;
           } else if (st == 'failed' || st == 'error' || stage == 'aborted') {
-            segColor = FleetColors.crimson;
+            segColor = p.signalRed;
           } else if (isCurrent && (waiting || st == 'waiting_user')) {
-            segColor = FleetColors.amber;
+            segColor = p.signalAmber;
           } else if (isCurrent) {
-            segColor = scheme.primary;
+            segColor = p.textPrimary;
           } else {
-            segColor = scheme.outlineVariant.withValues(alpha: 0.7);
+            segColor = p.border;
           }
 
           return Expanded(
             child: Container(
-              height: 4.5,
-              margin: EdgeInsets.only(right: i == stagesOrder.length - 1 ? 0 : 4),
+              height: 3,
+              margin: EdgeInsets.only(right: i == stagesOrder.length - 1 ? 0 : 3),
               decoration: BoxDecoration(
                 color: segColor,
                 borderRadius: BorderRadius.circular(999),
@@ -183,15 +103,49 @@ class StageProgressBar extends StatelessWidget {
   }
 }
 
+/// Minimal inline metadata strip with a 7px dot (zero boxed pill clutter).
+class InlineStatusLabel extends StatelessWidget {
+  const InlineStatusLabel({
+    super.key,
+    required this.label,
+    required this.color,
+    this.glow = false,
+  });
+
+  final String label;
+  final Color color;
+  final bool glow;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = FleetPalette.of(context);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        StatusDot(color: color, size: 6.5, glow: glow),
+        const SizedBox(width: 6),
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
+            color: p.textSecondary,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 String formatRelativeAge(int? ageSec) {
   if (ageSec == null) return 'never';
-  if (ageSec < 5) return 'just now';
-  if (ageSec < 60) return '${ageSec}s ago';
+  if (ageSec < 5) return 'now';
+  if (ageSec < 60) return '${ageSec}s';
   final min = ageSec ~/ 60;
-  if (min < 60) return '${min}m ago';
+  if (min < 60) return '${min}m';
   final hr = min ~/ 60;
-  if (hr < 24) return '${hr}h ago';
-  return '${hr ~/ 24}d ago';
+  if (hr < 24) return '${hr}h';
+  return '${hr ~/ 24}d';
 }
 
 String? formatIsoAge(String? iso, {DateTime? now}) {
@@ -199,6 +153,6 @@ String? formatIsoAge(String? iso, {DateTime? now}) {
   final parsed = DateTime.tryParse(iso);
   if (parsed == null) return null;
   final diff = (now ?? DateTime.now()).difference(parsed).inSeconds;
-  if (diff < 0) return 'just now';
+  if (diff < 0) return 'now';
   return formatRelativeAge(diff);
 }
