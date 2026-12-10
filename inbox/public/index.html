@@ -1516,6 +1516,34 @@ body.modal-open { overflow: hidden; }
   .mrow { grid-template-columns: 22px minmax(0, 1fr) 64px; }
   .mrow .prog, .mrow .chips { display: none; }
 }
+.fleet-box { margin-top: 10px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); display: flex; flex-direction: column; gap: 3px; }
+.fleet-hdr { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 2px 4px 4px; display: flex; justify-content: space-between; align-items: center; }
+.fleet-row { display: flex; align-items: center; gap: 7px; padding: 5px 6px; border-radius: 6px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 12px; cursor: pointer; text-align: left; width: 100%; }
+.fleet-row-wrap { display: flex; align-items: center; gap: 4px; }
+.fleet-drain { border: 1px solid var(--border); background: transparent; color: var(--muted); border-radius: 5px; font-size: 10px; padding: 2px 5px; cursor: pointer; flex-shrink: 0; }
+.fleet-drain:hover { background: var(--surface-hover); color: var(--text); }
+.fleet-drain.draining { border-color: var(--warn); color: var(--warn); }
+.m-transfer { display: inline-flex; align-items: center; gap: 4px; }
+.m-transfer select { font-size: 12px; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); }
+.fleet-sched { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 4px; padding-top: 6px; border-top: 1px solid var(--border); font-size: 11px; color: var(--muted); }
+.fleet-sched button { border: 1px solid var(--border); background: transparent; color: var(--muted); border-radius: 5px; font-size: 10px; padding: 2px 6px; cursor: pointer; }
+.fleet-sched button.on { border-color: var(--ok); color: var(--ok); font-weight: 600; }
+.fleet-queue { margin-bottom: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); overflow: hidden; }
+.fleet-queue-hdr { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 12px; font-weight: 600; }
+.fleet-q-row { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 13px; }
+.fleet-q-row:last-child { border-bottom: 0; }
+.fleet-q-row .qt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fleet-q-row select { font-size: 12px; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); }
+.fleet-row:hover { background: var(--surface-hover); }
+.fleet-row.on { background: var(--surface-hover); font-weight: 600; }
+.fleet-row .fn { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fleet-row .fc { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fleet-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--muted); }
+.fleet-dot.online { background: var(--ok); }
+.fleet-dot.draining { background: var(--warn); }
+.fleet-dot.offline { background: var(--err, #e5534b); opacity: .75; }
+.c2.mach { border: 1px solid var(--border); background: var(--surface); color: var(--muted); }
+.c2.mach.offline { opacity: .65; text-decoration: line-through; }
 </style>
 </head>
 <body>
@@ -1558,6 +1586,7 @@ body.modal-open { overflow: hidden; }
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
     Improve <span class="n" id="n-improve-c"></span>
   </a>
+  <div class="fleet-box" id="fleet-box" hidden></div>
   <div class="side-foot">
     <div class="coord-box" id="coord-box">
       <div class="coord-top"><span class="pulse-dot" id="coord-dot"></span><span id="coord-lbl">Coordinator</span></div>
@@ -1565,6 +1594,10 @@ body.modal-open { overflow: hidden; }
       <div class="coord-sub" id="coord-safe" style="margin-top:4px"></div>
       <div id="coord-acts" style="display:flex;gap:4px;margin-top:6px" hidden></div>
     </div>
+    <button class="btn sm" id="mobile-app-btn" type="button" hidden style="width:100%;margin-bottom:6px;display:flex;align-items:center;justify-content:center;gap:6px" title="Pair companion mobile app &amp; manage devices">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+      Mobile App
+    </button>
     <div class="foot-btns">
       <button class="btn" id="refresh" type="button" title="Refresh (r)">Refresh</button>
       <button class="icon-btn" id="notify-btn" type="button" title="Desktop notifications for stops &amp; alerts" aria-label="Toggle desktop notifications">
@@ -1621,6 +1654,7 @@ body.modal-open { overflow: hidden; }
     <select class="repo-sel" id="m-repo" aria-label="Filter by repository"><option value="">All repositories</option></select>
   </div>
   <div class="filters" id="filters" role="tablist"></div>
+  <div class="fleet-queue" id="fleet-queue-box" hidden></div>
   <div class="mlist" id="mlist"></div>
 </section>
 
@@ -1722,6 +1756,10 @@ body.modal-open { overflow: hidden; }
       <label for="lm-prompt">Or describe what you want built (include goal, edge cases &amp; expected UI)</label>
       <textarea id="lm-prompt" placeholder="Optional mission text when not using a ticket"></textarea>
     </div>
+    <div class="field" id="lm-machine-wrap" hidden>
+      <label for="lm-machine">Target Mac</label>
+      <select id="lm-machine"></select>
+    </div>
     <div class="row2">
       <div class="field">
         <label for="lm-repo">Repository</label>
@@ -1739,6 +1777,10 @@ body.modal-open { overflow: hidden; }
         <button type="button" data-mode="brainstorm">Brainstorm spec</button>
         <button type="button" data-mode="plan">Plan only</button>
       </div>
+    </div>
+    <div class="field" id="lm-machine-wrap" hidden>
+      <label for="lm-machine">Target Mac</label>
+      <select id="lm-machine"></select>
     </div>
     <div class="row2">
       <label class="chk"><input type="radio" name="lm-when" value="now" checked> Start now</label>
@@ -1773,6 +1815,36 @@ body.modal-open { overflow: hidden; }
       <span><span class="kbd">↵</span> open</span>
       <span><span class="kbd">esc</span> close</span>
     </div>
+  </div>
+</div>
+
+<!-- Mobile App pairing & devices modal (Hub mode) -->
+<div class="modal-bg" id="mobile-modal" hidden role="dialog" aria-modal="true" aria-labelledby="mob-title">
+  <div class="modal" style="max-width:480px">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px">
+      <h2 id="mob-title" style="margin:0">Mobile App</h2>
+      <button class="btn sm" id="mob-close" type="button">Close</button>
+    </div>
+    <p class="msg" style="margin:0 0 12px;color:var(--muted)">Pair a companion mobile app with a 60-second single-use code, or revoke paired devices.</p>
+    <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">
+      <button class="btn pri sm" id="mob-gen" type="button">Generate pairing code</button>
+      <span id="mob-exp" style="font-size:12px;color:var(--muted)"></span>
+    </div>
+    <div id="mob-pair-box" hidden style="border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:14px;background:var(--surface-2,var(--bg))">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">
+        <div>
+          <div style="font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)">Pairing Code</div>
+          <div id="mob-code" style="font-family:var(--mono,monospace);font-size:22px;font-weight:700;letter-spacing:.14em"></div>
+        </div>
+        <button class="btn sm" id="mob-copy-code" type="button">Copy code</button>
+      </div>
+      <div style="font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin-bottom:4px">QR Payload JSON</div>
+      <pre id="mob-qr-json" style="margin:0 0 8px;padding:8px;border-radius:6px;background:var(--bg);border:1px solid var(--border);font-size:11px;overflow:auto;white-space:pre-wrap;word-break:break-all"></pre>
+      <button class="btn sm" id="mob-copy-qr" type="button">Copy QR payload</button>
+    </div>
+    <p class="msg err" id="mob-err" hidden></p>
+    <div style="font-size:12px;font-weight:600;margin-bottom:6px">Paired Devices</div>
+    <div id="mob-devices" style="display:flex;flex-direction:column;gap:6px;max-height:220px;overflow:auto"></div>
   </div>
 </div>
 
@@ -2081,11 +2153,13 @@ body.modal-open { overflow: hidden; }
   $("reader-modal").addEventListener("click", (e) => { if (e.target === $("reader-modal")) closeReader(); });
 
   let loading = null, again = false;
+  let machineFilter = "";
   async function load() {
     if (loading) { again = true; return loading; }
     loading = (async () => {
       try {
-        const r = await api("/api/state");
+        const qs = machineFilter ? "?machine=" + encodeURIComponent(machineFilter) : "";
+        const r = await api("/api/state" + qs);
         if (!r.ok || !r.body) throw new Error(r.status === 403 ? "The token in the URL is wrong or missing (403)." : "GET /api/state failed: HTTP " + r.status);
         state = r.body;
         showErr("");
@@ -2142,6 +2216,19 @@ body.modal-open { overflow: hidden; }
     const safeEl = $("coord-safe");
     const actsEl = $("coord-acts");
     if (!c) { dot.className = "pulse-dot"; lbl.textContent = "Coordinator"; ag.textContent = "—"; if (safeEl) safeEl.textContent = ""; if (actsEl) actsEl.hidden = true; return; }
+    const brandTag = document.querySelector(".brand-tag");
+    if (brandTag) brandTag.textContent = state && state.mode === "hub" ? "Hub" : "v0.9";
+    const mobBtn = $("mobile-app-btn");
+    if (mobBtn) mobBtn.hidden = !(state && state.mode === "hub");
+    if (state && state.mode === "hub") {
+      dot.className = "pulse-dot " + (c.status || "");
+      const on = Number(c.online_machines || 0), tot = Number(c.total_machines || 0);
+      lbl.textContent = tot ? "Fleet " + on + "/" + tot + " online" : "Fleet Hub (no Macs)";
+      ag.textContent = ageSecFmt(c.heartbeat_age_sec);
+      if (safeEl) safeEl.textContent = c.active_workers > 0 ? c.active_workers + (c.active_workers === 1 ? " worker active" : " workers active") : "Fleet Hub active";
+      if (actsEl) actsEl.hidden = true;
+      return;
+    }
     dot.className = "pulse-dot " + (c.status || "");
     lbl.textContent = c.status === "live" ? "Coordinator live" : c.status === "paused" ? "Watchdog paused" : c.status === "stale" ? "Coordinator stale" : "Coordinator";
     ag.textContent = ageSecFmt(c.heartbeat_age_sec);
@@ -2173,6 +2260,106 @@ body.modal-open { overflow: hidden; }
     }
   }
 
+  function renderFleet(machines) {
+    const box = $("fleet-box");
+    if (!box) return;
+    if (!state || state.mode !== "hub") { box.hidden = true; return; }
+    box.hidden = false;
+    const list = Array.isArray(machines) ? machines : [];
+    const totalActive = list.reduce((s, m) => s + Number(m.active_missions || 0), 0);
+    const rows = [
+      h("div", { class: "fleet-hdr" }, h("span", {}, "Fleet Machines"), h("span", {}, list.filter((m) => m.status !== "offline").length + "/" + list.length)),
+      h("button", {
+        type: "button",
+        class: "fleet-row" + (!machineFilter ? " on" : ""),
+        onclick: () => { machineFilter = ""; load(); },
+      }, h("span", { class: "fleet-dot " + (list.some((m) => m.status !== "offline") ? "online" : "offline") }), h("span", { class: "fn" }, "All machines"), h("span", { class: "fc" }, String(totalActive))),
+      ...list.map((m) => {
+        const btn = h("button", {
+          type: "button",
+          class: "fleet-row" + (machineFilter === m.id ? " on" : ""),
+          title: str(m.name) + " (" + str(m.status) + ")",
+          onclick: () => { machineFilter = m.id; load(); },
+        }, h("span", { class: "fleet-dot " + str(m.status || "offline") }), h("span", { class: "fn" }, str(m.name || m.id)), h("span", { class: "fc" }, String(m.active_missions || 0)));
+        if (m.status === "offline") return btn;
+        const isDraining = m.status === "draining";
+        const drainBtn = h("button", {
+          type: "button",
+          class: "fleet-drain" + (isDraining ? " draining" : ""),
+          title: isDraining ? "Resume accepting new missions on " + str(m.name) : "Checkpoint & drain " + str(m.name) + " before logoff",
+          onclick: async (ev) => {
+            ev.stopPropagation();
+            const r = await api("/api/fleet/machines/" + encodeURIComponent(m.id) + "/drain", {
+              method: "POST",
+              body: JSON.stringify({ draining: !isDraining, checkpoint: !isDraining }),
+            });
+            if (r.ok) { toast(isDraining ? str(m.name) + " back online" : str(m.name) + " draining & checkpointed"); load(); }
+            else toast("Drain failed: " + str(r.body && r.body.error || r.status), "err");
+          },
+        }, isDraining ? "Resume" : "Drain");
+        return h("div", { class: "fleet-row-wrap" }, btn, drainBtn);
+      }),
+    ];
+    const sched = (state && state.scheduler) || { enabled: false, policy: "least_loaded" };
+    const qCount = Array.isArray(state && state.queue) ? state.queue.length : 0;
+    rows.push(h("div", { class: "fleet-sched" },
+      h("span", {}, "Auto-dispatch" + (qCount ? " · " + qCount + " queued" : "")),
+      h("button", {
+        type: "button",
+        class: sched.enabled ? "on" : "",
+        title: "Toggle automatic dispatch of queued missions to online Macs",
+        onclick: async () => {
+          const r = await api("/api/fleet/scheduler", { method: "POST", body: JSON.stringify({ enabled: !sched.enabled }) });
+          if (r.ok) { toast(!sched.enabled ? "Auto-dispatch enabled (" + str(sched.policy) + ")" : "Auto-dispatch paused"); load(); }
+          else toast("Scheduler update failed", "err");
+        },
+      }, sched.enabled ? "ON" : "OFF")));
+    box.replaceChildren(...rows);
+  }
+
+  function renderFleetQueue() {
+    const qbox = $("fleet-queue-box");
+    if (!qbox) return;
+    const queue = (state && state.mode === "hub" && Array.isArray(state.queue)) ? state.queue : [];
+    if (!queue.length) { qbox.hidden = true; return; }
+    qbox.hidden = false;
+    const online = (Array.isArray(state.machines) ? state.machines : []).filter((m) => m.status === "online");
+    const hdr = h("div", { class: "fleet-queue-hdr" },
+      h("span", {}, "Pending Fleet Queue (" + queue.length + ")"),
+      h("span", { style: "font-weight:400;color:var(--muted)" }, state.scheduler && state.scheduler.enabled ? "Auto-dispatch ON" : "Manual assign"));
+    const rows = queue.map((q) => {
+      const sel = h("select", { "aria-label": "Assign target Mac" },
+        h("option", { value: "" }, "Auto (least loaded)"),
+        ...online.map((m) => h("option", { value: m.id }, str(m.name || m.id))));
+      const assignBtn = h("button", {
+        type: "button", class: "btn sm pri", disabled: online.length === 0,
+        onclick: async () => {
+          assignBtn.disabled = true;
+          try {
+            const r = await api("/api/fleet/queue/" + encodeURIComponent(q.id) + "/assign", {
+              method: "POST", body: JSON.stringify({ machine_id: sel.value || undefined }),
+            });
+            if (r.ok) { toast("Dispatched queued mission"); load(); }
+            else toast("Assign failed: " + str(r.body && (r.body.message || r.body.error) || r.status), "err");
+          } finally { assignBtn.disabled = false; }
+        },
+      }, "Assign");
+      const cancelBtn = h("button", {
+        type: "button", class: "btn sm ghost",
+        onclick: async () => {
+          const r = await api("/api/fleet/queue/" + encodeURIComponent(q.id) + "/cancel", { method: "POST", body: "{}" });
+          if (r.ok) { toast("Cancelled queued mission"); load(); }
+          else toast("Cancel failed", "err");
+        },
+      }, "Cancel");
+      return h("div", { class: "fleet-q-row" },
+        h("span", { class: "repo-b" }, str(q.repo).split("/").pop()),
+        h("span", { class: "qt" }, h("b", {}, str(q.ticket || "Prompt") + " "), str(q.prompt || "")),
+        sel, assignBtn, cancelBtn);
+    });
+    qbox.replaceChildren(hdr, ...rows);
+  }
+
   function render() {
     const r = route();
     show(r.view);
@@ -2184,6 +2371,8 @@ body.modal-open { overflow: hidden; }
     const missions = Array.isArray(state.missions) ? state.missions : [];
     const workers = Array.isArray(state.workers) ? state.workers : [];
     const notices = Array.isArray(state.notices) ? state.notices : [];
+    renderFleet(state.machines);
+    renderFleetQueue();
     renderCoordinator(state.coordinator);
 
     const waiting = items.filter((i) => i.status === "open" || i.status === "delivery_failed" || i.status === "sending" || pending.has(i.id));
@@ -2409,6 +2598,7 @@ body.modal-open { overflow: hidden; }
         str(m.title)),
       stageProgress(m),
       h("span", { class: "chips" },
+        m.machine_name ? h("span", { class: "c2 mach" + (m.machine_status === "offline" ? " offline" : ""), title: "Machine: " + str(m.machine_name) + " (" + str(m.machine_status || "unknown") + ")" }, str(m.machine_name)) : null,
         m.autopilot ? h("span", { class: "c2 auto" }, "autopilot") : null,
         !m.terminal ? h("span", { class: "c2" + (m.waiting ? " warn" : "") }, str(m.stage)) : null,
         waits ? h("span", { class: "c2 warn" }, waits) : null,
@@ -2428,6 +2618,7 @@ body.modal-open { overflow: hidden; }
         str(e.title)),
       h("div", { class: "gb-bar", title: pct + "% merged" }, h("i", { style: "width:" + pct + "%" })),
       h("span", { class: "chips" },
+        e.machine_name ? h("span", { class: "c2 mach" + (e.machine_status === "offline" ? " offline" : ""), title: "Machine: " + str(e.machine_name) + " (" + str(e.machine_status || "unknown") + ")" }, str(e.machine_name)) : null,
         h("span", { class: "c2 acc" }, "epic"),
         e.autopilot ? h("span", { class: "c2 auto" }, "autopilot") : null,
         h("span", { class: "c2 ok" }, e.merged + "/" + (e.children || []).length + " merged"),
@@ -2498,7 +2689,8 @@ body.modal-open { overflow: hidden; }
     const seq = ++eseq;
     if (edetail && edetail.key === key) edetail.loading = true;
     try {
-      const res = await api("/api/epics/" + encodeURIComponent(r.slug) + "/" + encodeURIComponent(r.id));
+      const mq = machineFilter ? "?machine=" + encodeURIComponent(machineFilter) : "";
+      const res = await api("/api/epics/" + encodeURIComponent(r.slug) + "/" + encodeURIComponent(r.id) + mq);
       if (seq !== eseq || mkey(route().slug, route().id) !== key) return;
       edetail = { key, data: res.ok ? res.body : null, error: res.ok ? null : res.status === 404 ? "No such epic." : "GET epic failed: HTTP " + res.status };
     } catch (e) {
@@ -2612,7 +2804,8 @@ body.modal-open { overflow: hidden; }
     const seq = ++detailSeq;
     if (detail && detail.key === key) detail.loading = true;
     try {
-      const res = await api("/api/missions/" + encodeURIComponent(r.slug) + "/" + encodeURIComponent(r.id));
+      const mq = machineFilter ? "?machine=" + encodeURIComponent(machineFilter) : "";
+      const res = await api("/api/missions/" + encodeURIComponent(r.slug) + "/" + encodeURIComponent(r.id) + mq);
       if (seq !== detailSeq || mkey(route().slug, route().id) !== key) return;
       detail = { key, data: res.ok ? res.body : null, error: res.ok ? null : res.status === 404 ? "No such mission." : "GET mission failed: HTTP " + res.status };
     } catch (e) {
@@ -2725,6 +2918,40 @@ body.modal-open { overflow: hidden; }
       onclick: () => { actCollapsed = !actCollapsed; render(); },
     }, IC.panel(), actCollapsed ? "Show activity" : "Activity");
 
+    let transferCtrl = null;
+    if (state && state.mode === "hub" && !m.terminal) {
+      const others = (Array.isArray(state.machines) ? state.machines : [])
+        .filter((x) => x.status === "online" && x.id !== m.machine_id);
+      if (others.length) {
+        const tsel = h("select", { "aria-label": "Transfer target Mac" },
+          ...others.map((x) => h("option", { value: x.id }, str(x.name || x.id))));
+        const tbtn = h("button", {
+          type: "button",
+          class: "btn sm" + (m.machine_status === "offline" ? " pri" : ""),
+          title: "Transfer mission ownership to another online Mac",
+          onclick: async () => {
+            const toId = tsel.value;
+            if (!toId) return;
+            tbtn.disabled = true;
+            try {
+              const res = await api("/api/missions/" + encodeURIComponent(m.repo_slug) + "/" + encodeURIComponent(m.id) + "/transfer", {
+                method: "POST",
+                body: JSON.stringify({ to_machine_id: toId, from_machine_id: m.machine_id || undefined }),
+              });
+              if (res.ok) {
+                toast("Transferred to " + str((others.find((x) => x.id === toId) || {}).name || toId));
+                load();
+                loadDetail(true);
+              } else {
+                toast("Transfer failed: " + str(res.body && (res.body.message || res.body.error) || res.status), "err");
+              }
+            } finally { tbtn.disabled = false; }
+          },
+        }, "Transfer");
+        transferCtrl = h("span", { class: "m-transfer" }, tsel, tbtn);
+      }
+    }
+
     const topRow = h("div", { class: "m-hero-top" },
       h("a", { class: "m-back", href: "#/missions" }, "← Missions"),
       h("span", { class: "m-sep" }, "/"),
@@ -2750,6 +2977,7 @@ body.modal-open { overflow: hidden; }
           },
         }, "Retry " + str(m.stage)) : null,
         !m.terminal ? autopilotBtn("missions", m.repo_slug, m.id, Boolean(m.autopilot)) : null,
+        transferCtrl,
         actToggle));
 
     const pillCls = m.stage === "done" || m.stage === "ready" ? "ok" : m.stage === "aborted" ? "fail" : m.waiting ? "wait" : "live";
@@ -4150,6 +4378,27 @@ body.modal-open { overflow: hidden; }
     if ($("lm-save-def")) $("lm-save-def").checked = false;
     if (prefill && prefill.ticket) $("lm-ticket").value = prefill.ticket;
     $("launch-modal").hidden = false;
+    const mw = $("lm-machine-wrap");
+    const msel = $("lm-machine");
+    if (mw && msel) {
+      if (state && state.mode === "hub") {
+        mw.hidden = false;
+        const machines = Array.isArray(state.machines) ? state.machines : [];
+        const online = machines.filter((m) => m.status === "online");
+        const preferred = (machineFilter && online.some((m) => m.id === machineFilter)) ? machineFilter : (online[0] ? online[0].id : "");
+        const mopts = [
+          ...machines.map((m) => h("option", {
+            value: m.id,
+            disabled: m.status !== "online",
+            selected: m.id === preferred,
+          }, str(m.name || m.id) + " (" + str(m.status) + " · " + Number(m.active_missions || 0) + " active)")),
+          h("option", { value: "__queue__", selected: !preferred }, "Fleet Queue (auto-dispatch / assign later)"),
+        ];
+        msel.replaceChildren(...mopts);
+      } else {
+        mw.hidden = true;
+      }
+    }
     setTimeout(() => $("lm-ticket").focus(), 20);
     if (!defaultsLoaded) await loadDefaults();
     if (!reposLoaded) {
@@ -4209,9 +4458,15 @@ body.modal-open { overflow: hidden; }
       if (Number.isNaN(d.getTime())) { errEl.textContent = "Invalid start time."; errEl.hidden = false; return; }
       start_at = d.toISOString();
     }
+    const machine_id = state && state.mode === "hub" && $("lm-machine") ? $("lm-machine").value.trim() : "";
+    if (state && state.mode === "hub" && !machine_id) {
+      errEl.textContent = "No online Mac selected."; errEl.hidden = false; return;
+    }
     $("lm-submit").disabled = true;
     try {
-      const r = await api("/api/launch", { method: "POST", body: JSON.stringify({ ticket, prompt, repo, base_branch, start_at, autopilot, mode: launchMode }) });
+      const payload = { ticket, prompt, repo, base_branch, start_at, autopilot, mode: launchMode };
+      if (machine_id) payload.machine_id = machine_id;
+      const r = await api("/api/launch", { method: "POST", body: JSON.stringify(payload) });
       if (!r.ok) { errEl.textContent = str(r.body && r.body.error || ("HTTP " + r.status)); errEl.hidden = false; }
       else {
         const pfx = ticketPrefixOf(ticket);
@@ -4741,10 +4996,73 @@ body.modal-open { overflow: hidden; }
   $("help-close").addEventListener("click", () => { $("help-modal").hidden = true; });
   $("help-modal").addEventListener("click", (e) => { if (e.target === $("help-modal")) $("help-modal").hidden = true; });
 
+  // ---------- Mobile App pairing modal (Hub mode) ----------
+  let mobLastCode = "", mobLastQrJson = "";
+  async function loadMobileDevices() {
+    const listEl = $("mob-devices");
+    if (!listEl) return;
+    listEl.replaceChildren(h("p", { class: "empty", style: "margin:4px 0" }, "Loading devices…"));
+    const r = await api("/api/mobile/devices");
+    if (!r.ok) {
+      listEl.replaceChildren(h("p", { class: "msg err" }, "Failed to load devices: " + str(r.body && r.body.error || r.status)));
+      return;
+    }
+    const devices = (r.body && Array.isArray(r.body.devices)) ? r.body.devices : [];
+    if (!devices.length) {
+      listEl.replaceChildren(h("p", { class: "empty", style: "margin:4px 0" }, "No mobile devices paired yet."));
+      return;
+    }
+    listEl.replaceChildren(...devices.map((d) => h("div", {
+      style: "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid var(--border);border-radius:6px",
+    },
+      h("div", { style: "min-width:0" },
+        h("div", { style: "font-weight:600;font-size:13px" }, str(d.name || d.id), " ",
+          h("span", { class: "pill " + (d.revoked ? "dim" : "ok"), style: "font-size:10px;margin-left:4px" }, d.revoked ? "revoked" : str(d.platform || "device"))),
+        h("div", { style: "font-size:11px;color:var(--muted)" }, "Last seen: " + (d.last_seen ? new Date(d.last_seen).toLocaleString() : "—")),
+      ),
+      d.revoked
+        ? h("span", { style: "font-size:11px;color:var(--muted)" }, "Revoked")
+        : h("button", {
+            type: "button", class: "btn sm",
+            onclick: async () => {
+              const rr = await api("/api/mobile/devices/" + encodeURIComponent(d.id) + "/revoke", { method: "POST" });
+              if (rr.ok) { toast("Revoked " + str(d.name || d.id)); loadMobileDevices(); }
+              else toast("Revoke failed: " + str(rr.body && rr.body.error || rr.status), "err");
+            },
+          }, "Revoke"),
+    )));
+  }
+  async function openMobileModal() {
+    $("mob-err").hidden = true;
+    $("mob-err").textContent = "";
+    $("mobile-modal").hidden = false;
+    await loadMobileDevices();
+  }
+  $("mobile-app-btn").addEventListener("click", openMobileModal);
+  $("mob-close").addEventListener("click", () => { $("mobile-modal").hidden = true; });
+  $("mobile-modal").addEventListener("click", (e) => { if (e.target === $("mobile-modal")) $("mobile-modal").hidden = true; });
+  $("mob-gen").addEventListener("click", async () => {
+    $("mob-err").hidden = true;
+    const r = await api("/api/mobile/pair/start", { method: "POST", body: JSON.stringify({ hub_url: location.origin }) });
+    if (!r.ok || !r.body) {
+      $("mob-err").textContent = "Failed to start pairing: " + str(r.body && r.body.error || r.status);
+      $("mob-err").hidden = false;
+      return;
+    }
+    mobLastCode = str(r.body.code);
+    mobLastQrJson = JSON.stringify(r.body.qr_payload || { hub_url: location.origin, code: mobLastCode }, null, 2);
+    $("mob-code").textContent = mobLastCode;
+    $("mob-qr-json").textContent = mobLastQrJson;
+    $("mob-exp").textContent = r.body.expires_at ? "Expires at " + new Date(r.body.expires_at).toLocaleTimeString() : "Valid for 60s";
+    $("mob-pair-box").hidden = false;
+  });
+  $("mob-copy-code").addEventListener("click", () => { if (mobLastCode) copyText(mobLastCode, "Copied pairing code"); });
+  $("mob-copy-qr").addEventListener("click", () => { if (mobLastQrJson) copyText(mobLastQrJson, "Copied QR payload JSON"); });
+
   let gMode = false;
   document.addEventListener("keydown", (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openCmdK(); return; }
-    if (e.key === "Escape") { $("launch-modal").hidden = true; $("cmdk-modal").hidden = true; $("help-modal").hidden = true; $("term-modal").hidden = true; termPeekHandle = null; closeLinearModal(); closeReader(); return; }
+    if (e.key === "Escape") { $("launch-modal").hidden = true; $("cmdk-modal").hidden = true; $("help-modal").hidden = true; $("mobile-modal").hidden = true; $("term-modal").hidden = true; termPeekHandle = null; closeLinearModal(); closeReader(); return; }
     if (!$("reader-modal").hidden || !$("linear-modal").hidden) {
       if (e.key === "f" || e.key === "F") { e.preventDefault(); toggleReaderFull(); }
       else if (e.key === "+" || e.key === "=") { e.preventDefault(); stepReaderZoom(1); }

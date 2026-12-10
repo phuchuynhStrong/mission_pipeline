@@ -64,9 +64,9 @@ async function writeAtomic(file, obj) {
   }
 }
 
-async function readItem(id) {
+async function readItem(id, dir = itemsDir()) {
   try {
-    return JSON.parse(await fsp.readFile(itemPath(id), 'utf8'));
+    return JSON.parse(await fsp.readFile(path.join(dir, id + '.json'), 'utf8'));
   } catch {
     return null;
   }
@@ -193,17 +193,18 @@ export async function createItem(fields = {}) {
   }
 }
 
-export async function listItems({ status } = {}) {
+export async function listItems({ status, home } = {}) {
+  const dir = home ? path.join(home, 'escalations') : itemsDir();
   let names;
   try {
-    names = await fsp.readdir(itemsDir());
+    names = await fsp.readdir(dir);
   } catch {
     return [];
   }
   const out = [];
   for (const name of names) {
     if (!name.endsWith('.json')) continue;
-    const item = await readItem(name.slice(0, -5));
+    const item = await readItem(name.slice(0, -5), dir);
     if (!item || typeof item !== 'object' || !item.id) continue;
     if (status && item.status !== status) continue;
     out.push(item);
