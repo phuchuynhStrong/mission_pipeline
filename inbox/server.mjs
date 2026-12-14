@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 import { getItem, listItems, claimAnswer, recordDelivery, closeItem, appendDiscuss, recordDiscussDelivery } from './lib/items.mjs';
 import { deliver, deliverDiscuss } from './lib/deliver.mjs';
+import { createDiscussReplyPoller, DEFAULT_DISCUSS_POLL_MS } from './lib/discuss_replies.mjs';
 import { overview, defaultWorkerList, clearNotice, resumeWatchdog } from './lib/overview.mjs';
 import { missionDetail } from './lib/mission.mjs';
 import { epicDetail } from './lib/epic.mjs';
@@ -240,7 +241,8 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
   hubToken = process.env.HUB_TOKEN, bridgeToken: bridgeTokenOpt = process.env.HUB_BRIDGE_TOKEN,
   allowedHosts = process.env.HUB_HOSTS ? process.env.HUB_HOSTS.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean) : null,
   offlineAfterMs = DEFAULT_OFFLINE_AFTER_MS, now = Date.now,
-  deliverRun, workerList = defaultWorkerList,
+  deliverRun, discussReplyRun = null, discussPollMs = Number(process.env.DISCUSS_REPLY_POLL_MS || DEFAULT_DISCUSS_POLL_MS),
+  workerList = defaultWorkerList,
   repoList = defaultRepoList, linearIssue = fetchLinearIssue, linearList = fetchLinearList,
   linearSearch = fetchLinearSearch, terminalFocus = focusTerminal, terminalPeek = peekTerminalScreen,
   worktreeRmRun = defaultWorktreeRmRun, workspacesRoot,
@@ -400,6 +402,17 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
   if (watcher) watcher.on('error', () => {});
 
   const deliverOpts = deliverRun ? { run: deliverRun } : {};
+  const replyRun = discussReplyRun || (deliverRun ? null : undefined);
+  const discussPoller = (!isHub && replyRun !== null && (hasSender || discussReplyRun))
+    ? createDiscussReplyPoller({
+        home,
+        senderHandle: hasSender ? senderHandle.trim() : null,
+        ...(replyRun ? { run: replyRun } : {}),
+        intervalMs: discussPollMs,
+        onUpdated: () => scheduleChange(),
+      })
+    : null;
+  if (discussPoller) discussPoller.start();
 
   async function handleAnswer(id, req, res) {
     const body = await readBody(req);
@@ -456,7 +469,10 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
         result = { ok: false, message_id: null, error: String(err?.message || err) };
       }
     }
-    const item = await recordDiscussDelivery(id, app.message.id, result);
+    const item = await recordDiscussDelivery(id, app.message.id, {
+      ...result,
+      sender_handle: hasSender ? senderHandle.trim() : null,
+    });
     return sendJson(res, 200, { item, message: app.message });
   }
 
@@ -1449,6 +1465,7 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
     if (watcher) watcher.close();
     if (debounce) clearTimeout(debounce);
     if (pushInterval) clearInterval(pushInterval);
+    if (discussPoller) discussPoller.stop();
   });
   const origClose = server.close.bind(server);
   server.close = (cb) => {
@@ -1456,10 +1473,12 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
     clients.clear();
     if (relay) relay.closeAll();
     if (pushInterval) clearInterval(pushInterval);
+    if (discussPoller) discussPoller.stop();
     return origClose(cb);
   };
 
-  return { server, token, bridgeToken, mode, home, recovered, hasSender, pushEnabled };
+  const pollDiscussReplies = () => (discussPoller ? discussPoller.pollOnce() : Promise.resolve({ checked: 0, updatedIds: [], appended: 0 }));
+  return { server, token, bridgeToken, mode, home, recovered, hasSender, pushEnabled, pollDiscussReplies };
 }
 
 // Run directly: node inbox/server.mjs [--mode hub]

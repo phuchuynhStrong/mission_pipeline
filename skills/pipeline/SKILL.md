@@ -782,6 +782,11 @@ and do what it asks, as if the user typed it, then `orca orchestration reply --i
 - **Inbox discussions.** An ask whose subject starts with `Discuss ` and whose body starts with
   `Discuss inbox item: <item id>` is a multi-turn follow-up on an open stop. Do **not** close the
   inbox item, do **not** clear `attention`, and do **not** advance the mission stage.
+  **`orca orchestration reply` alone does NOT reach the inbox card** — it only delivers to the
+  sender terminal's mailbox. You **must** write every substantive answer with
+  `python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py escalate-reply <item id> --role agent ...`
+  (even if you answer directly without spawning a `discuss` worker) so the reply appends to
+  `item.thread`, clears `discussing`, and syncs to the card.
   1. Reply immediately to the ask (`discussing <item id>`) and `handled answer`.
   2. Start or reuse the mission's read-only `discuss` worker (`roles.md "discuss"`, `--keep-open`;
      reuse `discuss.terminal` via `--terminal <handle>` if still live, else spawn fresh in the

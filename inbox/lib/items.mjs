@@ -18,16 +18,16 @@ function pipelineHome() {
   return process.env.PIPELINE_HOME || path.join(os.homedir(), '.claude', 'pipeline');
 }
 
-function itemsDir() {
-  return path.join(pipelineHome(), 'escalations');
+function itemsDir(home = null) {
+  return path.join(home || pipelineHome(), 'escalations');
 }
 
 function validId(id) {
   return typeof id === 'string' && ID_RE.test(id) && !id.includes('..');
 }
 
-function itemPath(id) {
-  return path.join(itemsDir(), id + '.json');
+function itemPath(id, home = null) {
+  return path.join(itemsDir(home), id + '.json');
 }
 
 // ISO 8601 in local time with the UTC offset, e.g. 2026-12-09T11:38:58+07:00.
@@ -75,9 +75,10 @@ async function readItem(id, dir = itemsDir()) {
 // --- locking: in-memory chain per id (same process) + "wx" lock file (other processes).
 const memLocks = new Map();
 
-async function acquireFileLock(id) {
-  const lockFile = path.join(itemsDir(), id + '.lock');
-  await fsp.mkdir(itemsDir(), { recursive: true });
+async function acquireFileLock(id, home = null) {
+  const dir = itemsDir(home);
+  const lockFile = path.join(dir, id + '.lock');
+  await fsp.mkdir(dir, { recursive: true });
   const deadline = Date.now() + LOCK_WAIT_MS;
   for (;;) {
     try {
@@ -130,15 +131,16 @@ async function breakStaleLock(lockFile) {
 }
 
 // Runs fn() while holding both locks. Resolves {locked:false} when the file lock stays busy.
-async function withLock(id, fn) {
-  const prev = memLocks.get(id) || Promise.resolve();
+async function withLock(id, fn, home = null) {
+  const key = (home ? path.resolve(home) + ':' : '') + id;
+  const prev = memLocks.get(key) || Promise.resolve();
   let release;
   const mine = new Promise((r) => { release = r; });
   const chain = prev.then(() => mine);
-  memLocks.set(id, chain);
+  memLocks.set(key, chain);
   await prev;
   try {
-    const lockFile = await acquireFileLock(id);
+    const lockFile = await acquireFileLock(id, home);
     if (!lockFile) return { locked: false };
     try {
       return { locked: true, value: await fn() };
@@ -147,7 +149,7 @@ async function withLock(id, fn) {
     }
   } finally {
     release();
-    if (memLocks.get(id) === chain) memLocks.delete(id);
+    if (memLocks.get(key) === chain) memLocks.delete(key);
   }
 }
 
@@ -283,7 +285,7 @@ export async function appendDiscuss(id, text) {
 }
 
 /** Record delivery outcome for a specific user follow-up message in item.thread. */
-export async function recordDiscussDelivery(id, msgId, { ok, message_id = null, error = null } = {}) {
+export async function recordDiscussDelivery(id, msgId, { ok, message_id = null, error = null, sender_handle = null } = {}) {
   return mutate(id, (item) => {
     const thread = Array.isArray(item.thread) ? item.thread : [];
     const msg = thread.find((m) => m && m.id === msgId);
@@ -291,19 +293,37 @@ export async function recordDiscussDelivery(id, msgId, { ok, message_id = null, 
       msg.status = ok ? 'sent' : 'failed';
       msg.message_id = message_id ?? null;
       msg.error = error ?? null;
+      if (typeof sender_handle === 'string' && sender_handle.trim()) {
+        msg.sender_handle = sender_handle.trim();
+      }
     }
     if (!ok) item.discussing = false;
   });
 }
 
-/** Append an agent (or user) reply directly to an item's thread. */
-export async function appendThreadReply(id, text, role = 'agent') {
-  return mutate(id, (item) => {
+/** Append an agent (or user) reply directly to an item's thread. Deduplicates by message_id when provided. */
+export async function appendThreadReply(id, text, role = 'agent', { message_id = null, in_reply_to = null, home = null } = {}) {
+  if (!validId(id)) throw new Error('item not found: ' + id);
+  const dir = itemsDir(home);
+  const res = await withLock(id, async () => {
+    const item = await readItem(id, dir);
+    if (!item) throw new Error('item not found: ' + id);
     if (!Array.isArray(item.thread)) item.thread = [];
+    if (message_id && item.thread.some((m) => m && m.message_id === message_id)) {
+      return item;
+    }
     const at = isoNow();
-    item.thread.push({ id: 'msg-' + crypto.randomBytes(3).toString('hex'), role, text: String(text), at, status: 'sent' });
+    const entry = { id: 'msg-' + crypto.randomBytes(3).toString('hex'), role, text: String(text), at, status: 'sent' };
+    if (message_id) entry.message_id = message_id;
+    if (in_reply_to) entry.in_reply_to = in_reply_to;
+    item.thread.push(entry);
     if (role === 'agent') item.discussing = false;
-  });
+    item.updated = at;
+    await writeAtomic(itemPath(id, home), item);
+    return item;
+  }, home);
+  if (!res.locked) throw new Error('item is locked: ' + id);
+  return res.value;
 }
 
 // onlyClaimable: refuse unless the item is open or delivery_failed (throws code NOT_CLOSABLE, err.item).
