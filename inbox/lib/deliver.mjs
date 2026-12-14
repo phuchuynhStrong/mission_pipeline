@@ -9,14 +9,17 @@ function orcaCmd() {
   return process.env.ORCA_CLI_COMMAND || 'orca';
 }
 
-export function buildCommand(item, bodyFile) {
+export function buildCommand(item, bodyFile, { from } = {}) {
   const r = item.route || {};
   if (r.kind === 'outside_ask') {
     const label = item.mission?.ticket || item.mission?.id || item.id;
+    const args = ['orchestration', 'send', '--to', 'run:' + r.run_id, '--type', 'question',
+      '--subject', 'Inbox ' + label + ' ' + item.station, '--body-file', bodyFile];
+    if (typeof from === 'string' && from.trim()) args.push('--from', from.trim());
+    args.push('--json');
     return {
       cmd: orcaCmd(),
-      args: ['orchestration', 'send', '--to', 'run:' + r.run_id, '--type', 'question',
-        '--subject', 'Inbox ' + label + ' ' + item.station, '--body-file', bodyFile, '--json'],
+      args,
     };
   }
   if (r.kind === 'worker_reply') {
@@ -81,13 +84,74 @@ function errorText(err) {
   return parts.join(': ');
 }
 
-export async function deliver(item, { run = execFileRunner } = {}) {
+async function readJsonQuiet(file) {
+  try {
+    return JSON.parse(await fsp.readFile(file, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Pick a live Orca terminal handle for `--from` when running headless (e.g., launchd bridge)
+ * without `ORCA_TERMINAL_HANDLE` in the environment. Mirrors `scripts/watchdog.py:pick_sender`.
+ * Returns `null` if `ORCA_TERMINAL_HANDLE` is already set or no live terminal can be found.
+ */
+export async function resolveSenderTerminal({ home, run = execFileRunner } = {}) {
+  if (process.env.ORCA_TERMINAL_HANDLE && process.env.ORCA_TERMINAL_HANDLE.trim()) {
+    return null;
+  }
+  let parsed;
+  try {
+    const out = await run(orcaCmd(), ['terminal', 'list', '--json'], { timeout: 10_000 });
+    const stdout = typeof out === 'string' ? out : String(out?.stdout ?? '');
+    parsed = JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+  const raw = parsed?.result?.terminals;
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+  const connected = raw.filter((t) => t && typeof t.handle === 'string' && t.handle.trim() && t.connected !== false);
+  if (connected.length === 0) return null;
+  const liveHandles = new Set(connected.map((t) => t.handle.trim()));
+  const baseHome = home || process.env.PIPELINE_HOME || path.join(os.homedir(), '.claude', 'pipeline');
+
+  const inboxTerm = await readJsonQuiet(path.join(baseHome, 'inbox-terminal.json'));
+  if (inboxTerm && typeof inboxTerm.terminal === 'string' && liveHandles.has(inboxTerm.terminal.trim())) {
+    return inboxTerm.terminal.trim();
+  }
+
+  const coord = await readJsonQuiet(path.join(baseHome, 'coordinator.json'));
+  const coordHandle = coord && typeof coord.terminal === 'string' ? coord.terminal.trim() : '';
+
+  // Prefer plain shell terminals (no agentIdentity) so we never pick a worker dispatch
+  // bound to a different orchestration run (which fails with dispatch_run_mismatch).
+  const plainShell = connected
+    .filter((t) => t.orphaned !== true && !t.agentIdentity && t.handle.trim() !== coordHandle)
+    .map((t) => t.handle.trim())
+    .sort();
+  if (plainShell.length > 0) return plainShell[0];
+
+  const nonOrphaned = connected
+    .filter((t) => t.orphaned !== true && t.handle.trim() !== coordHandle)
+    .map((t) => t.handle.trim())
+    .sort();
+  if (nonOrphaned.length > 0) return nonOrphaned[0];
+
+  const nonCoord = [...liveHandles].filter((h) => h !== coordHandle).sort();
+  if (nonCoord.length > 0) return nonCoord[0];
+
+  if (coordHandle && liveHandles.has(coordHandle)) return coordHandle;
+  return [...liveHandles].sort()[0] || null;
+}
+
+export async function deliver(item, { run = execFileRunner, from } = {}) {
   let dir;
   try {
     dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'inbox-body-'));
     const bodyFile = path.join(dir, 'body.txt');
     await fsp.writeFile(bodyFile, bodyText(item), 'utf8');
-    const { cmd, args } = buildCommand(item, bodyFile);
+    const { cmd, args } = buildCommand(item, bodyFile, { from });
     let out;
     try {
       // The env is inherited as it is: "send" (outside_ask) takes its sender from
@@ -116,7 +180,7 @@ export async function deliver(item, { run = execFileRunner } = {}) {
 }
 
 /** Send a multi-turn discussion follow-up to the coordinator without closing the escalation item. */
-export async function deliverDiscuss(item, userText, { run = execFileRunner } = {}) {
+export async function deliverDiscuss(item, userText, { run = execFileRunner, from } = {}) {
   const r = item.route || {};
   const runId = r.run_id;
   if (!runId) return { ok: false, message_id: null, error: 'item has no run_id' };
@@ -127,7 +191,9 @@ export async function deliverDiscuss(item, userText, { run = execFileRunner } = 
     const bodyFile = path.join(dir, 'body.txt');
     await fsp.writeFile(bodyFile, discussBody(item, userText), 'utf8');
     const args = ['orchestration', 'send', '--to', 'run:' + runId, '--type', 'question',
-      '--subject', 'Discuss ' + label + ' ' + item.station, '--body-file', bodyFile, '--json'];
+      '--subject', 'Discuss ' + label + ' ' + item.station, '--body-file', bodyFile];
+    if (typeof from === 'string' && from.trim()) args.push('--from', from.trim());
+    args.push('--json');
     let out;
     try {
       out = await run(orcaCmd(), args, { timeout: TIMEOUT_MS });

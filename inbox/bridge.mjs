@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { isValidMachineId, isValidSyncRelPath } from './lib/hub.mjs';
 import { defaultWorkerList, clearNotice, resumeWatchdog } from './lib/overview.mjs';
 import { getItem, listItems, claimAnswer, recordDelivery, closeItem, appendDiscuss, recordDiscussDelivery } from './lib/items.mjs';
-import { deliver, deliverDiscuss } from './lib/deliver.mjs';
+import { deliver, deliverDiscuss, resolveSenderTerminal } from './lib/deliver.mjs';
 import { createSchedule, launchBody, sendOutsideAsk, defaultRepoList } from './lib/schedules.mjs';
 import { missionDetail } from './lib/mission.mjs';
 import { epicDetail } from './lib/epic.mjs';
@@ -213,6 +213,7 @@ export function createBridge({
   repoList = defaultRepoList,
   workerList = defaultWorkerList,
   deliverRun = null,
+  resolveSender = null,
   linearRun = null,
   gitFetchRun = defaultGitFetch,
   checkpointRun = defaultCheckpointRun,
@@ -228,6 +229,19 @@ export function createBridge({
   const resolvedHome = path.resolve(home);
   const deliverOpts = deliverRun ? { run: deliverRun } : {};
   const linearOpts = linearRun ? { run: linearRun } : {};
+
+  async function getDeliverOpts() {
+    if (process.env.ORCA_TERMINAL_HANDLE && process.env.ORCA_TERMINAL_HANDLE.trim()) {
+      return deliverOpts;
+    }
+    if (resolveSender) {
+      const from = await resolveSender();
+      return from ? { ...deliverOpts, from } : deliverOpts;
+    }
+    if (deliverRun) return deliverOpts;
+    const from = await resolveSenderTerminal({ home: resolvedHome });
+    return from ? { ...deliverOpts, from } : deliverOpts;
+  }
   let needsFullSync = true;
   let statusHint = 'online';
   let lastRunIds = [];
@@ -401,7 +415,7 @@ export function createBridge({
           error = claim.reason;
           result = { statusCode: claim.reason === 'not_found' ? 404 : 409, reason: claim.reason, item: await getItem(p.id) };
         } else {
-          const del = await deliver(claim.item, deliverOpts);
+          const del = await deliver(claim.item, await getDeliverOpts());
           const item = await recordDelivery(p.id, del);
           await syncDelta(['escalations/' + p.id + '.json']).catch(() => {});
           ok = true;
@@ -413,7 +427,7 @@ export function createBridge({
           error = app.reason;
           result = { statusCode: app.reason === 'not_found' ? 404 : 409, reason: app.reason, item: app.item || await getItem(p.id) };
         } else {
-          const del = await deliverDiscuss(app.item, p.text, deliverOpts);
+          const del = await deliverDiscuss(app.item, p.text, await getDeliverOpts());
           const item = await recordDiscussDelivery(p.id, app.message.id, del);
           await syncDelta(['escalations/' + p.id + '.json']).catch(() => {});
           ok = true;
@@ -454,7 +468,7 @@ export function createBridge({
               autopilot: p.autopilot === true,
               mode: p.mode || 'normal',
             }),
-            ...deliverOpts,
+            ...(await getDeliverOpts()),
           });
           if (!res.ok) {
             error = res.error || 'launch_failed';
@@ -469,7 +483,7 @@ export function createBridge({
           home: resolvedHome,
           subject: `Autopilot ${flag} ${p.kind} ${p.id}`,
           body: `Set autopilot ${flag} for ${p.kind} ${p.slug}/${p.id}`,
-          ...deliverOpts,
+          ...(await getDeliverOpts()),
         });
         if (!res.ok) error = res.error || 'autopilot_failed';
         else { ok = true; result = { message_id: res.message_id, autopilot: p.autopilot }; }
@@ -479,7 +493,7 @@ export function createBridge({
           home: resolvedHome,
           subject: `Retry ${stage} for ${p.id}`,
           body: `Retry stage ${stage} for mission ${p.slug}/${p.id}.`,
-          ...deliverOpts,
+          ...(await getDeliverOpts()),
         });
         if (!res.ok) error = res.error || 'retry_failed';
         else { ok = true; result = { message_id: res.message_id, stage }; }
@@ -559,7 +573,7 @@ export function createBridge({
             home: resolvedHome,
             subject: `Resume transferred mission ${imported.ticket || id}`,
             body: resumeLines.join('\n'),
-            ...deliverOpts,
+            ...(await getDeliverOpts()),
           });
           await syncDelta(syncedPaths).catch(() => {});
           if (!askRes.ok) {
@@ -897,6 +911,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     log: (msg) => console.log('[' + new Date().toISOString() + '] ' + msg),
   });
   console.log('Starting Mac Bridge "' + bridge.machineId + '" -> ' + hubUrl);
+  if (!process.env.ORCA_TERMINAL_HANDLE || !process.env.ORCA_TERMINAL_HANDLE.trim()) {
+    console.log('Running headless (no ORCA_TERMINAL_HANDLE); will auto-select a live Orca terminal for --from.');
+  }
   await bridge.start();
   process.on('SIGINT', () => { bridge.stop(); process.exit(0); });
   process.on('SIGTERM', () => { bridge.stop(); process.exit(0); });

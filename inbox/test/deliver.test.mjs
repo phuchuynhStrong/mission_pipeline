@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildCommand, bodyText, deliver } from '../lib/deliver.mjs';
+import { buildCommand, bodyText, deliver, deliverDiscuss, resolveSenderTerminal } from '../lib/deliver.mjs';
 
 let savedOrca;
 before(() => {
@@ -147,5 +147,80 @@ test('deliver: both routes inherit the env (ORCA_TERMINAL_HANDLE reaches orca); 
   } finally {
     if (saved === undefined) delete process.env.ORCA_TERMINAL_HANDLE;
     else process.env.ORCA_TERMINAL_HANDLE = saved;
+  }
+});
+
+test('buildCommand / deliver / deliverDiscuss: optional from passes --from for headless sends', async () => {
+  const built = buildCommand(outside, '/tmp/b.txt', { from: 'term_live' });
+  assert.deepEqual(built.args, [
+    'orchestration', 'send', '--to', 'run:run_abc', '--type', 'question',
+    '--subject', 'Inbox WBS-1 review', '--body-file', '/tmp/b.txt', '--from', 'term_live', '--json',
+  ]);
+  const seen = [];
+  const run = async (cmd, args) => {
+    seen.push(args);
+    return { stdout: JSON.stringify({ result: { messageId: 'msg_from' } }) };
+  };
+  assert.equal((await deliver(outside, { run, from: 'term_live' })).ok, true);
+  assert.equal((await deliverDiscuss(outside, 'Need details', { run, from: 'term_live' })).ok, true);
+  assert.equal(seen[0][seen[0].indexOf('--from') + 1], 'term_live');
+  assert.equal(seen[1][seen[1].indexOf('--from') + 1], 'term_live');
+});
+
+test('resolveSenderTerminal: prefers inbox-terminal.json, else non-orphaned non-coordinator, else coordinator; skipped when ORCA_TERMINAL_HANDLE is set', async () => {
+  const saved = process.env.ORCA_TERMINAL_HANDLE;
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'resolve-sender-'));
+  try {
+    fs.writeFileSync(path.join(home, 'coordinator.json'), JSON.stringify({ terminal: 'term_coord' }));
+    fs.writeFileSync(path.join(home, 'inbox-terminal.json'), JSON.stringify({ terminal: 'term_inbox' }));
+
+    const listRun = (terminals) => async () => ({ stdout: JSON.stringify({ ok: true, result: { terminals } }) });
+
+    // When ORCA_TERMINAL_HANDLE is set, returns null without calling orca
+    process.env.ORCA_TERMINAL_HANDLE = 'term_env';
+    let called = 0;
+    assert.equal(await resolveSenderTerminal({ home, run: async () => { called++; return '{}'; } }), null);
+    assert.equal(called, 0);
+
+    // Headless: prefers live inbox-terminal.json
+    delete process.env.ORCA_TERMINAL_HANDLE;
+    assert.equal(
+      await resolveSenderTerminal({
+        home,
+        run: listRun([
+          { handle: 'term_coord', connected: true, orphaned: false },
+          { handle: 'term_other', connected: true, orphaned: false },
+          { handle: 'term_inbox', connected: true, orphaned: false },
+        ]),
+      }),
+      'term_inbox',
+    );
+
+    // Headless: if inbox-terminal is gone, prefers plain shell (no agentIdentity) over agent workers
+    assert.equal(
+      await resolveSenderTerminal({
+        home,
+        run: listRun([
+          { handle: 'term_coord', connected: true, orphaned: false, agentIdentity: 'claude' },
+          { handle: 'term_a_codex', connected: true, orphaned: false, agentIdentity: 'codex' },
+          { handle: 'term_b_orphan', connected: true, orphaned: true },
+          { handle: 'term_c_shell', connected: true, orphaned: false },
+        ]),
+      }),
+      'term_c_shell',
+    );
+
+    // Headless: if only coordinator terminal is live, falls back to coordinator
+    assert.equal(
+      await resolveSenderTerminal({
+        home,
+        run: listRun([{ handle: 'term_coord', connected: true, orphaned: false }]),
+      }),
+      'term_coord',
+    );
+  } finally {
+    if (saved === undefined) delete process.env.ORCA_TERMINAL_HANDLE;
+    else process.env.ORCA_TERMINAL_HANDLE = saved;
+    fs.rmSync(home, { recursive: true, force: true });
   }
 });

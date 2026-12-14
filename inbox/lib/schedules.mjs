@@ -318,7 +318,7 @@ export async function readSharedRun(home = defaultHome()) {
   return rid;
 }
 
-export async function sendOutsideAsk({ home = defaultHome(), subject, body, run = execFileRunner }) {
+export async function sendOutsideAsk({ home = defaultHome(), subject, body, run = execFileRunner, from } = {}) {
   const runId = await readSharedRun(home);
   if (!runId) return { ok: false, message_id: null, error: 'coordinator.json has no run_id' };
   let dir;
@@ -327,7 +327,9 @@ export async function sendOutsideAsk({ home = defaultHome(), subject, body, run 
     const bodyFile = path.join(dir, 'body.txt');
     await fsp.writeFile(bodyFile, body, 'utf8');
     const args = ['orchestration', 'send', '--to', 'run:' + runId, '--type', 'question',
-      '--subject', subject, '--body-file', bodyFile, '--json'];
+      '--subject', subject, '--body-file', bodyFile];
+    if (typeof from === 'string' && from.trim()) args.push('--from', from.trim());
+    args.push('--json');
     let out;
     try {
       out = await run(orcaCmd(), args, { timeout: SEND_TIMEOUT_MS });
