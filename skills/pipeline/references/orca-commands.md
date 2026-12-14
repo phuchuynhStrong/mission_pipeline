@@ -21,7 +21,14 @@ python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py note show                 # pe
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py handled open              # started, not answered -> Recovery
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py heartbeat --terminal $ORCA_TERMINAL_HANDLE   # Binding step 8, then one wake (below)
 # every worker-start below also carries --run <shared>; record result.dispatchId with dispatches+=
-python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py metrics add <slug> <id> --merged-at <mergedAt> --merge-sha <oid> --pr-created-at <createdAt>   # Finish step 5, merged PRs only; same merge again = same id
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py metrics add <slug> <id> --merged-at <mergedAt> --merge-sha <oid> --pr-created-at <createdAt>   # Finish step 5, merged PRs only; same merge again = same id; carries precheck_method + precheck
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py metrics set <line id> precheck.qa_escapes=<n>   # bugs QA found after the merge that the precheck missed (or the Health page box)
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py metrics precheck-compare [--surface all|field|web|both] [--kind all|bug|feature] [--json]   # autogate vs wb-ai-check side by side
+# precheck A/B (SKILL.md 8b): pick before the precheck worker, metrics on its worker_done
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py precheck-pick <slug> <id>   # -> autogate | wb-ai-check (round-robin, precheck_rr in coordinator.json); same mission = same word
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py precheck-pick <slug> <id> --method wb-ai-check   # force one; the cursor does not move
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py precheck-metrics <slug> <id> --from <report folder>/precheck.json --duration-sec <sec>   # or autogate.json; [--surface field|web|both] [--kind bug|feature]; exit 3 = no mission or bad JSON
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py count <slug> <id> fix_precheck   # precheck Fix -> Back to build (fix_rounds_triggered)
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py lane <slug> <id> start --dispatch <dispatchId> --role <role> --name '<name>'   # after every dispatches+= (SKILL.md "Every worker gets a lane"); exit 3 = already recorded
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py lane <slug> <id> end --dispatch <dispatchId> --outcome failed   # worker stopped without worker_done, or stopped/replaced by you; settled+= ends the others
 

@@ -1157,6 +1157,23 @@ button.m-qchip:hover { border-color: var(--border-bright); transform: translateY
 .ev2 b { font-size: 15px; text-align: right; font-variant-numeric: tabular-nums; color: var(--ok); }
 .ev2 svg polyline { fill: none; stroke: var(--ok); stroke-width: 1.8; }
 .lines td, .lines th { white-space: nowrap; padding: 6px 7px; }
+.lines td input.qa-esc { width: 56px; font: 12px var(--mono); background: var(--bg); color: var(--text); border: 1px solid var(--border-bright); border-radius: var(--r1); padding: 2px 5px; }
+.pc-cell { display: inline-flex; align-items: center; gap: 5px; }
+.pc-cell small { color: var(--text-dim); font: 11px var(--mono); }
+
+/* Precheck A/B panel */
+.pab { margin: 0 20px 16px; }
+.pab-head { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.pab-head .label { margin: 0; }
+.pab-fl { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+.pab-fl .filters { padding: 0; }
+.pab-fl .fl-name { font: 600 10.5px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--text-dim); margin-right: 2px; }
+.pab-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+@media (max-width: 760px) { .pab-cards { grid-template-columns: minmax(0, 1fr); } }
+.pab-cards .metric .mv { font-size: 22px; }
+.pab table td.num, .pab table th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.pab table td.lead { color: var(--ok); font-weight: 700; }
+.pab table td small { display: block; color: var(--text-dim); font: 11px var(--mono); font-weight: 400; }
 .lines td select { font: inherit; font-size: 12px; background: var(--bg); color: var(--text); border: 1px solid var(--border-bright); border-radius: var(--r1); padding: 2px 5px; }
 
 .apb { margin: 4px 20px 14px; border: 1px solid var(--border); border-radius: var(--r2); background: var(--surface); padding: 14px 16px; max-width: 920px; box-shadow: var(--shadow-sm); }
@@ -1703,6 +1720,16 @@ body.modal-open { overflow: hidden; }
   <header class="vhead"><h1 id="h-health">Factory health</h1><span class="pill dim" id="hwin"></span><span class="pill" id="henough" hidden></span></header>
   <p class="banner" id="herr" hidden></p>
   <div class="strip" id="strip"></div>
+  <section class="panel pab" id="pab-wrap" aria-labelledby="pab-title">
+    <div class="pab-head">
+      <p class="label" id="pab-title">Precheck A/B · autogate vs wb-ai-check · all merges</p>
+      <div class="pab-fl">
+        <span class="fl-name">Surface</span><div class="filters" id="pab-surface" role="tablist" aria-label="Surface filter"></div>
+        <span class="fl-name">Kind</span><div class="filters" id="pab-kind" role="tablist" aria-label="Kind filter"></div>
+      </div>
+    </div>
+    <div id="pab"></div>
+  </section>
   <div class="hgrid">
     <div>
       <div class="panel"><p class="label">Gate blocks (last 30d)</p><div id="gblocks"></div></div>
@@ -3617,6 +3644,7 @@ body.modal-open { overflow: hidden; }
   // ---------- health and improve ----------
   let hdata = null, pdata = null, pfilter = "needs_review", hseq = 0;
   const pnotes = new Map(), revertOpen = new Set();
+  let pabSurface = "all", pabKind = "all";
   const pdiffCache = new Map(); // proposal id -> {loading, html, text, error}
   async function loadProposalDiff(p) {
     if (!p.diff_path || pdiffCache.has(p.id)) return;
@@ -3660,7 +3688,7 @@ body.modal-open { overflow: hidden; }
         h("div", { class: "pacts" }, h("a", { href: diffUrl, target: "_blank", rel: "noopener noreferrer" }, "Raw ↗"))),
       h("div", { class: "diff-pre" }, lines));
   }
-  const FIELD_NAME = { "risk.phuc": "Your risk level", "validate.phuc_verdict": "Validate verdict" };
+  const FIELD_NAME = { "risk.phuc": "Your risk level", "validate.phuc_verdict": "Validate verdict", "precheck.qa_escapes": "QA escapes" };
 
   async function loadPhase2() {
     const v = route().view;
@@ -3706,9 +3734,94 @@ body.modal-open { overflow: hidden; }
     sel.addEventListener("change", () => setField(l.id, field, sel.value || null));
     return sel;
   }
+  const PAB_METHODS = ["autogate", "wb-ai-check"];
+  const gateChipCls = (g) => { const w = String(g || "").toUpperCase(); return w === "GREEN" || w === "SKIPPED" ? "ok" : w === "RED" ? "err" : w ? "warn" : ""; };
+  const secText = (s) => (typeof s === "number" && Number.isFinite(s) ? dur(s * 1000) : "—");
+  function precheckCell(l) {
+    const p = l.precheck && typeof l.precheck === "object" ? l.precheck : {};
+    if (!l.precheck_method && !l.precheck_gate) return "—";
+    const bits = [];
+    if (typeof p.duration_sec === "number") bits.push(secText(p.duration_sec));
+    if (typeof p.bugs_found === "number") bits.push(p.bugs_found + (p.bugs_found === 1 ? " bug" : " bugs"));
+    return h("span", { class: "pc-cell" },
+      l.precheck_method ? h("span", { class: "chip " + (l.precheck_method === "wb-ai-check" ? "auto" : "acc") }, str(l.precheck_method)) : null,
+      l.precheck_gate ? h("span", { class: "chip " + gateChipCls(l.precheck_gate) }, str(l.precheck_gate)) : null,
+      bits.length ? h("small", {}, bits.join(" · ")) : null);
+  }
+  function qaEscapesInput(l) {
+    const cur = l.precheck && typeof l.precheck === "object" ? l.precheck.qa_escapes : null;
+    const inp = h("input", { type: "number", min: "0", step: "1", class: "qa-esc", placeholder: "—", value: typeof cur === "number" ? String(cur) : "",
+      "aria-label": FIELD_NAME["precheck.qa_escapes"] + " for " + str(l.mission && (l.mission.ticket || l.mission.id)),
+      title: "Bugs QA found after the merge that the precheck missed" });
+    inp.addEventListener("change", () => {
+      const raw = inp.value.trim();
+      const v = raw === "" ? null : Number(raw);
+      if (v !== null && (!Number.isInteger(v) || v < 0)) { toast("QA escapes must be a whole number, 0 or more", "err"); inp.value = typeof cur === "number" ? String(cur) : ""; return; }
+      if (v === (typeof cur === "number" ? cur : null)) return;
+      inp.blur();
+      setField(l.id, "precheck.qa_escapes", v);
+    });
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") inp.blur(); });
+    return inp;
+  }
+  function pabPills(id, cur, opts, set) {
+    $(id).replaceChildren(...opts.map(([k, label]) => {
+      const b = h("button", { type: "button", role: "tab", "aria-selected": String(cur === k), class: cur === k ? "on" : "" }, label);
+      b.addEventListener("click", () => { set(k); renderPrecheckAb(); });
+      return b;
+    }));
+  }
+  function renderPrecheckAb() {
+    pabPills("pab-surface", pabSurface, [["all", "All"], ["field", "Field"], ["web", "Web"], ["both", "Both"]], (k) => { pabSurface = k; });
+    pabPills("pab-kind", pabKind, [["all", "All"], ["bug", "Bug"], ["feature", "Feature"]], (k) => { pabKind = k; });
+    const ab = hdata && hdata.precheck_ab;
+    if (!ab || !ab.by_filter) { $("pab").replaceChildren(h("p", { class: "empty" }, "No precheck A/B data from the server.")); return; }
+    const ms = ab.by_filter[pabSurface + "|" + pabKind] || {};
+    const A = ms[PAB_METHODS[0]] || { runs: 0 }, B = ms[PAB_METHODS[1]] || { runs: 0 };
+    if (!A.runs && !B.runs) {
+      $("pab").replaceChildren(h("p", { class: "empty" }, (ab.rows || []).length
+        ? "No precheck runs match this filter."
+        : "No precheck runs with a method yet. Lines get one after state.py precheck-pick and precheck-metrics."));
+      return;
+    }
+    const pct = (v) => (v == null ? "—" : v + "%");
+    const n = (v) => (v == null ? "—" : String(v));
+    const phases = (m) => { const p = m.median_phase_sec || {}; return "setup " + secText(p.setup_build) + " · unit " + secText(p.unit_tdd) + " · walk " + secText(p.e2e_walk) + " · report " + secText(p.report); };
+    // [label, value text A, value text B, number A, number B, better: "hi" | "lo" | null, sub-line A, sub-line B]
+    const R = [
+      ["Runs", n(A.runs), n(B.runs), null, null, null],
+      ["Median time", secText(A.median_duration_sec), secText(B.median_duration_sec), A.median_duration_sec, B.median_duration_sec, "lo", phases(A), phases(B)],
+      ["Bugs found", n(A.bugs_found), n(B.bugs_found), A.bugs_found, B.bugs_found, "hi", "avg " + n(A.avg_bugs_per_run) + " / run", "avg " + n(B.avg_bugs_per_run) + " / run"],
+      ["Bugs / hour", n(A.bugs_per_hour), n(B.bugs_per_hour), A.bugs_per_hour, B.bugs_per_hour, "hi"],
+      ["UI defects", n(A.ui_defects_found), n(B.ui_defects_found), A.ui_defects_found, B.ui_defects_found, "hi"],
+      ["Coverage (median)", pct(A.median_coverage_pct), pct(B.median_coverage_pct), A.median_coverage_pct, B.median_coverage_pct, "hi"],
+      ["Blocked rate", pct(A.blocked_rate), pct(B.blocked_rate), A.blocked_rate, B.blocked_rate, "lo"],
+      ["False positives", n(A.false_positives), n(B.false_positives), A.false_positives, B.false_positives, "lo"],
+      ["QA escapes", n(A.qa_escapes), n(B.qa_escapes), A.qa_escapes, B.qa_escapes, "lo"],
+      ["GREEN / RED / BLOCKED", pct(A.green_rate) + " / " + pct(A.red_rate) + " / " + pct(A.blocked_rate), pct(B.green_rate) + " / " + pct(B.red_rate) + " / " + pct(B.blocked_rate), null, null, null],
+      ["Human interrupts", pct(A.human_interrupt_rate), pct(B.human_interrupt_rate), A.human_interrupt_rate, B.human_interrupt_rate, "lo"],
+    ];
+    const lead = (a, b, better, side) => {
+      if (better == null || typeof a !== "number" || typeof b !== "number" || a === b || !A.runs || !B.runs) return "";
+      const aWins = better === "hi" ? a > b : a < b;
+      return (side === 0 ? aWins : !aWins) ? " lead" : "";
+    };
+    const card = (name, m) => h("div", { class: "metric" },
+      h("div", { class: "ml" }, h("span", { class: "chip " + (name === "wb-ai-check" ? "auto" : "acc") }, name)),
+      h("div", { class: "mv" }, m.bugs_per_hour == null ? "—" : String(m.bugs_per_hour), h("small", {}, "bugs / h")),
+      h("div", { class: "md" }, m.runs + (m.runs === 1 ? " run" : " runs") + " · median " + secText(m.median_duration_sec) + " · coverage " + pct(m.median_coverage_pct) + " · QA escapes " + n(m.qa_escapes)));
+    $("pab").replaceChildren(
+      h("div", { class: "pab-cards" }, card(PAB_METHODS[0], A), card(PAB_METHODS[1], B)),
+      h("div", { class: "tw" }, h("table", {},
+        h("thead", {}, h("tr", {}, h("th", {}, "Metric"), ...PAB_METHODS.map((m) => h("th", { class: "num" }, m)))),
+        h("tbody", {}, R.map((r) => h("tr", {},
+          h("td", {}, r[0]),
+          h("td", { class: "num" + lead(r[3], r[4], r[5], 0) }, r[1], r[6] ? h("small", {}, r[6]) : null),
+          h("td", { class: "num" + lead(r[3], r[4], r[5], 1) }, r[2], r[7] ? h("small", {}, r[7]) : null)))))));
+  }
   function renderHealth() {
     const ae = document.activeElement;
-    if (revertOpen.size && ae && ae.tagName === "INPUT" && ae.closest("#loglines")) return;
+    if (ae && ae.tagName === "INPUT" && ae.closest("#loglines") && (revertOpen.size || ae.classList.contains("qa-esc"))) return;
     if (!hdata) { $("strip").replaceChildren(h("p", { class: "empty" }, "Loading…")); return; }
     const sm = hdata.summary || {};
     $("hwin").textContent = "last " + sm.window_days + " days · " + sm.n + (sm.n === 1 ? " merge" : " merges");
@@ -3719,6 +3832,8 @@ body.modal-open { overflow: hidden; }
       h("div", { class: "mv" }, x.value == null ? "—" : compact(x.value), x.value == null ? null : h("small", {}, str(x.unit))),
       h("div", { class: "md" }, str(x.detail)),
       spark(x.series, 150, 30))));
+
+    renderPrecheckAb();
 
     // Gate blocks breakdown
     const gb = hdata.gate_blocks || { total: 0, by_gate: [], recent: [] };
@@ -3753,7 +3868,7 @@ body.modal-open { overflow: hidden; }
     const mt = (l) => { const v = Date.parse(l.merged_at || l.at); return Number.isFinite(v) ? v : 0; };
     const lines = [...(hdata.lines || [])].sort((a, b) => mt(b) - mt(a));
     $("loglines").replaceChildren(lines.length
-      ? h("div", { class: "tw lines" }, h("table", {}, h("thead", {}, h("tr", {}, ["Mission", "Merged", "Open→merge", "Fixes", "Greptile", "Precheck", "Page", "Agent risk", "Your risk", "Validate", "Reverted"].map((c) => h("th", {}, c)))),
+      ? h("div", { class: "tw lines" }, h("table", {}, h("thead", {}, h("tr", {}, ["Mission", "Merged", "Open→merge", "Fixes", "Greptile", "Precheck", "QA escapes", "Page", "Agent risk", "Your risk", "Validate", "Reverted"].map((c) => h("th", {}, c)))),
           h("tbody", {}, lines.map((l) => {
             let rv;
             if (revertOpen.has(l.id)) {
@@ -3774,7 +3889,8 @@ body.modal-open { overflow: hidden; }
               h("td", { class: "num" }, typeof l.pr_open_to_merge_min === "number" ? dur(l.pr_open_to_merge_min * 60000) : "—"),
               h("td", { class: "num" }, String(l.review_fix_rounds ?? "—")),
               h("td", {}, str(l.greptile) || "—"),
-              h("td", {}, str(l.precheck_gate) || "—"),
+              h("td", {}, precheckCell(l)),
+              h("td", {}, qaEscapesInput(l)),
               h("td", {}, str(l.handoff_score) || "—"),
               h("td", {}, str(l.risk && l.risk.agent) || "—"),
               h("td", {}, selectFor(l, "risk.phuc", ["Low", "Medium", "High"])),

@@ -23,7 +23,11 @@
                     [--msg-id M --from-handle H]    # one inbox item in ROOT/escalations/ -> prints its id
   state.py lane <slug> <id> start --role R --name N [--dispatch D]   # one agent bar on the inbox timeline
   state.py metrics add <slug> <id> --merged-at ISO --merge-sha SHA [--pr-created-at ISO]   # one line in metrics.jsonl
-  state.py metrics set <line id> risk.phuc=Medium validate.phuc_verdict=right reverted='{"at":..}' | list
+  state.py metrics set <line id> risk.phuc=Medium validate.phuc_verdict=right reverted='{"at":..}' precheck.qa_escapes=1 | list
+  state.py metrics precheck-compare [--surface all|field|web|both] [--kind all|bug|feature] [--json]   # autogate vs wb-ai-check
+  state.py precheck-pick <slug> <id> [--method autogate|wb-ai-check]   # round-robin precheck method; prints it
+  state.py precheck-metrics <slug> <id> --from <precheck.json|autogate.json> [--duration-sec N] [--surface field|web|both]
+                    [--kind bug|feature]       # normalized A/B metrics -> stages.precheck.metrics
   state.py proposal add --title T --why W [--evidence E]... [--target PATH] [--diff PATH] | decide <id> approved|rejected [--note N] | list
   state.py lane <slug> <id> end (--dispatch D | --role R --name N) [--outcome succeeded|failed]
   state.py epic new <slug> <eid> --run-id R --children a,b [--ticket T --title S --repo P --base-branch B]
@@ -182,7 +186,8 @@ def cmd_new(a):
             "verify": {"status": "skipped", "worker": "", "path": "", "verdict": "", "rounds": 0},
             "pr": {"status": "pending", "number": 0, "url": "", "greptile": "", "worker": ""},
             # after Greptile (SKILL.md 8b) and after the merge: dev precheck, owner page + risk gate, QA draft
-            "precheck": {"status": "pending", "worker": "", "path": "", "gate": "", "post": ""},
+            # method: autogate | wb-ai-check (precheck-pick); metrics: precheck-metrics (A/B compare)
+            "precheck": {"status": "pending", "method": "", "worker": "", "path": "", "gate": "", "post": "", "metrics": {}},
             "ui_review": {"status": "pending", "worker": "", "path": "", "verdict": ""},
             "handoff": {"status": "pending", "worker": "", "path": "", "risk": "", "score": ""},
             "qa": {"status": "pending", "worker": "", "path": ""},
@@ -987,6 +992,7 @@ METRIC_FIELDS = {
     "validate.phuc_verdict": ("right", "wrong", None),
     "reverted": "object",   # {"at", "sha", "note"} or null
     "tokens": "int",
+    "precheck.qa_escapes": "int",  # bugs QA found after the merge that the precheck missed
 }
 
 
@@ -1095,6 +1101,8 @@ def cmd_metrics(a):
                      "phuc": None},
             "handoff_score": (st.get("handoff") or {}).get("score") or None,
             "precheck_gate": (st.get("precheck") or {}).get("gate") or None,
+            "precheck_method": (st.get("precheck") or {}).get("method") or None,
+            "precheck": precheck_line_metrics(st.get("precheck") or {}, counters),
             "reverted": None, "tokens": None,
             "trace": {"mission_file": path_of(a.slug, a.id), "files_dir": files_dir if os.path.isdir(files_dir) else None},
         }
@@ -1119,9 +1127,254 @@ def cmd_metrics(a):
         for r in rows:
             append_text(METRICS, json.dumps(r))
         print(len(rows))
+    elif a.action == "precheck-compare":
+        out = precheck_compare(list(read_metrics().values()), a.surface, a.kind)
+        if a.json:
+            print(json.dumps(out, indent=2))
+        else:
+            print(precheck_compare_text(out))
     else:
         for line in read_metrics().values():
             print(json.dumps(line))
+
+
+# ---------- precheck A/B (autogate vs wb-ai-check): round-robin pick, normalized metrics, compare ----------
+PRECHECK_METHODS = ["autogate", "wb-ai-check"]
+PRECHECK_SURFACES = ["field", "web", "both"]
+PRECHECK_PHASES = ["setup_build", "unit_tdd", "e2e_walk", "report"]
+PRECHECK_METRIC_KEYS = ["method", "surface", "kind", "duration_sec", "phase_sec", "cases_planned", "cases_run", "cases_passed",
+                        "cases_failed", "cases_blocked", "cases_not_covered", "expecteds_covered_pct", "platforms",
+                        "defect_patterns_checked", "ui_audit_suspects", "bugs_found", "ui_defects_found", "false_positives",
+                        "blocked_reason", "fix_rounds_triggered", "qa_escapes"]
+NOT_RUN = ("not-run", "not_run", "notrun", "skipped", "not-covered", "not_covered")
+
+
+def cmd_precheck_pick(a):
+    try:
+        m = load(a.slug, a.id)
+    except (OSError, ValueError):
+        print(f"refused: no readable mission {path_of(a.slug, a.id)}", file=sys.stderr)
+        sys.exit(3)
+    pre = m.setdefault("stages", {}).setdefault("precheck", {})
+    if not isinstance(pre, dict):
+        pre = m["stages"]["precheck"] = {}
+    have = pre.get("method")
+    if have in PRECHECK_METHODS and (not a.method or a.method == have):
+        print(have)  # already picked: the same answer, the cursor does not move
+        return
+    if a.method:
+        chosen = a.method  # forced: the round-robin cursor does not move
+    else:
+        coord = read_coord()
+        coord = dict(coord) if isinstance(coord, dict) else {}
+        last = coord.get("precheck_rr")
+        chosen = "autogate" if last not in PRECHECK_METHODS else PRECHECK_METHODS[1 - PRECHECK_METHODS.index(last)]
+        coord["precheck_rr"] = chosen
+        write_json(COORD, coord)
+    pre["method"] = chosen
+    m.setdefault("events", []).append({"at": now(), "text": f"precheck method: {chosen}"})
+    save(a.slug, a.id, m)
+    print(chosen)
+
+
+def _first(doc, *keys):
+    for k in keys:
+        if isinstance(doc, dict) and doc.get(k) is not None:
+            return doc.get(k)
+    return None
+
+
+def _count(v):
+    """A list counts its items; a non-negative int is taken as it is; anything else is None (unknown)."""
+    if isinstance(v, list):
+        return len(v)
+    if isinstance(v, int) and not isinstance(v, bool) and v >= 0:
+        return v
+    return None
+
+
+def _num(v):
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 else None
+
+
+def _word(v):
+    return str(v).strip().lower() if isinstance(v, str) else ""
+
+
+def normalize_precheck(doc, method=None, surface=None, kind=None, duration_sec=None):
+    """precheck.json (schema precheck/v1, wb-ai-check) or autogate.json -> the PRECHECK_METRIC_KEYS dict.
+    Both use cases[] with result passed|failed|blocked|not-run and an optional class (bug-app|test-drift|data|flaky)."""
+    doc = doc if isinstance(doc, dict) else {}
+    cases = [c for c in (doc.get("cases") or []) if isinstance(c, dict)]
+    res = [_word(c.get("result")) for c in cases]
+    failed = [c for c, r in zip(cases, res) if r in ("failed", "fail")]
+    passed = sum(1 for r in res if r in ("passed", "pass"))
+    blocked = sum(1 for r in res if r == "blocked")
+    not_run = sum(1 for r in res if r in NOT_RUN)
+    exps = [e for e in (doc.get("expecteds") or []) if isinstance(e, dict)]
+    pct = _num(_first(doc, "expecteds_covered_pct", "expectedsCoveredPct"))
+    if pct is None and exps:
+        linked = {c.get("expectedId") for c in cases if c.get("expectedId")}
+        covered = sum(1 for e in exps if e.get("cases") or e.get("id") in linked)
+        pct = round(100 * covered / len(exps), 1)
+    plats = _first(doc, "platforms")
+    if not isinstance(plats, list):
+        plats = sorted({_word(c.get("surface")) for c in cases} - {"", "unit", "api"})
+    surfaces = {_word(c.get("surface")) for c in cases}
+    if surface is None:
+        surface = _first(doc, "surface")
+        if surface not in PRECHECK_SURFACES:
+            field_, web_ = bool(surfaces & {"flutter", "ios", "android", "field"}), "web" in surfaces
+            surface = "both" if field_ and web_ else "field" if field_ else "web" if web_ else None
+    phases = _first(doc, "phase_sec", "phaseSec")
+    phases = phases if isinstance(phases, dict) else {}
+    gate = _word(doc.get("gate"))
+    reasons = doc.get("gateReasons") or doc.get("gate_reasons") or []
+    blocked_reason = _first(doc, "blocked_reason", "blockedReason")
+    if blocked_reason is None and gate == "blocked" and isinstance(reasons, list) and reasons:
+        r0 = reasons[0]
+        blocked_reason = r0 if isinstance(r0, str) else json.dumps(r0)
+    ui_def = _count(_first(doc, "ui_defects_found", "uiDefectsFound", "uiDefects", "ui_defects"))
+    return {
+        "method": method or _first(doc, "method") or ("wb-ai-check" if doc.get("schema") == "precheck/v1" else "autogate"),
+        "surface": surface,
+        "kind": kind if kind in ("bug", "feature") else (_first(doc, "kind") if _first(doc, "kind") in ("bug", "feature") else None),
+        "duration_sec": _num(duration_sec) if duration_sec is not None else _num(_first(doc, "duration_sec", "durationSec")),
+        "phase_sec": {p: _num(phases.get(p)) for p in PRECHECK_PHASES},
+        "cases_planned": len(cases),
+        "cases_run": passed + len(failed),
+        "cases_passed": passed,
+        "cases_failed": len(failed),
+        "cases_blocked": blocked,
+        "cases_not_covered": not_run,
+        "expecteds_covered_pct": pct,
+        "platforms": [str(p) for p in plats],
+        "defect_patterns_checked": _count(_first(doc, "defect_patterns_checked", "defectPatternsChecked")),
+        "ui_audit_suspects": _count(_first(doc, "ui_audit_suspects", "uiAuditSuspects")),
+        "bugs_found": sum(1 for c in failed if _word(c.get("class")) == "bug-app"),
+        "ui_defects_found": ui_def,
+        "false_positives": sum(1 for c in failed if _word(c.get("class")) in ("test-drift", "flaky")),
+        "blocked_reason": blocked_reason if isinstance(blocked_reason, str) and blocked_reason else None,
+        "fix_rounds_triggered": None,
+        "qa_escapes": None,
+    }
+
+
+def precheck_line_metrics(pre, counters):
+    """The precheck dict of a metrics line: stored metrics (all keys present), fix rounds from counters, no QA escapes yet."""
+    stored = pre.get("metrics") if isinstance(pre.get("metrics"), dict) else {}
+    out = {k: stored.get(k) for k in PRECHECK_METRIC_KEYS}
+    out["phase_sec"] = stored.get("phase_sec") if isinstance(stored.get("phase_sec"), dict) else {p: None for p in PRECHECK_PHASES}
+    out["platforms"] = stored.get("platforms") if isinstance(stored.get("platforms"), list) else []
+    out["method"] = pre.get("method") or stored.get("method") or None
+    out["fix_rounds_triggered"] = int(counters.get("fix_precheck") or 0)
+    out["qa_escapes"] = None
+    return out
+
+
+def cmd_precheck_metrics(a):
+    try:
+        m = load(a.slug, a.id)
+    except (OSError, ValueError):
+        print(f"refused: no readable mission {path_of(a.slug, a.id)}", file=sys.stderr)
+        sys.exit(3)
+    try:
+        with open(a.src) as f:
+            doc = json.load(f)
+    except (OSError, ValueError) as e:
+        print(f"refused: cannot read {a.src}: {e}", file=sys.stderr)
+        sys.exit(3)
+    pre = m.setdefault("stages", {}).setdefault("precheck", {})
+    kind = a.kind or (m.get("kind") if m.get("kind") in ("bug", "feature") else None)
+    met = normalize_precheck(doc, pre.get("method") or None, a.surface, kind, a.duration_sec)
+    met["fix_rounds_triggered"] = int((m.get("counters") or {}).get("fix_precheck") or 0)
+    pre["metrics"] = met
+    if not pre.get("method"):
+        pre["method"] = met["method"]
+    m.setdefault("events", []).append({"at": now(), "text": f"precheck metrics ({met['method']}): {met['cases_run']} run, "
+                                                           f"{met['bugs_found']} bugs"})
+    save(a.slug, a.id, m)
+    print(json.dumps(met))
+
+
+def _median(xs):
+    xs = sorted(xs)
+    if not xs:
+        return None
+    n = len(xs) // 2
+    return xs[n] if len(xs) % 2 else (xs[n - 1] + xs[n]) / 2
+
+
+def _r1(v):
+    return None if v is None else round(v, 1)
+
+
+def precheck_method_summary(lines):
+    """Same numbers as inbox/lib/health.mjs methodSummary."""
+    pcs = [l.get("precheck") if isinstance(l.get("precheck"), dict) else {} for l in lines]
+    vals = lambda key: [_num(p.get(key)) for p in pcs if _num(p.get(key)) is not None]
+    gates = [_word(l.get("precheck_gate")) for l in lines]
+    n = len(lines)
+    rate = lambda ok: round(100 * sum(1 for g in gates if ok(g)) / n) if n else None
+    durs = vals("duration_sec")
+    bugs = vals("bugs_found")
+    bug_dur = [(_num(p.get("bugs_found")) or 0, _num(p.get("duration_sec"))) for p in pcs if _num(p.get("duration_sec"))]
+    hours = sum(d for _, d in bug_dur) / 3600
+    esc = vals("qa_escapes")
+    return {
+        "runs": n,
+        "median_duration_sec": _r1(_median(durs)),
+        "median_phase_sec": {ph: _r1(_median([_num((p.get("phase_sec") or {}).get(ph)) for p in pcs
+                                               if isinstance(p.get("phase_sec"), dict) and _num(p["phase_sec"].get(ph)) is not None]))
+                             for ph in PRECHECK_PHASES},
+        "bugs_found": sum(bugs),
+        "avg_bugs_per_run": _r1(sum(bugs) / len(bugs)) if bugs else None,
+        "ui_defects_found": sum(vals("ui_defects_found")),
+        "false_positives": sum(vals("false_positives")),
+        "qa_escapes": sum(esc) if esc else None,
+        "median_coverage_pct": _r1(_median(vals("expecteds_covered_pct"))),
+        "green_rate": rate(lambda g: g in ("green", "skipped")),
+        "red_rate": rate(lambda g: g == "red"),
+        "blocked_rate": rate(lambda g: g == "blocked"),
+        # SKILL.md 8b: every gate word but GREEN/SKIPPED stops the mission for the user
+        "human_interrupt_rate": rate(lambda g: g not in ("green", "skipped")),
+        "bugs_per_hour": _r1(sum(b for b, _ in bug_dur) / hours) if hours > 0 else None,
+    }
+
+
+def precheck_compare(lines, surface="all", kind="all"):
+    rows = [l for l in lines if l.get("precheck_method") in PRECHECK_METHODS]
+    pc = lambda l: l.get("precheck") if isinstance(l.get("precheck"), dict) else {}
+    if surface != "all":
+        rows = [l for l in rows if pc(l).get("surface") == surface]
+    if kind != "all":
+        rows = [l for l in rows if pc(l).get("kind") == kind]
+    return {"surface": surface, "kind": kind,
+            "methods": {meth: precheck_method_summary([l for l in rows if l["precheck_method"] == meth]) for meth in PRECHECK_METHODS}}
+
+
+def precheck_compare_text(out):
+    a, b = (out["methods"][k] for k in PRECHECK_METHODS)
+    fmt = lambda v, u="": "-" if v is None else f"{v}{u}"
+    ph = lambda s: " / ".join(fmt(s["median_phase_sec"][p]) for p in PRECHECK_PHASES)
+    rows = [
+        ("runs", fmt(a["runs"]), fmt(b["runs"])),
+        ("median duration (s)", fmt(a["median_duration_sec"]), fmt(b["median_duration_sec"])),
+        ("  phases setup/unit/walk/report", ph(a), ph(b)),
+        ("bugs found (avg/run)", f'{a["bugs_found"]} ({fmt(a["avg_bugs_per_run"])})', f'{b["bugs_found"]} ({fmt(b["avg_bugs_per_run"])})'),
+        ("bugs per hour", fmt(a["bugs_per_hour"]), fmt(b["bugs_per_hour"])),
+        ("UI defects", fmt(a["ui_defects_found"]), fmt(b["ui_defects_found"])),
+        ("QA escapes", fmt(a["qa_escapes"]), fmt(b["qa_escapes"])),
+        ("false positives", fmt(a["false_positives"]), fmt(b["false_positives"])),
+        ("median coverage", fmt(a["median_coverage_pct"], "%"), fmt(b["median_coverage_pct"], "%")),
+        ("GREEN / RED / BLOCKED", f'{fmt(a["green_rate"], "%")} / {fmt(a["red_rate"], "%")} / {fmt(a["blocked_rate"], "%")}',
+         f'{fmt(b["green_rate"], "%")} / {fmt(b["red_rate"], "%")} / {fmt(b["blocked_rate"], "%")}'),
+        ("human interrupt rate", fmt(a["human_interrupt_rate"], "%"), fmt(b["human_interrupt_rate"], "%")),
+    ]
+    w0 = max(len(r[0]) for r in rows)
+    w1 = max(len(r[1]) for r in rows + [("", "autogate", "")])
+    head = f'precheck A/B  surface={out["surface"]} kind={out["kind"]}\n{"":<{w0}}  {"autogate":<{w1}}  wb-ai-check'
+    return head + "\n" + "\n".join(f"{r[0]:<{w0}}  {r[1]:<{w1}}  {r[2]}" for r in rows)
 
 
 def proposal_path(pid):
@@ -1510,7 +1763,15 @@ def main():
     mad.add_argument("--merged-at", required=True); mad.add_argument("--merge-sha", required=True); mad.add_argument("--pr-created-at")
     mse = ms_.add_parser("set"); mse.add_argument("line"); mse.add_argument("pairs", nargs="+")
     ms_.add_parser("list")
+    mpc = ms_.add_parser("precheck-compare"); mpc.add_argument("--surface", default="all", choices=["all"] + PRECHECK_SURFACES)
+    mpc.add_argument("--kind", default="all", choices=["all", "bug", "feature"]); mpc.add_argument("--json", action="store_true")
     mt.set_defaults(fn=cmd_metrics)
+    pk = sub.add_parser("precheck-pick"); pk.add_argument("slug"); pk.add_argument("id")
+    pk.add_argument("--method", choices=PRECHECK_METHODS); pk.set_defaults(fn=cmd_precheck_pick)
+    pm = sub.add_parser("precheck-metrics"); pm.add_argument("slug"); pm.add_argument("id")
+    pm.add_argument("--from", dest="src", required=True); pm.add_argument("--duration-sec", type=float)
+    pm.add_argument("--surface", choices=PRECHECK_SURFACES); pm.add_argument("--kind", choices=["bug", "feature"])
+    pm.set_defaults(fn=cmd_precheck_metrics)
     pp = sub.add_parser("proposal"); ps = pp.add_subparsers(dest="action", required=True)
     pa = ps.add_parser("add"); pa.add_argument("--title", required=True); pa.add_argument("--why", required=True)
     pa.add_argument("--evidence", action="append"); pa.add_argument("--target"); pa.add_argument("--diff")

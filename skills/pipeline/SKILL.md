@@ -26,8 +26,8 @@ must be able to type into a brainstorm senior's terminal, and only Orca workers 
 | implementer | claude | opus | medium (high on fix round) | mission worktree | plan (one task) + factory-lessons.md, or review report (fix round) | `--outcome`, `--files-modified` |
 | reviewer | claude | opus | high | mission worktree | spec + plan + `git diff` | body `APPROVED` (+ writes pr-body.md), `FIX: <line>` or `NEEDS_USER: <line>` |
 | greptile reviewer | claude | opus | high | mission worktree | PR comments via `gh` + code | body `GREPTILE_OK: <score>` or `NEEDS_USER: <score> — <line>` |
-| precheck | claude | opus | medium | mission worktree | ticket + the app (/autogate --no-save-tests) | body `SKIPPED: no app code` or `GATE: <word> — <line>` (`--report-path` report.html) |
-| ticket post | claude | sonnet | medium | mission worktree | precheck autogate.json + marked shots | body `POSTED: <url>` (`--report-path` ticket-post.json) |
+| precheck | claude | opus | medium | mission worktree | ticket + the app ({precheck_method}: /autogate --no-save-tests or /dev-check --auto; read-only) | body `SKIPPED: no app code` or `GATE: <word> — <line>` (`--report-path` report.html) |
+| ticket post | claude | sonnet | medium | mission worktree | precheck.json (else autogate.json) + marked shots | body `POSTED: <url>` (`--report-path` ticket-post.json) |
 | ui reviewer | claude | opus | medium | mission worktree | marked precheck screens + `git diff` + ticket design (skill field-ux-review) | body `APPROVED`, `FIX: <line>` or `NEEDS_USER: <line>` (`--report-path` ui-review-N.md) |
 | owner page | claude | opus | medium | mission worktree | PR, diff, spec, ticket, precheck report | body `RISK: <Low\|Medium\|High> — <line>`, `--report-path` the page |
 | orderer (epic) | claude | opus | medium | `path:<repo>` | epic.md + relations.json + each child's plan | `--report-path` order.json (writes order.html), body `ORDER: <n> waits` |
@@ -317,10 +317,18 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
      and wait for their word. Exit 2 (6 h without a
      result): re-arm the watcher.
 8b. **Precheck, UI/UX review, owner page, risk gate** (stage `ready`, one after the other; the merge
-   watcher keeps running). A mission with no ticket skips 1 (autogate needs a ticket) and starts at 1c.
-   1. Start the precheck worker (roles.md "precheck", `--worktree name:<id>`, `{fixes_path}` =
-      `<files>/precheck-fixes.diff`), `stages.precheck.status=active note="ready: dev precheck running"`,
-      end the turn. On its `worker_done`, release it, then:
+   watcher keeps running). A mission with no ticket skips 1 (both precheck methods need a ticket) and starts at 1c.
+   1. Pick the method first: `state.py precheck-pick <repo-basename> <id>` prints `autogate` or
+      `wb-ai-check` (round-robin over missions through `precheck_rr` in coordinator.json; a mission that
+      already has a method keeps it, so a restart or a second precheck round prints the same word). Start
+      the precheck worker (roles.md "precheck", `--worktree name:<id>`, `{precheck_method}` = that word,
+      `{fixes_path}` = `<files>/precheck-fixes.diff`), `stages.precheck.status=active note="ready: dev
+      precheck running (<method>)"`, end the turn. On its `worker_done`, release it, then:
+      - **A/B metrics (1a)**, first, for every gate word except `SKIPPED` and only when a report path came
+        back: `state.py precheck-metrics <repo-basename> <id> --from <json> --duration-sec <sec>`, where
+        `<json>` = `precheck.json` in the report's folder, else `autogate.json` there, and `<sec>` = the
+        seconds from the precheck lane's start event to this `worker_done`. Non-zero exit (no JSON file, bad
+        JSON): a notice with its line; go on. It never blocks the steps below.
       - **Ticket post (1b)**, in the same step as the gate branch below, for every gate word except `SKIPPED`
         and only when a report path came back: start roles.md "ticket post" (`{report_path}` = that report,
         `{comment_path}`, `{post_path}` from Places, `{plugin_root}` = `${CLAUDE_PLUGIN_ROOT}`, `{slug}` =
@@ -338,7 +346,8 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
         --option 'Fix' --option 'Abort mission' --detail <report path>`, then `events+="inbox item <item id>"`.
       - The user's word, in one step: `stages.precheck.status=done attention=null` and `state.py
         escalate-close <repo-basename> <id> --item <item id> --reason '<their word>'` (an Inbox answer
-        skips the `escalate-close`). Then: Continue → 1c. Fix (with or without text) → **Back to build** (step 8c)
+        skips the `escalate-close`). Then: Continue → 1c. Fix (with or without text) → `state.py count
+        <repo-basename> <id> fix_precheck` (A/B metric `fix_rounds_triggered`; no limit), then **Back to build** (step 8c)
         with gate `precheck`, `--report` the report, `--line 'dev precheck <word>; fixes diff <files>/precheck-fixes.diff'`
         and `--user-text` their text. Abort → Abort.
    1c. **UI/UX review** (only when the diff changes UI files; Phuc, 2026-12-10). Run `mission_ops.py

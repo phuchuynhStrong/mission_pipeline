@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readMetrics, setMetric, summarize, failuresOf, readEvals, listProposals, decideProposal, checkMetricValue, health } from '../lib/health.mjs';
+import { readMetrics, setMetric, summarize, failuresOf, readEvals, listProposals, decideProposal, checkMetricValue, health, precheckAbSummary, METRIC_FIELDS } from '../lib/health.mjs';
 
 let home;
 beforeEach(() => {
@@ -140,4 +140,53 @@ test('health returns lines newest first, summary and evals', async () => {
   assert.deepEqual(h.lines.map((l) => l.id), ['2', '1']);
   assert.equal(h.summary.n, 2);
   assert.deepEqual(h.evals, []);
+});
+
+
+test('precheck.qa_escapes: a set row folds into the precheck object; integer >= 0 or null only', async () => {
+  assert.equal(METRIC_FIELDS['precheck.qa_escapes'], 'int');
+  putLog([line('1', { precheck_method: 'autogate', precheck: { bugs_found: 1, qa_escapes: null } }), line('2')]);
+  const l = await setMetric(home, '1', 'precheck.qa_escapes', 2);
+  assert.deepEqual(l.precheck, { bugs_found: 1, qa_escapes: 2 });
+  const l2 = await setMetric(home, '2', 'precheck.qa_escapes', 0); // an older line with no precheck object
+  assert.deepEqual(l2.precheck, { qa_escapes: 0 });
+  await assert.rejects(setMetric(home, '1', 'precheck.qa_escapes', -1), { code: 'BAD_VALUE' });
+  await assert.rejects(setMetric(home, '1', 'precheck.qa_escapes', '2'), { code: 'BAD_VALUE' });
+  await assert.rejects(setMetric(home, '1', 'precheck.bugs_found', 2), { code: 'BAD_VALUE' });
+  assert.equal((await setMetric(home, '1', 'precheck.qa_escapes', null)).precheck.qa_escapes, null);
+});
+
+test('precheckAbSummary: per method, filters, rates and bugs per hour (same numbers as state.py precheck-compare)', () => {
+  const lines = [
+    line('1', { precheck_method: 'autogate', precheck_gate: 'GREEN', precheck: { surface: 'field', kind: 'bug', duration_sec: 1800, bugs_found: 1,
+      false_positives: 1, expecteds_covered_pct: 50, qa_escapes: 1, phase_sec: { setup_build: 600, unit_tdd: 300, e2e_walk: 800, report: 100 } } }),
+    line('2', { precheck_method: 'autogate', precheck_gate: 'RED', precheck: { surface: 'web', kind: 'feature', duration_sec: 1800, bugs_found: 2, expecteds_covered_pct: 100 } }),
+    line('3', { precheck_method: 'wb-ai-check', precheck_gate: 'BLOCKED', precheck: { surface: 'field', kind: 'bug', duration_sec: 3600, bugs_found: 3, ui_defects_found: 2 } }),
+    line('4', { precheck_method: null, precheck_gate: 'GREEN' }),
+    line('5'),
+  ];
+  const ab = precheckAbSummary(lines);
+  const a = ab.methods.autogate, b = ab.methods['wb-ai-check'];
+  assert.deepEqual([a.runs, a.median_duration_sec, a.bugs_found, a.avg_bugs_per_run, a.bugs_per_hour], [2, 1800, 3, 1.5, 3]);
+  assert.deepEqual([a.green_rate, a.red_rate, a.blocked_rate, a.human_interrupt_rate], [50, 50, 0, 50]);
+  assert.deepEqual([a.median_coverage_pct, a.qa_escapes, a.false_positives, a.ui_defects_found], [75, 1, 1, 0]);
+  assert.deepEqual(a.median_phase_sec, { setup_build: 600, unit_tdd: 300, e2e_walk: 800, report: 100 });
+  assert.deepEqual([b.runs, b.bugs_per_hour, b.ui_defects_found, b.blocked_rate, b.qa_escapes, b.median_coverage_pct], [1, 3, 2, 100, null, null]);
+  assert.equal(ab.by_surface.web.autogate.runs, 1);
+  assert.equal(ab.by_surface.web['wb-ai-check'].runs, 0);
+  assert.equal(ab.by_kind.bug['wb-ai-check'].runs, 1);
+  assert.equal(ab.by_filter['field|bug'].autogate.runs, 1);
+  assert.equal(ab.by_filter['web|bug'].autogate.runs, 0);
+  assert.equal(ab.by_filter['web|bug'].autogate.green_rate, null);
+  assert.deepEqual(ab.rows.map((r) => [r.id, r.method, r.gate, r.bugs_found]), [['1', 'autogate', 'GREEN', 1], ['2', 'autogate', 'RED', 2], ['3', 'wb-ai-check', 'BLOCKED', 3]]);
+  assert.equal(Object.keys(ab.by_filter).length, 12);
+});
+
+test('health adds precheck_ab and keeps the older fields', async () => {
+  putLog([line('1', { precheck_method: 'wb-ai-check', precheck_gate: 'GREEN', precheck: { duration_sec: 600, bugs_found: 0 } })]);
+  const h = await health({ home, evals: join(home, 'none'), now: () => NOW });
+  assert.deepEqual(Object.keys(h).sort(), ['evals', 'gate_blocks', 'lines', 'precheck_ab', 'summary']);
+  assert.equal(h.precheck_ab.methods['wb-ai-check'].runs, 1);
+  assert.equal(h.precheck_ab.methods['wb-ai-check'].bugs_per_hour, 0);
+  assert.equal(h.precheck_ab.methods.autogate.runs, 0);
 });

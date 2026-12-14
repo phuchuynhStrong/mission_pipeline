@@ -1010,6 +1010,181 @@ class MetricsTest(StateCase):
         self.assertNotIn("proposals", r.stdout)
 
 
+class PrecheckTest(StateCase):
+    def setUp(self):
+        super().setUp()
+        for mid in ("m1", "m2", "m3"):
+            self.state("new", "repo", mid, "--run-id", "run_a", "--ticket", "WBS-1", "--title", "t", "--kind", "bug")
+        self.metrics = os.path.join(self.root, "metrics.jsonl")
+
+    def mission_json(self, mid="m1"):
+        return json.loads(self.read(os.path.join(self.root, "repo", f"{mid}.json")))
+
+    def put(self, mid, fn):
+        p = os.path.join(self.root, "repo", f"{mid}.json")
+        m = json.loads(self.read(p))
+        fn(m)
+        self.write(p, json.dumps(m))
+
+    def src(self, name, doc):
+        p = os.path.join(self.home, name)
+        self.write(p, json.dumps(doc))
+        return p
+
+    def test_new_mission_has_method_and_metrics(self):
+        pre = self.mission_json()["stages"]["precheck"]
+        self.assertEqual(pre, {"status": "pending", "method": "", "worker": "", "path": "", "gate": "", "post": "", "metrics": {}})
+
+    def test_pick_round_robin_and_idempotent(self):
+        self.assertEqual(self.state("precheck-pick", "repo", "m1").stdout.strip(), "autogate")
+        self.assertEqual(self.state("precheck-pick", "repo", "m1").stdout.strip(), "autogate")  # same mission: same, no move
+        self.assertEqual(self.state("precheck-pick", "repo", "m2").stdout.strip(), "wb-ai-check")
+        self.assertEqual(self.state("precheck-pick", "repo", "m3").stdout.strip(), "autogate")
+        self.assertEqual(json.loads(self.read(self.coord))["precheck_rr"], "autogate")
+        self.assertEqual(self.mission_json("m2")["stages"]["precheck"]["method"], "wb-ai-check")
+
+    def test_pick_keeps_other_coordinator_fields(self):
+        self.write(self.coord, json.dumps({"run_id": "run_x", "terminal": "term_1"}))
+        self.state("precheck-pick", "repo", "m1")
+        c = json.loads(self.read(self.coord))
+        self.assertEqual((c["run_id"], c["terminal"], c["precheck_rr"]), ("run_x", "term_1", "autogate"))
+        self.assertEqual(self.state("run").stdout.strip(), "run_x")
+
+    def test_pick_forced_method_changes_mission_not_cursor(self):
+        self.state("precheck-pick", "repo", "m1")  # autogate, cursor autogate
+        r = self.state("precheck-pick", "repo", "m1", "--method", "wb-ai-check")
+        self.assertEqual(r.stdout.strip(), "wb-ai-check")
+        self.assertEqual(self.mission_json()["stages"]["precheck"]["method"], "wb-ai-check")
+        self.assertEqual(json.loads(self.read(self.coord))["precheck_rr"], "autogate")
+        self.assertEqual(self.state("precheck-pick", "repo", "m2").stdout.strip(), "wb-ai-check")
+
+    def test_pick_unknown_mission_and_bad_method(self):
+        self.assertEqual(self.state("precheck-pick", "repo", "nope").returncode, 3)
+        self.assertNotEqual(self.state("precheck-pick", "repo", "m1", "--method", "other").returncode, 0)
+
+    AUTOGATE = {
+        "runId": "ag-1-abcd", "gate": "blocked", "gateReasons": ["unit test not red on base"],
+        "expecteds": [{"id": "E1", "cases": ["C1"]}, {"id": "E2", "cases": []}, {"id": "E3", "cases": []}, {"id": "E4", "cases": []}],
+        "cases": [
+            {"id": "C1", "surface": "unit", "result": "passed"},
+            {"id": "C2", "surface": "flutter", "result": "failed", "class": "bug-app", "expectedId": "E2"},
+            {"id": "C3", "surface": "flutter", "result": "failed", "class": "test-drift"},
+            {"id": "C4", "surface": "web", "result": "not-run"},
+            {"id": "C5", "surface": "flutter", "result": "failed", "class": "unclassified"},
+        ],
+        "notVerified": ["x"],
+    }
+
+    def test_metrics_from_autogate_json(self):
+        self.state("precheck-pick", "repo", "m1")
+        r = self.state("precheck-metrics", "repo", "m1", "--from", self.src("autogate.json", self.AUTOGATE), "--duration-sec", "1800")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        met = self.mission_json()["stages"]["precheck"]["metrics"]
+        self.assertEqual(json.loads(r.stdout), met)
+        self.assertEqual(met["method"], "autogate")
+        self.assertEqual((met["surface"], met["kind"], met["duration_sec"]), ("both", "bug", 1800.0))
+        self.assertEqual((met["cases_planned"], met["cases_run"], met["cases_passed"], met["cases_failed"],
+                          met["cases_blocked"], met["cases_not_covered"]), (5, 4, 1, 3, 0, 1))
+        self.assertEqual((met["bugs_found"], met["false_positives"]), (1, 1))
+        self.assertEqual(met["expecteds_covered_pct"], 50.0)  # E1 by its cases list, E2 by a case's expectedId
+        self.assertEqual(met["platforms"], ["flutter", "web"])
+        self.assertEqual(met["blocked_reason"], "unit test not red on base")
+        self.assertEqual(met["phase_sec"], {"setup_build": None, "unit_tdd": None, "e2e_walk": None, "report": None})
+        self.assertIsNone(met["defect_patterns_checked"])
+        self.assertIsNone(met["qa_escapes"])
+        self.assertEqual(sorted(met), sorted([
+            "method", "surface", "kind", "duration_sec", "phase_sec", "cases_planned", "cases_run", "cases_passed",
+            "cases_failed", "cases_blocked", "cases_not_covered", "expecteds_covered_pct", "platforms",
+            "defect_patterns_checked", "ui_audit_suspects", "bugs_found", "ui_defects_found", "false_positives",
+            "blocked_reason", "fix_rounds_triggered", "qa_escapes"]))
+
+    def test_metrics_from_precheck_v1_json(self):
+        doc = {"schema": "precheck/v1", "method": "wb-ai-check", "gate": "RED", "surface": "field", "durationSec": 900,
+               "phaseSec": {"setup_build": 300, "unit_tdd": 120, "e2e_walk": 420, "report": 60},
+               "platforms": ["ios", "android"], "expectedsCoveredPct": 80, "defectPatternsChecked": ["P1", "P7", "P12"],
+               "uiAuditSuspects": [{"screen": "a"}, {"screen": "b"}], "uiDefects": [{"x": 1}],
+               "cases": [{"id": "C1", "result": "passed"}, {"id": "C2", "result": "failed", "class": "bug-app"},
+                         {"id": "C3", "result": "failed", "class": "flaky"}, {"id": "C4", "result": "blocked"}]}
+        r = self.state("precheck-metrics", "repo", "m2", "--from", self.src("precheck.json", doc), "--kind", "feature")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        m = self.mission_json("m2")
+        met = m["stages"]["precheck"]["metrics"]
+        self.assertEqual(m["stages"]["precheck"]["method"], "wb-ai-check")  # no pick yet: taken from the file
+        self.assertEqual((met["surface"], met["kind"], met["duration_sec"]), ("field", "feature", 900))
+        self.assertEqual(met["phase_sec"], {"setup_build": 300, "unit_tdd": 120, "e2e_walk": 420, "report": 60})
+        self.assertEqual((met["cases_run"], met["cases_blocked"], met["bugs_found"], met["false_positives"]), (3, 1, 1, 1))
+        self.assertEqual((met["expecteds_covered_pct"], met["defect_patterns_checked"], met["ui_audit_suspects"],
+                          met["ui_defects_found"]), (80, 3, 2, 1))
+        self.assertEqual(met["platforms"], ["ios", "android"])
+        self.assertIsNone(met["blocked_reason"])
+
+    def test_metrics_refuses_bad_source(self):
+        self.assertEqual(self.state("precheck-metrics", "repo", "m1", "--from", os.path.join(self.home, "none.json")).returncode, 3)
+        self.write(os.path.join(self.home, "bad.json"), "{")
+        self.assertEqual(self.state("precheck-metrics", "repo", "m1", "--from", os.path.join(self.home, "bad.json")).returncode, 3)
+
+    def add_line(self, mid, gate, sha):
+        self.put(mid, lambda m: m["stages"]["precheck"].update({"gate": gate}))
+        return self.state("metrics", "add", "repo", mid, "--merged-at", "2026-12-08T14:00:00+07:00", "--merge-sha", sha).stdout.strip()
+
+    def test_metrics_add_carries_method_and_precheck_and_qa_escapes_set(self):
+        self.state("precheck-pick", "repo", "m1")
+        self.state("precheck-metrics", "repo", "m1", "--from", self.src("a.json", self.AUTOGATE), "--duration-sec", "1800")
+        self.put("m1", lambda m: m.setdefault("counters", {}).update({"fix_precheck": 2}))
+        lid = self.add_line("m1", "BLOCKED", "s1")
+        line = json.loads(self.state("metrics", "list").stdout.splitlines()[0])
+        self.assertEqual(line["precheck_method"], "autogate")
+        self.assertEqual(line["precheck"]["bugs_found"], 1)
+        self.assertEqual(line["precheck"]["fix_rounds_triggered"], 2)
+        self.assertIsNone(line["precheck"]["qa_escapes"])
+        self.assertEqual(self.state("metrics", "set", lid, "precheck.qa_escapes=3").returncode, 0)
+        self.assertEqual(json.loads(self.state("metrics", "list").stdout)["precheck"]["qa_escapes"], 3)
+        self.assertEqual(self.state("metrics", "set", lid, "precheck.qa_escapes=-1").returncode, 3)
+        self.assertEqual(self.state("metrics", "set", lid, "precheck.qa_escapes=1.5").returncode, 3)
+        self.assertEqual(self.state("metrics", "set", lid, "precheck.qa_escapes=null").returncode, 0)
+
+    def test_metrics_add_without_precheck(self):
+        self.add_line("m1", "", "s1")
+        line = json.loads(self.state("metrics", "list").stdout)
+        self.assertIsNone(line["precheck_method"])
+        self.assertEqual((line["precheck"]["fix_rounds_triggered"], line["precheck"]["qa_escapes"], line["precheck"]["bugs_found"]), (0, None, None))
+
+    def test_precheck_compare(self):
+        rows = [
+            {"kind": "line", "id": "1", "precheck_method": "autogate", "precheck_gate": "GREEN",
+             "precheck": {"surface": "field", "kind": "bug", "duration_sec": 1800, "bugs_found": 1, "false_positives": 1,
+                          "expecteds_covered_pct": 50, "phase_sec": {"setup_build": 600, "unit_tdd": 300, "e2e_walk": 800, "report": 100},
+                          "qa_escapes": 1}},
+            {"kind": "line", "id": "2", "precheck_method": "autogate", "precheck_gate": "RED",
+             "precheck": {"surface": "web", "kind": "feature", "duration_sec": 1800, "bugs_found": 2, "expecteds_covered_pct": 100}},
+            {"kind": "line", "id": "3", "precheck_method": "wb-ai-check", "precheck_gate": "BLOCKED",
+             "precheck": {"surface": "field", "kind": "bug", "duration_sec": 3600, "bugs_found": 3, "ui_defects_found": 2}},
+            {"kind": "line", "id": "4", "precheck_method": None, "precheck_gate": "GREEN"},
+        ]
+        self.write(self.metrics, "\n".join(json.dumps(r) for r in rows) + "\n")
+        out = json.loads(self.state("metrics", "precheck-compare", "--json").stdout)
+        a, b = out["methods"]["autogate"], out["methods"]["wb-ai-check"]
+        self.assertEqual((a["runs"], a["median_duration_sec"], a["bugs_found"], a["avg_bugs_per_run"], a["bugs_per_hour"]), (2, 1800, 3, 1.5, 3.0))
+        self.assertEqual((a["green_rate"], a["red_rate"], a["blocked_rate"], a["human_interrupt_rate"]), (50, 50, 0, 50))
+        self.assertEqual((a["median_coverage_pct"], a["qa_escapes"], a["false_positives"]), (75, 1, 1))
+        self.assertEqual(a["median_phase_sec"], {"setup_build": 600, "unit_tdd": 300, "e2e_walk": 800, "report": 100})
+        self.assertEqual((b["runs"], b["bugs_per_hour"], b["ui_defects_found"], b["blocked_rate"], b["qa_escapes"]), (1, 3.0, 2, 100, None))
+        f = json.loads(self.state("metrics", "precheck-compare", "--surface", "web", "--json").stdout)
+        self.assertEqual((f["methods"]["autogate"]["runs"], f["methods"]["wb-ai-check"]["runs"]), (1, 0))
+        k = json.loads(self.state("metrics", "precheck-compare", "--kind", "bug", "--json").stdout)
+        self.assertEqual((k["methods"]["autogate"]["runs"], k["methods"]["wb-ai-check"]["runs"]), (1, 1))
+        t = self.state("metrics", "precheck-compare")
+        self.assertEqual(t.returncode, 0, t.stderr)
+        self.assertIn("wb-ai-check", t.stdout)
+        self.assertIn("bugs per hour", t.stdout)
+
+    def test_precheck_compare_empty_log(self):
+        r = self.state("metrics", "precheck-compare", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["methods"]["autogate"]["runs"], 0)
+        self.assertEqual(self.state("metrics", "precheck-compare").returncode, 0)
+
+
 class ProposalTest(StateCase):
     def test_add_list_decide(self):
         r = self.state("proposal", "add", "--title", "Risk agent: shared widget", "--why", "3 disagreements",

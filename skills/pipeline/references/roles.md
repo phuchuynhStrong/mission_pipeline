@@ -270,32 +270,44 @@ Observable acceptance, one of:
 
 ## precheck
 
-Dev precheck with /autogate, after the PR is open and Greptile is done. This role may run unit
-tests and `flutter run` through the autogate skill: the common tail's `flutter run` ban does not
-apply to it.
+Dev precheck, after the PR is open and Greptile is done. The coordinator picks the method round-robin
+(`state.py precheck-pick`): `autogate` or `wb-ai-check`. Both are read-only on the app: no autofix.
+This role may run unit tests and `flutter run` through the method's skill: the common tail's
+`flutter run` ban does not apply to it.
 
 ```
-Target: worktree {worktree_path}, branch {branch}, PR #{pr_number}. Ticket: {TICKET}.
+Target: worktree {worktree_path}, branch {branch}, PR #{pr_number}. Ticket: {TICKET}. Method: {precheck_method}.
 Change: first look at `git diff {base_branch}...HEAD --stat`. When it changes no app code (only
 docs, specs, plans, tests, scripts or CI files), do nothing else and finish with body
-`SKIPPED: no app code`. Otherwise load the autogate skill and run
-`/autogate {TICKET} --app {worktree_path} --no-save-tests` (env local). Your role for the skill's
-first question: "I am a developer" (do not ask it). Nobody answers questions in this terminal:
+`SKIPPED: no app code`. Otherwise run the method {precheck_method}:
+- autogate: load the autogate skill and run `/autogate {TICKET} --app {worktree_path} --no-save-tests`
+  (env local). Your role for the skill's first question: "I am a developer" (do not ask it).
+- wb-ai-check: load the `/dev-check` skill of /Users/phuc134/orca/WB_AI_DevCheck (`/dev-check-feature`
+  for a feature ticket) and run it with `--auto --app {worktree_path}` (add `--web <JMSNEXT worktree>`
+  when the ticket needs the web). Drive Flutter widgets with Marionette and OS dialogs (permissions,
+  system sheets, background and reopen) with mobile-mcp. Let the devcheck CLI boot, lock and release the
+  iOS simulator and the Android emulator. Keep secret isolation on (the default): never read or type a
+  password yourself. Unit tests follow TDD: red on base, green on head. The run writes precheck.json
+  (schema precheck/v1) and report.html in its run folder. Never change the Linear ticket status (never
+  set DEV Complete).
+Both methods are read-only on {worktree_path}: never fix app code. Write a fix you would suggest only
+in the report (the notes or not-covered part), never in a file of {worktree_path}.
+Nobody answers questions in this terminal:
 - a failed case gets the class `unclassified` (do not ask for one);
-- skip every step that asks to push or open a pull request (a-tester or app); commit nothing
-  to the app branch;
+- skip every step that asks to push or open a pull request (a-tester, WB_AI_DevCheck or app); commit
+  nothing to the app branch;
 - when the skill would stop to ask the owner anything else, record the question in your summary
   and finish with the gate the report shows (or `BLOCKED` when there is no report).
-Run the skill's cleanup at the end (simulator, app process, base worktree).
-App fixes: before you finish, save `git -C {worktree_path} diff` plus every untracked file you
-created to {fixes_path} (empty file when none), then restore {worktree_path} to HEAD (`git
-restore .` and remove only the untracked files you created). Tests you wrote go in the a-tester
-run worktree as the skill says, never in {worktree_path}.
-Ownership: what the autogate skill allows; {fixes_path}; nothing else.
+Run the method's cleanup at the end (simulator, emulator, app process, base worktree).
+Before you finish: save `git -C {worktree_path} diff` plus every untracked file the run left in
+{worktree_path} to {fixes_path} (an empty file when none: the normal case, as the run is read-only),
+then restore {worktree_path} to HEAD (`git restore .` and remove only the untracked files the run
+created). Tests you wrote go in the method's own run folder or run worktree, never in {worktree_path}.
+Ownership: what the method's skill allows outside {worktree_path}; {fixes_path}; nothing else.
 Observable acceptance, one of:
 - worker_done --outcome succeeded, body `SKIPPED: no app code`.
-- worker_done --outcome succeeded, body starts `GATE: <GREEN or the other gate word> — <one line>`,
-  --report-path <the report.html the skill wrote>.
+- worker_done --outcome succeeded, body starts `GATE: <GREEN, RED or BLOCKED> — <one line>`,
+  --report-path <the report.html the method wrote; its folder holds precheck.json or autogate.json>.
 ```
 
 ## ticket post
@@ -304,28 +316,33 @@ Posts the dev precheck results to the ticket as one new comment, with no stop (P
 comment needs no yes; edit and delete still do). Readers: testers and the product owner.
 
 ```
-Target: ticket {TICKET}. Precheck report: {report_path}; its folder holds autogate.json and shots/marked/.
+Target: ticket {TICKET}. Precheck report: {report_path}; its folder holds precheck.json (wb-ai-check) or
+autogate.json (autogate), and shots/marked/ (wb-ai-check may also have annotated shots and composites).
 Comment file: {comment_path}. Post record: {post_path}.
 Change: if {post_path} exists, do nothing and finish with its url (one post per precheck run). Else read
-autogate.json (cases, unit, walks, notVerified, gate) and write {comment_path} in tester words:
+precheck.json, or autogate.json when there is no precheck.json (cases, unit, walks, notVerified or not
+covered, gate) and write {comment_path} in tester words:
 - "## Dev check results", then one plain line for the gate: all checks passed / some checks failed /
   some checks could not run.
 - A table Check | Result: one row per walked case (its Expected in the app's words; Passed, Failed or
   Not run), and one row "Unit tests: <n> of <m> pass; each failed before the change".
 - Per walked case: a "### <the Expected>" heading, then each step in order as a numbered line: what was
   done, what the app showed (from `observed`), and the step's marked image (`marked`).
-- "Not checked:" with the notVerified items in plain words.
+- When the JSON has them: "Variations checked:" (data, role, state, order), "Screens checked:" (each screen
+  and what was looked at), and "How we knew the right answer:" (one line per oracle: ticket, PO, QA, spec,
+  web, saved data), each in plain words.
+- "Not checked:" with the notVerified or not-covered items in plain words.
 No file paths, no code names, no test names, no case ids, no run ids. Use the words the app shows.
 Run `python3 -I {plugin_root}/scripts/mission_ops.py comment-check {slug} {id}`; on a `banned` line,
 rewrite that line and run it again until it prints `pass`.
-Images: for each marked image, one at a time (a signed upload URL lasts 60 seconds): call the Linear
+Images: for each marked or annotated image and each composite, one at a time (a signed upload URL lasts 60 seconds): call the Linear
 MCP tool prepare_file_upload (filename, contentType image/png, exact size in bytes), PUT the file with
 curl --data-binary and every header from uploadRequest.headers as given, then replace the image path in
 {comment_path} with the markdown it returns. An image that fails twice: leave the line "(screenshot could
 not be uploaded)".
 Post: `orca linear comment add {TICKET} --body-file {comment_path} --json`. Write {post_path} as
 {"commentId", "url", "images": <uploaded count>, "failedImages": <count>}.
-Never edit or delete a comment, never change any other ticket field.
+Never edit or delete a comment, never change the ticket status or any other ticket field.
 Ownership: {comment_path}, {post_path}; nothing else. No code changes, no commit.
 Observable acceptance: {post_path} exists; worker_done --outcome succeeded, body starts
 `POSTED: <url>`, --report-path {post_path}. On a post that fails: worker_done --outcome failed with the
@@ -339,10 +356,12 @@ people who use the screen, not about the code.
 
 ```
 Target: worktree {worktree_path}, branch {branch}, base {base_branch}, PR #{pr_number}. Ticket: {TICKET}.
-Spec: {spec_path}. Precheck report: {report_path} (its folder holds autogate.json and shots/marked/;
+Spec: {spec_path}. Precheck report: {report_path} (its folder holds precheck.json or autogate.json,
+shots/marked/ and, for wb-ai-check, annotated shots, composites and `uiAuditSuspects` in precheck.json;
 empty when there was no precheck). UI files: {ui_files}. Previous UI reviews: {previous_reports}.
 Change: load the field-ux-review skill (~/brain/skills/field-ux-review/SKILL.md) and follow it on the
-changed screens: the marked screenshots, `git diff {base_branch}...HEAD` of the UI files, the ticket
+changed screens: the marked and annotated screenshots and composites, each `uiAuditSuspects` entry
+(check it; a confirmed suspect is a finding), `git diff {base_branch}...HEAD` of the UI files, the ticket
 and its design link, and the sibling screens the skill names. Also verify the Visual Polish Rubric:
   - Visual hierarchy & indentation (parent vs child items clearly distinguished, never flush by mistake).
   - Spacing rhythm, alignment, and touch targets (minimum 44x44pt interactive targets on mobile).

@@ -56,9 +56,23 @@ Words: ASD-STE100 (short sentences, one idea each, active voice, no "likely" or 
    The quoted heredocs keep quotes and `$` in the text as they are; never put the text in single
    quotes on the command line.
 
-5. Report to the user in a short list: the window and the number of merges; each group (station,
-   cause, count); the gate blocks per gate; each proposal id and title; and which lines should become eval cases (each
-   disagreement and each revert). Do not create eval cases; Phuc does that by hand. End with
+5. Compare the two precheck methods (A/B test, autogate vs wb-ai-check; all merges, not only the window):
+
+   ```
+   python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py metrics precheck-compare
+   python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py metrics precheck-compare --surface field
+   python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py metrics precheck-compare --kind feature
+   ```
+
+   Copy the first table into the report as it is. Say which method leads on bugs per hour, coverage,
+   QA escapes and median time, and the run count of each. With fewer than 5 runs for a method, say
+   "too few runs to compare" for it. A line with `precheck.qa_escapes` null has no QA result yet: name
+   those lines, so Phuc can fill the QA escapes box on the Health screen. Do not propose to drop a method
+   from this step; the A/B test runs until Phuc ends it.
+
+6. Report to the user in a short list: the window and the number of merges; each group (station,
+   cause, count); the gate blocks per gate; the precheck A/B table (step 5); each proposal id and title;
+   and which lines should become eval cases (each disagreement and each revert). Do not create eval cases; Phuc does that by hand. End with
    "Open the Improve screen to approve or reject."
 
 Do not edit any skill, agent, eval or metrics line. Do not change a proposal's status.

@@ -18,6 +18,7 @@ export const METRIC_FIELDS = {
   'validate.phuc_verdict': ['right', 'wrong', null],
   reverted: 'object',
   tokens: 'int',
+  'precheck.qa_escapes': 'int',
 };
 
 export function evalsDir() {
@@ -318,10 +319,83 @@ export async function readGateBlocks(home = pipelineHome(), nowMs = Date.now()) 
   return { total: rows.length, by_gate, recent };
 }
 
-/** health({home, evals, now}) -> {lines (newest first), summary, evals, gate_blocks} */
+// ---------- precheck A/B: autogate vs wb-ai-check (same numbers as state.py precheck_method_summary) ----------
+export const PRECHECK_METHODS = ['autogate', 'wb-ai-check'];
+export const PRECHECK_SURFACES = ['field', 'web', 'both'];
+export const PRECHECK_KINDS = ['bug', 'feature'];
+const PRECHECK_PHASES = ['setup_build', 'unit_tdd', 'e2e_walk', 'report'];
+const nonNeg = (v) => (num(v) !== null && v >= 0 ? v : null);
+const pcOf = (l) => (l.precheck && typeof l.precheck === 'object' && !Array.isArray(l.precheck) ? l.precheck : {});
+const gateWord = (l) => (typeof l.precheck_gate === 'string' ? l.precheck_gate.trim().toLowerCase() : '');
+
+/** One method's numbers over its lines. Rates are whole percents (null with no runs). */
+export function methodSummary(lines) {
+  const pcs = lines.map(pcOf);
+  const vals = (k) => pcs.map((p) => nonNeg(p[k])).filter((v) => v !== null);
+  const sum = (xs) => xs.reduce((a, b) => a + b, 0);
+  const n = lines.length;
+  const gates = lines.map(gateWord);
+  const rate = (ok) => (n ? Math.round((gates.filter(ok).length / n) * 100) : null);
+  const bugs = vals('bugs_found');
+  const timed = pcs.filter((p) => nonNeg(p.duration_sec));
+  const hours = sum(timed.map((p) => p.duration_sec)) / 3600;
+  const esc = vals('qa_escapes');
+  const phase = {};
+  for (const ph of PRECHECK_PHASES) {
+    phase[ph] = round1(median(pcs.map((p) => (p.phase_sec && typeof p.phase_sec === 'object' ? nonNeg(p.phase_sec[ph]) : null)).filter((v) => v !== null)));
+  }
+  return {
+    runs: n,
+    median_duration_sec: round1(median(vals('duration_sec'))),
+    median_phase_sec: phase,
+    bugs_found: sum(bugs),
+    avg_bugs_per_run: bugs.length ? round1(sum(bugs) / bugs.length) : null,
+    ui_defects_found: sum(vals('ui_defects_found')),
+    false_positives: sum(vals('false_positives')),
+    qa_escapes: esc.length ? sum(esc) : null,
+    median_coverage_pct: round1(median(vals('expecteds_covered_pct'))),
+    green_rate: rate((g) => g === 'green' || g === 'skipped'),
+    red_rate: rate((g) => g === 'red'),
+    blocked_rate: rate((g) => g === 'blocked'),
+    // SKILL.md 8b: every gate word but GREEN / SKIPPED stops the mission for the user
+    human_interrupt_rate: rate((g) => g !== 'green' && g !== 'skipped'),
+    bugs_per_hour: hours > 0 ? round1(sum(timed.map((p) => nonNeg(p.bugs_found) ?? 0)) / hours) : null,
+  };
+}
+
+const byMethod = (lines) => Object.fromEntries(PRECHECK_METHODS.map((m) => [m, methodSummary(lines.filter((l) => l.precheck_method === m))]));
+
+/**
+ * precheckAbSummary(lines) -> {methods, by_surface, by_kind, by_filter, rows}. Every metric line with a
+ * precheck_method of autogate or wb-ai-check counts (all time: the A/B test is slow to fill).
+ * by_filter["<surface|all>|<kind|all>"] serves the page's two filter pill rows.
+ */
+export function precheckAbSummary(lines) {
+  const runs = lines.filter((l) => PRECHECK_METHODS.includes(l.precheck_method));
+  const by_surface = Object.fromEntries(PRECHECK_SURFACES.map((s) => [s, byMethod(runs.filter((l) => pcOf(l).surface === s))]));
+  const by_kind = Object.fromEntries(PRECHECK_KINDS.map((k) => [k, byMethod(runs.filter((l) => pcOf(l).kind === k))]));
+  const by_filter = {};
+  for (const s of ['all', ...PRECHECK_SURFACES]) {
+    for (const k of ['all', ...PRECHECK_KINDS]) {
+      by_filter[s + '|' + k] = byMethod(runs.filter((l) => (s === 'all' || pcOf(l).surface === s) && (k === 'all' || pcOf(l).kind === k)));
+    }
+  }
+  const rows = runs.map((l) => {
+    const p = pcOf(l);
+    return {
+      id: l.id, at: l.at ?? null, mission: l.mission ?? null, method: l.precheck_method, gate: l.precheck_gate ?? null,
+      surface: p.surface ?? null, kind: p.kind ?? null, duration_sec: nonNeg(p.duration_sec), bugs_found: nonNeg(p.bugs_found),
+      ui_defects_found: nonNeg(p.ui_defects_found), false_positives: nonNeg(p.false_positives), qa_escapes: nonNeg(p.qa_escapes),
+      expecteds_covered_pct: nonNeg(p.expecteds_covered_pct),
+    };
+  });
+  return { methods: by_filter['all|all'], by_surface, by_kind, by_filter, rows };
+}
+
+/** health({home, evals, now}) -> {lines (newest first), summary, evals, gate_blocks, precheck_ab} */
 export async function health({ home = pipelineHome(), evals = evalsDir(), now = Date.now } = {}) {
   const nowMs = now();
   const lines = await readMetrics(home);
   const [ev, gate_blocks] = await Promise.all([readEvals(evals), readGateBlocks(home, nowMs)]);
-  return { lines: [...lines].reverse(), summary: summarize(lines, nowMs), evals: ev, gate_blocks };
+  return { lines: [...lines].reverse(), summary: summarize(lines, nowMs), evals: ev, gate_blocks, precheck_ab: precheckAbSummary(lines) };
 }

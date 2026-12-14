@@ -76,11 +76,20 @@ A lane event is a mission event with a `lane` key:
 ## Metrics log (phase 2) — plan: inbox/PLAN-phase2.md
 - File: `<PIPELINE_HOME>/metrics.jsonl`, append-only. Writers: `state.py metrics add|set` and the server (`set` rows only).
 - Line row (written by `state.py metrics add <slug> <id> --merged-at --merge-sha [--pr-created-at]` in Finish step 5):
-  `{"kind":"line","id":"<YYYYMMDDTHHMMSS>-<mission id>","at",mission:{repo_slug,id,ticket,title},pr:{number,url},merged_at,merge_sha,pr_created_at,pr_open_to_merge_min,wall_minutes,agent_minutes (closed lanes),review_fix_rounds (counters.fix_review),greptile,validate:{result (from stages.validate.verdict),phuc_verdict},risk:{agent (from stages.handoff.risk),phuc},handoff_score (stages.handoff.score),precheck_gate (stages.precheck.gate),reverted,tokens,trace:{mission_file,files_dir}}`.
+  `{"kind":"line","id":"<YYYYMMDDTHHMMSS>-<mission id>","at",mission:{repo_slug,id,ticket,title},pr:{number,url},merged_at,merge_sha,pr_created_at,pr_open_to_merge_min,wall_minutes,agent_minutes (closed lanes),review_fix_rounds (counters.fix_review),greptile,validate:{result (from stages.validate.verdict),phuc_verdict},risk:{agent (from stages.handoff.risk),phuc},handoff_score (stages.handoff.score),precheck_gate (stages.precheck.gate),precheck_method (stages.precheck.method: "autogate"|"wb-ai-check"|null),precheck:{...},reverted,tokens,trace:{mission_file,files_dir}}`.
+  `precheck` is the normalized A/B metrics object (stages.precheck.metrics, written by `state.py precheck-metrics`), always with every key:
+  `{method, surface: field|web|both|null, kind: bug|feature|null, duration_sec, phase_sec:{setup_build, unit_tdd, e2e_walk, report}, cases_planned, cases_run (passed+failed), cases_passed, cases_failed, cases_blocked, cases_not_covered (result not-run/skipped), expecteds_covered_pct, platforms:[...], defect_patterns_checked, ui_audit_suspects, bugs_found (failed cases with class bug-app), ui_defects_found, false_positives (failed cases with class test-drift or flaky), blocked_reason, fix_rounds_triggered (counters.fix_precheck), qa_escapes (null at add time)}`.
+  A number we could not read is null. Older lines have no `precheck_method` / `precheck` keys.
   The same mission and merge_sha again prints the existing id and writes nothing.
 - Set row: `{"kind":"set","id":<line id>,"at","field","value"}`. Fields and values (both writers check them):
   `risk.agent`, `risk.phuc`: Low|Medium|High|null · `validate.result`: clear|paused|null · `validate.phuc_verdict`: right|wrong|null ·
-  `reverted`: {at, sha, note} or null · `tokens`: integer ≥ 0 or null. Readers fold rows in file order and skip bad rows.
+  `reverted`: {at, sha, note} or null · `tokens`: integer ≥ 0 or null · `precheck.qa_escapes`: integer ≥ 0 or null (bugs QA found after the merge that the precheck missed; the fold creates `precheck` on an older line). Readers fold rows in file order and skip bad rows.
+
+## Precheck A/B — scripts/state.py
+- Mission `stages.precheck`: `{status, method: ""|"autogate"|"wb-ai-check", worker, path, gate, post, metrics: {}}`.
+- `state.py precheck-pick <slug> <id> [--method M]`: prints the method. A mission with a method keeps it (no cursor move). Else `--method`, or the round-robin cursor `precheck_rr` in coordinator.json (unset → autogate, then it flips each pick). `--method` never moves the cursor. Exit 3: no mission.
+- `state.py precheck-metrics <slug> <id> --from <json> [--duration-sec N] [--surface S] [--kind K]`: reads precheck.json (`schema: "precheck/v1"`) or autogate.json, prints and stores the `precheck` object above in `stages.precheck.metrics`. Both files: `cases[]` with `result` passed|failed|blocked|not-run and `class`; `expecteds[]` with `cases` (or a case `expectedId`); `gate`, `gateReasons`. Optional keys read in snake_case or camelCase: `method`, `surface`, `kind`, `duration_sec`, `phase_sec`, `platforms`, `expecteds_covered_pct`, `defect_patterns_checked`, `ui_audit_suspects`, `ui_defects` / `ui_defects_found`, `blocked_reason` (a list counts its items). With no `surface` it comes from the case surfaces (flutter → field, web → web, both → both); no `kind` → the mission kind. Exit 3: no mission, unreadable JSON.
+- `state.py metrics precheck-compare [--surface] [--kind] [--json]`: the method summary below, per method, all lines.
 
 ## Proposals
 - `<PIPELINE_HOME>/proposals/<id>.json`: `{id, created, updated, title, why, evidence:[line ids], target, diff_path, status: needs_review|approved|rejected, decision:{at, note}|null}`.
@@ -90,8 +99,12 @@ A lane event is a mission event with a `lane` key:
 - `readMetrics(home) → lines` (oldest first), `setMetric(home, id, field, value) → line` (NOT_FOUND / BAD_VALUE), `failuresOf(line) → [{station, cause}]`,
   `summarize(lines, nowMs) → {n, total, enough (n ≥ 20), window_days: 30, strip:[{key,label,value|null,unit,detail,series}], failures:[{station,cause,count,line_ids,last}]}`,
   `readEvals(dir = EVALS_DIR or ~/brain/evals) → [{name, runs:[{run,passed,total,pct}]}]` (newest run first; a run's score is its last "X/Y = N%"),
-  `listProposals(home)`, `decideProposal(home, id, decision, note)` (NOT_FOUND / NOT_DECIDABLE / BAD_VALUE), `health({home, evals, now}) → {lines (newest first), summary, evals}`.
+  `listProposals(home)`, `decideProposal(home, id, decision, note)` (NOT_FOUND / NOT_DECIDABLE / BAD_VALUE), `health({home, evals, now}) → {lines (newest first), summary, evals, gate_blocks, precheck_ab}`.
+- `precheckAbSummary(lines) → {methods, by_surface:{field|web|both: methods}, by_kind:{bug|feature: methods}, by_filter:{"<all|field|web|both>|<all|bug|feature>": methods}, rows:[{id, at, mission, method, gate, surface, kind, duration_sec, bugs_found, ui_defects_found, false_positives, qa_escapes, expecteds_covered_pct}]}`.
+  Every line whose `precheck_method` is autogate or wb-ai-check counts (all time, no 30-day window). `methods` = `{autogate: S, "wb-ai-check": S}`; `methodSummary(lines) → S` =
+  `{runs, median_duration_sec, median_phase_sec:{setup_build, unit_tdd, e2e_walk, report}, bugs_found, avg_bugs_per_run, ui_defects_found, false_positives, qa_escapes (null when no line has one), median_coverage_pct, green_rate, red_rate, blocked_rate, human_interrupt_rate, bugs_per_hour}`.
+  Rates are whole percents of runs from `precheck_gate` (GREEN or skipped = green; human interrupt = any gate but GREEN/skipped, as SKILL.md 8b stops the mission then). `bugs_per_hour` = bugs of the timed runs / their hours. Same numbers as `state.py precheck-compare`.
 
 ## Routes (phase 2)
-- `GET /api/health`, `GET /api/proposals` (token like other GETs).
+- `GET /api/health` (adds `precheck_ab`; the older keys are unchanged), `GET /api/proposals` (token like other GETs).
 - `POST /api/metrics/<id>/set {field, value}` → 200 {line} | 400 | 404. `POST /api/proposals/<id>/decide {decision, note}` → 200 {proposal} | 400 | 404 | 409.
