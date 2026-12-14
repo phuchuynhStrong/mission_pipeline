@@ -216,14 +216,14 @@ class FleetStore extends ChangeNotifier {
       final result = await _pairExchangeFn(
         hubUrl: hubUrl.trim(),
         code: code.trim(),
-        name: deviceName.trim().isEmpty ? 'Fleet Mobile' : deviceName.trim(),
+        name: deviceName.trim().isEmpty ? 'Pactory' : deviceName.trim(),
         platform: platform,
       );
       final cfg = ConnectionConfig(
         hubUrl: hubUrl.trim(),
         token: result.deviceToken,
         deviceId: result.deviceId,
-        deviceName: deviceName.trim().isEmpty ? 'Fleet Mobile' : deviceName.trim(),
+        deviceName: deviceName.trim().isEmpty ? 'Pactory' : deviceName.trim(),
         authMode: AuthMode.paired,
       );
       _attachConfig(cfg);

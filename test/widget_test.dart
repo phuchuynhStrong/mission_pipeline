@@ -15,7 +15,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(PairScreen), findsOneWidget);
-    expect(find.text('Fleet Hub Mobile'), findsOneWidget);
+    expect(find.text('Pactory'), findsWidgets);
   });
 
   testWidgets('FleetMobileApp shows HomeShell when connected', (tester) async {

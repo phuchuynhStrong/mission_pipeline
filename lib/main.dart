@@ -57,7 +57,7 @@ class _FleetMobileAppState extends State<FleetMobileApp> {
       listenable: _store,
       builder: (context, _) {
         return MaterialApp(
-          title: 'Fleet Hub Mobile',
+          title: 'Pactory',
           debugShowCheckedModeBanner: false,
           theme: FleetTheme.light(),
           darkTheme: FleetTheme.dark(),

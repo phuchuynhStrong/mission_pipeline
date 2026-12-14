@@ -23,7 +23,7 @@ class _PairScreenState extends State<PairScreen> {
   final _formKey = GlobalKey<FormState>();
   final _hubUrlController = TextEditingController();
   final _codeController = TextEditingController();
-  final _deviceNameController = TextEditingController(text: 'Fleet Mobile');
+  final _deviceNameController = TextEditingController(text: 'Pactory');
   final _tokenController = TextEditingController();
 
   _PairMethod _method = _PairMethod.pairingCode;
@@ -121,7 +121,7 @@ class _PairScreenState extends State<PairScreen> {
                       ),
                       const SizedBox(height: 20),
                       Text(
-                        'Fleet Hub Mobile',
+                        'Pactory',
                         textAlign: TextAlign.center,
                         style: Theme.of(context).textTheme.headlineSmall,
                       ),
