@@ -783,6 +783,91 @@ test('Phase 5 E2E: remote artifact & detail preview via Bridge, strict CSP, forb
     assert.equal(largeCmd.result.content, undefined);
     assert.equal(largeCmd.result.bytes, Buffer.byteLength(largeHtml, 'utf8'));
 
+    // 3c. Split Review metadata (?meta=1), stale snapshot (?version=sent), binary image, option-image, and guided-review in Hub mode
+    const rMeta = await fetch(base + '/api/items/item-70/detail?meta=1&version=current', {
+      headers: { 'x-inbox-token': created.token },
+    });
+    assert.equal(rMeta.status, 200);
+    const metaBody = await rMeta.json();
+    assert.equal(metaBody.filename, 'plan.html');
+    assert.equal(metaBody.kind, 'html');
+    assert.equal(metaBody.live_exists, true);
+    assert.equal(metaBody.stale, false);
+
+    // Snapshot drift + version=sent in Hub mode
+    const snapFile = 'item-70-snap.snapshot.md';
+    await fsp.writeFile(path.join(macHome, 'escalations', snapFile), '# Old spec\n', 'utf8');
+    await fsp.writeFile(
+      path.join(macHome, 'escalations', 'item-70-snap.json'),
+      JSON.stringify({
+        ...sampleItem('item-70-snap', 'm70', { slug: 'app' }),
+        detail_path: specPath,
+        detail_snapshot: { file: snapFile, sha256: 'deadbeef', captured_at: '2026-01-01T00:00:00Z' },
+      }, null, 2),
+      'utf8',
+    );
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+    const imgPath = path.join(filesDir, 'shot.png');
+    await fsp.writeFile(imgPath, pngBytes);
+    await fsp.writeFile(
+      path.join(macHome, 'escalations', 'item-70-img.json'),
+      JSON.stringify({
+        ...sampleItem('item-70-img', 'm70', { slug: 'app' }),
+        detail_path: imgPath,
+        options: [{ label: 'Option A', image_path: imgPath }],
+      }, null, 2),
+      'utf8',
+    );
+    const grPath = path.join(filesDir, 'guided_review.json');
+    const diffPath = path.join(filesDir, 'changes.diff');
+    await fsp.writeFile(diffPath, 'diff --git a/foo.js b/foo.js\n--- a/foo.js\n+++ b/foo.js\n@@ -1 +1 @@\n-old\n+new\n', 'utf8');
+    await fsp.writeFile(grPath, JSON.stringify({
+      schema: 'guided-review/v1',
+      summary: 'One file change',
+      sections: [{ title: 'Core', files: [{ path: 'foo.js', note: 'Updated' }] }],
+    }), 'utf8');
+    await fsp.writeFile(
+      path.join(macHome, 'escalations', 'item-70-gr.json'),
+      JSON.stringify({ ...sampleItem('item-70-gr', 'm70', { slug: 'app' }), detail_path: grPath }, null, 2),
+      'utf8',
+    );
+    await bridge.syncDelta([
+      'escalations/item-70-snap.json',
+      'escalations/item-70-img.json',
+      'escalations/item-70-gr.json',
+    ]);
+
+    const rSnapMeta = await fetch(base + '/api/items/item-70-snap/detail?meta=1&version=current', {
+      headers: { 'x-inbox-token': created.token },
+    });
+    assert.equal(rSnapMeta.status, 200);
+    const snapMeta = await rSnapMeta.json();
+    assert.equal(snapMeta.stale, true);
+    assert.equal(snapMeta.snapshot_available, true);
+    assert.equal(snapMeta.kind, 'markdown');
+
+    const rSent = await fetch(base + '/api/items/item-70-snap/detail?version=sent&t=' + created.token);
+    assert.equal(rSent.status, 200);
+    assert.equal(await rSent.text(), '# Old spec\n');
+
+    const rImg = await fetch(base + '/api/items/item-70-img/detail?t=' + created.token);
+    assert.equal(rImg.status, 200);
+    assert.equal(rImg.headers.get('content-type'), 'image/png');
+    assert.deepEqual(Buffer.from(await rImg.arrayBuffer()), pngBytes);
+
+    const rOptImg = await fetch(base + '/api/items/item-70-img/option-image?idx=0&t=' + created.token);
+    assert.equal(rOptImg.status, 200);
+    assert.equal(rOptImg.headers.get('content-type'), 'image/png');
+    assert.deepEqual(Buffer.from(await rOptImg.arrayBuffer()), pngBytes);
+
+    const rGr = await fetch(base + '/api/items/item-70-gr/guided-review?version=current', {
+      headers: { 'x-inbox-token': created.token },
+    });
+    assert.equal(rGr.status, 200);
+    const grBody = await rGr.json();
+    assert.equal(grBody.diff_found, true);
+    assert.equal(grBody.coverage.verified, true);
+
     // 4. Path outside allowedMissionRoots -> 403 forbidden_path
     const rEvil = await fetch(base + '/api/items/item-evil/detail?t=' + created.token);
     assert.equal(rEvil.status, 403);

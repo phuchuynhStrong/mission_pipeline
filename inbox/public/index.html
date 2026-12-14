@@ -3079,7 +3079,7 @@ body.modal-open { overflow: hidden; }
     sendBtn.addEventListener("click", () => { if (maybe && !confirm(MAYBE_CONFIRM)) return; answer(it.id, ta.value); });
 
     const n = notes.get(it.id);
-    host.replaceChildren(
+    host.replaceChildren(...[
       h("p", { class: "q" }, str(it.question)),
       it.recommendation ? h("div", { class: "rec" }, "Agent suggests: ", h("b", {}, str(it.recommendation))) : null,
       optCtrl.el,
@@ -3088,7 +3088,8 @@ body.modal-open { overflow: hidden; }
       failed ? h("p", { class: "msg err" }, "Delivery failed: " + str(it.delivery && it.delivery.error || "unknown error")) : null,
       closed ? h("p", { class: "msg" }, "Status: " + str(it.status) + (it.answer && it.answer.text ? " — “" + str(it.answer.text) + "”" : "")) : null,
       ta,
-      h("div", { class: "send" }, discussBtn, sendBtn, n ? h("span", { class: "msg" + (n.err ? " err" : "") }, n.text) : null));
+      h("div", { class: "send" }, discussBtn, sendBtn, n ? h("span", { class: "msg" + (n.err ? " err" : "") }, n.text) : null),
+    ].filter(Boolean));
   }
 
   function openReviewModal(it) {

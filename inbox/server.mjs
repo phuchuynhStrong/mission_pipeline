@@ -360,7 +360,7 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
     }
   }
 
-  async function fetchHubFile(res, { machine_id, payload }) {
+  async function fetchHubFile(res, { machine_id, payload, wantMeta = false }) {
     try {
       const { settled, command } = await relay.enqueueAndWait({
         machine_id,
@@ -369,19 +369,62 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
         payload,
       }, { timeoutMs: 15_000 });
       if (!settled) return sendJson(res, 504, { error: 'bridge_timeout' });
-      if (command.status !== 'succeeded' || typeof command.result?.content !== 'string') {
+      if (command.status !== 'succeeded' || !command.result || typeof command.result !== 'object') {
         const code = command.result?.statusCode || 502;
         return sendJson(res, code, { error: command.error || 'fetch_failed' });
       }
-      const html = command.result.html === true;
-      res.writeHead(200, {
-        'content-type': (html ? 'text/html' : 'text/plain') + '; charset=utf-8',
+      const r = command.result;
+      if (wantMeta) {
+        if (r.meta && typeof r.meta === 'object') return sendJson(res, 200, r.meta);
+        // Backwards-compatible fallback when talking to an older bridge that ignored meta=1.
+        if (typeof r.content === 'string') {
+          const fname = typeof r.filename === 'string' && r.filename ? r.filename : 'artifact';
+          const kind = r.html === true ? 'html' : artifactKindFor(fname);
+          const imgMime = imageMimeFor(fname);
+          const contentType = imgMime || (kind === 'html' ? 'text/html; charset=utf-8' : 'text/plain; charset=utf-8');
+          return sendJson(res, 200, {
+            detail_path: fname,
+            filename: fname,
+            kind,
+            content_type: contentType,
+            stale: false,
+            snapshot_available: false,
+            live_exists: true,
+            sent_sha256: null,
+            current_sha256: null,
+            captured_at: null,
+            version: payload?.version === 'sent' ? 'sent' : 'current',
+          });
+        }
+        return sendJson(res, r.statusCode || 502, { error: command.error || 'fetch_failed' });
+      }
+      if (r.json && typeof r.json === 'object') {
+        return sendJson(res, 200, r.json);
+      }
+      if (typeof r.content !== 'string') {
+        const code = r.statusCode || 502;
+        return sendJson(res, code, { error: command.error || 'fetch_failed' });
+      }
+      const isBase64 = r.encoding === 'base64';
+      const html = r.html === true;
+      const contentType = typeof r.content_type === 'string' && r.content_type
+        ? r.content_type
+        : ((html ? 'text/html' : 'text/plain') + '; charset=utf-8');
+      const isImage = contentType.startsWith('image/');
+      const headers = {
+        'content-type': contentType,
         'cache-control': 'no-store',
         'x-content-type-options': 'nosniff',
-        'content-security-policy': DETAIL_CSP,
+        'content-security-policy': isImage ? IMAGE_CSP : DETAIL_CSP,
         'referrer-policy': 'no-referrer',
-      });
-      return res.end(command.result.content);
+      };
+      if (r.headers && typeof r.headers === 'object') {
+        for (const [k, v] of Object.entries(r.headers)) {
+          if (/^x-detail-[a-z0-9-]+$/i.test(k) && typeof v === 'string') headers[k.toLowerCase()] = v;
+        }
+      }
+      res.writeHead(200, headers);
+      return res.end(isBase64 ? Buffer.from(r.content, 'base64') : r.content);
     } catch (err) {
       if (err?.code === 'NOT_FOUND') return sendJson(res, 404, { error: String(err.message) });
       if (err?.code === 'MACHINE_OFFLINE') return sendJson(res, 409, { error: 'machine_offline', message: String(err.message) });
@@ -1808,7 +1851,28 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
         const explicitM = url.searchParams.get('machine');
         const owner = explicitM ? { id: explicitM } : await findMachineForItem(home, id, hubOpts);
         if (!owner) return sendJson(res, 404, { error: 'not_found' });
-        return fetchHubFile(res, { machine_id: owner.id, payload: { kind: 'item_detail', id } });
+        const wantVersion = url.searchParams.get('version') === 'sent' ? 'sent' : 'current';
+        const wantMeta = url.searchParams.get('meta') === '1';
+        return fetchHubFile(res, {
+          machine_id: owner.id,
+          payload: { kind: 'item_detail', id, version: wantVersion, meta: wantMeta },
+          wantMeta,
+        });
+      }
+      if (isHub && method === 'GET' && m[2] === 'option-image') {
+        const explicitM = url.searchParams.get('machine');
+        const owner = explicitM ? { id: explicitM } : await findMachineForItem(home, id, hubOpts);
+        if (!owner) return sendJson(res, 404, { error: 'not_found' });
+        const idx = Number(url.searchParams.get('idx'));
+        if (!Number.isInteger(idx) || idx < 0) return sendJson(res, 404, { error: 'no_option' });
+        return fetchHubFile(res, { machine_id: owner.id, payload: { kind: 'item_option_image', id, idx } });
+      }
+      if (isHub && method === 'GET' && m[2] === 'guided-review') {
+        const explicitM = url.searchParams.get('machine');
+        const owner = explicitM ? { id: explicitM } : await findMachineForItem(home, id, hubOpts);
+        if (!owner) return sendJson(res, 404, { error: 'not_found' });
+        const wantVersion = url.searchParams.get('version') === 'sent' ? 'sent' : 'current';
+        return fetchHubFile(res, { machine_id: owner.id, payload: { kind: 'item_guided_review', id, version: wantVersion } });
       }
       if (method === 'POST' && m[2] === 'answer') return handleAnswer(id, req, res);
       if (method === 'POST' && m[2] === 'discuss') return handleDiscuss(id, req, res);
