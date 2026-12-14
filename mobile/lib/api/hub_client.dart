@@ -159,6 +159,22 @@ class HubClient {
     return BootstrapInfo.fromJson(_decodeJsonResponse(response));
   }
 
+  /// Fetches latest self-hosted Android APK release metadata, or null if none.
+  Future<AppReleaseInfo?> fetchLatestRelease() async {
+    final response = await _http
+        .get(_uri('/api/mobile/release'), headers: _authHeaders())
+        .timeout(requestTimeout);
+    if (response.statusCode == 404 || response.statusCode == 501) return null;
+    final decoded = _decodeJsonResponse(response);
+    final raw = decoded['release'];
+    if (raw is! Map) return null;
+    final info = AppReleaseInfo.fromJson(
+      raw.map((k, v) => MapEntry(k.toString(), v)),
+    );
+    if (info.version.isEmpty || info.buildNumber <= 0) return null;
+    return info;
+  }
+
   Future<StateFetchResult> fetchState({
     String? machineId,
     bool bypassEtag = false,

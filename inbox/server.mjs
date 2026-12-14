@@ -31,6 +31,7 @@ import {
 import {
   API_VERSION, startPairing, exchangePairing, verifyDeviceToken,
   listDevices, revokeDevice, updateDevice,
+  getLatestRelease, getReleaseApkPath, saveReleaseStream,
 } from './lib/mobile.mjs';
 import { isPushConfigured, dispatchFleetNotifications } from './lib/push.mjs';
 import { createRateLimiter } from './lib/ratelimit.mjs';
@@ -641,9 +642,54 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
       return sendJson(res, 200, {
         api_version: API_VERSION,
         mode: 'hub',
-        features: { push: pushEnabled, transfer: true, queue: true, artifacts: true },
+        features: { push: pushEnabled, transfer: true, queue: true, artifacts: true, ota: true },
         device: authedDevice,
       });
+    }
+    if (p === '/api/mobile/release') {
+      if (!isHub) return sendJson(res, 501, { error: 'hub_mode_only' });
+      if (method === 'GET') {
+        const release = await getLatestRelease(home);
+        return sendJson(res, 200, { release });
+      }
+      if (method === 'POST') {
+        if (!isDashboardAuth) return sendJson(res, 403, { error: 'dashboard_token_required' });
+        const version = String(req.headers['x-app-version'] || url.searchParams.get('version') || '');
+        const buildNumber = String(req.headers['x-app-build'] || url.searchParams.get('build') || '');
+        const notes = String(req.headers['x-app-notes'] || url.searchParams.get('notes') || '');
+        try {
+          const release = await saveReleaseStream(home, req, { version, buildNumber, notes, now });
+          return sendJson(res, 200, { ok: true, release });
+        } catch (err) {
+          if (err?.code === 'BAD_VALUE') return sendJson(res, 400, { error: String(err.message) });
+          if (err?.code === 'TOO_LARGE') return sendJson(res, 413, { error: String(err.message) });
+          throw err;
+        }
+      }
+      return sendJson(res, 405, { error: 'method_not_allowed' });
+    }
+    if (p === '/api/mobile/release/download') {
+      if (!isHub) return sendJson(res, 501, { error: 'hub_mode_only' });
+      if (method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' });
+      const release = await getLatestRelease(home);
+      if (!release) return sendJson(res, 404, { error: 'no_release' });
+      const apkPath = getReleaseApkPath(home);
+      res.writeHead(200, {
+        'Content-Type': 'application/vnd.android.package-archive',
+        'Content-Length': String(release.size_bytes),
+        'Content-Disposition': `attachment; filename="${release.filename}"`,
+        'X-App-Version': release.version,
+        'X-App-Build': String(release.build_number),
+        'X-App-Sha256': release.sha256,
+        'Cache-Control': 'no-store',
+      });
+      const rs = fs.createReadStream(apkPath);
+      rs.on('error', () => {
+        if (!res.headersSent) sendJson(res, 500, { error: 'read_failed' });
+        else res.destroy();
+      });
+      rs.pipe(res);
+      return;
     }
     if (p === '/api/mobile/pair/start') {
       if (!isHub) return sendJson(res, 501, { error: 'hub_mode_only' });

@@ -144,8 +144,19 @@ class FleetTheme {
   static const double radiusMd = 11;
   static const double radiusLg = 14;
   static const double maxContentWidth = 740;
+  static const double mediumContentWidth = 900;
+  static const double wideContentWidth = 1140;
   static const double railBreakpoint = 680;
+  static const double twoColumnBreakpoint = 860;
   static const String monoFont = 'monospace';
+
+  /// Responsive horizontal page padding: tighter on small phones, generous on
+  /// tablets and desktops.
+  static double pageHorizontalPadding(double availableWidth) {
+    if (availableWidth < 420) return 14;
+    if (availableWidth < 720) return 18;
+    return 24;
+  }
 
   static ThemeData light() => _build(Brightness.light, FleetPalette.light);
   static ThemeData dark() => _build(Brightness.dark, FleetPalette.dark);
@@ -307,15 +318,20 @@ class FleetTheme {
 }
 
 class AdaptivePageBody extends StatelessWidget {
-  const AdaptivePageBody({super.key, required this.child});
+  const AdaptivePageBody({
+    super.key,
+    required this.child,
+    this.maxWidth = FleetTheme.maxContentWidth,
+  });
 
   final Widget child;
+  final double maxWidth;
 
   @override
   Widget build(BuildContext context) {
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: FleetTheme.maxContentWidth),
+        constraints: BoxConstraints(maxWidth: maxWidth),
         child: child,
       ),
     );

@@ -1,10 +1,15 @@
-// Hub-side mobile pairing & revocable per-device auth store. Node 24 built-ins only.
+// Hub-side mobile pairing, revocable per-device auth store & OTA APK release store. Node 24 built-ins only.
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
 export const API_VERSION = 1;
 export const DEVICES_FILE = 'devices.json';
+export const RELEASES_DIR = 'releases';
+export const RELEASE_META_FILE = 'latest.json';
+export const RELEASE_APK_FILE = 'latest.apk';
+export const MAX_APK_BYTES = 150 * 1024 * 1024; // 150 MB
 export const DEFAULT_PAIR_TTL_MS = 60_000;
 export const DEFAULT_LAST_SEEN_THROTTLE_MS = 60_000;
 
@@ -336,4 +341,137 @@ export async function updateDevice(hubHome, deviceId, patch = {}, { now = Date.n
   dev.last_seen = new Date(now()).toISOString();
   await writeDevicesStore(hubHome, devices);
   return sanitizeDevice(dev);
+}
+
+// ---------------------------------------------------------------------------
+// Self-hosted Android OTA APK releases
+// ---------------------------------------------------------------------------
+
+function releasesDir(hubHome) {
+  return path.join(hubHome, RELEASES_DIR);
+}
+
+export function getReleaseApkPath(hubHome) {
+  return path.join(releasesDir(hubHome), RELEASE_APK_FILE);
+}
+
+function releaseMetaPath(hubHome) {
+  return path.join(releasesDir(hubHome), RELEASE_META_FILE);
+}
+
+/**
+ * Read the latest published Android APK release metadata, or null if none.
+ */
+export async function getLatestRelease(hubHome) {
+  try {
+    const raw = JSON.parse(await fsp.readFile(releaseMetaPath(hubHome), 'utf8'));
+    if (!raw || typeof raw !== 'object') return null;
+    await fsp.access(getReleaseApkPath(hubHome), fs.constants.R_OK);
+    return {
+      ...raw,
+      download_path: '/api/mobile/release/download',
+    };
+  } catch (err) {
+    if (err?.code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
+/**
+ * Stream an incoming APK upload atomically into `<hubHome>/releases/latest.apk`,
+ * computing SHA-256 and byte length on the fly, then atomically write `latest.json`.
+ */
+export async function saveReleaseStream(
+  hubHome,
+  readable,
+  { version, buildNumber, notes = '', maxBytes = MAX_APK_BYTES, now = Date.now } = {},
+) {
+  const cleanVersion = typeof version === 'string' ? version.trim() : '';
+  if (!cleanVersion || !/^[0-9]+\.[0-9]+\.[0-9]+([a-zA-Z0-9.-]*)?$/.test(cleanVersion)) {
+    throw Object.assign(new Error('valid X-App-Version (e.g. 1.2.0) is required'), { code: 'BAD_VALUE' });
+  }
+  const parsedBuild = Number.parseInt(String(buildNumber ?? ''), 10);
+  if (!Number.isFinite(parsedBuild) || parsedBuild <= 0) {
+    throw Object.assign(new Error('positive integer X-App-Build is required'), { code: 'BAD_VALUE' });
+  }
+  const cleanNotes = typeof notes === 'string' ? notes.trim().slice(0, 500) : '';
+
+  const dir = releasesDir(hubHome);
+  await fsp.mkdir(dir, { recursive: true });
+  const apkFile = getReleaseApkPath(hubHome);
+  const tmpApk = apkFile + '.tmp-' + process.pid + '-' + crypto.randomBytes(4).toString('hex');
+
+  const hash = crypto.createHash('sha256');
+  let totalBytes = 0;
+
+  try {
+    const ws = fs.createWriteStream(tmpApk, { flags: 'wx', mode: 0o600 });
+    await new Promise((resolve, reject) => {
+      let settled = false;
+      const fail = (err) => {
+        if (settled) return;
+        settled = true;
+        ws.destroy();
+        reject(err);
+      };
+      ws.on('error', fail);
+      readable.on('error', fail);
+      readable.on('data', (chunk) => {
+        totalBytes += chunk.length;
+        if (totalBytes > maxBytes) {
+          readable.pause();
+          fail(Object.assign(new Error('APK exceeds max allowed size'), { code: 'TOO_LARGE' }));
+          return;
+        }
+        hash.update(chunk);
+        if (!ws.write(chunk)) {
+          readable.pause();
+          ws.once('drain', () => readable.resume());
+        }
+      });
+      readable.on('end', () => {
+        if (settled) return;
+        ws.end(() => {
+          if (!settled) {
+            settled = true;
+            resolve();
+          }
+        });
+      });
+    });
+
+    if (totalBytes === 0) {
+      throw Object.assign(new Error('empty APK upload'), { code: 'BAD_VALUE' });
+    }
+
+    await fsp.rename(tmpApk, apkFile);
+  } catch (err) {
+    await fsp.rm(tmpApk, { force: true });
+    throw err;
+  }
+
+  const meta = {
+    version: cleanVersion,
+    build_number: parsedBuild,
+    filename: `pactory-${cleanVersion}+${parsedBuild}.apk`,
+    size_bytes: totalBytes,
+    sha256: hash.digest('hex'),
+    notes: cleanNotes,
+    uploaded_at: new Date(now()).toISOString(),
+  };
+
+  const metaFile = releaseMetaPath(hubHome);
+  const tmpMeta = metaFile + '.tmp-' + process.pid + '-' + crypto.randomBytes(4).toString('hex');
+  try {
+    await fsp.writeFile(tmpMeta, JSON.stringify(meta, null, 2) + '\n', { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    await fsp.rename(tmpMeta, metaFile);
+  } catch (err) {
+    await fsp.rm(tmpMeta, { force: true });
+    throw err;
+  }
+
+  return {
+    ...meta,
+    download_path: '/api/mobile/release/download',
+  };
 }

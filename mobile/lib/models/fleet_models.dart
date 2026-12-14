@@ -161,6 +161,46 @@ class BootstrapInfo {
   }
 }
 
+class AppReleaseInfo {
+  const AppReleaseInfo({
+    required this.version,
+    required this.buildNumber,
+    required this.downloadPath,
+    this.filename,
+    this.sizeBytes = 0,
+    this.sha256,
+    this.notes,
+    this.uploadedAt,
+  });
+
+  final String version;
+  final int buildNumber;
+  final String downloadPath;
+  final String? filename;
+  final int sizeBytes;
+  final String? sha256;
+  final String? notes;
+  final String? uploadedAt;
+
+  String get displayVersion => 'v$version ($buildNumber)';
+
+  factory AppReleaseInfo.fromJson(Map<String, dynamic> json) {
+    return AppReleaseInfo(
+      version: _asString(json['version']),
+      buildNumber: _asInt(json['build_number'], 0),
+      downloadPath: _asString(
+        json['download_path'],
+        '/api/mobile/release/download',
+      ),
+      filename: _asNullableString(json['filename']),
+      sizeBytes: _asInt(json['size_bytes'], 0),
+      sha256: _asNullableString(json['sha256']),
+      notes: _asNullableString(json['notes']),
+      uploadedAt: _asNullableString(json['uploaded_at']),
+    );
+  }
+}
+
 class RepoInfo {
   const RepoInfo({required this.name, required this.path});
 

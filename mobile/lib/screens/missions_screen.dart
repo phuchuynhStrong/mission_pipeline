@@ -4,14 +4,16 @@ import 'package:flutter/services.dart';
 import '../models/fleet_models.dart';
 import '../state/fleet_store.dart';
 import '../theme/fleet_theme.dart';
+import '../widgets/compact_rows.dart';
 import '../widgets/linear_primitives.dart';
 import '../widgets/status_badges.dart';
 import 'mission_detail_screen.dart';
 
-enum _MissionStatusFilter { all, active, waiting, done }
+enum _MissionStatusFilter { active, waiting, all, done }
 
-/// Linear-style Missions & Queue list — monochrome header action, calm
-/// hairline issue rows, whisper-thin stage progress, and streamlined Launch Sheet.
+/// Compact, Active-first Missions & Queue browser — collapsible search,
+/// urgency-grouped 2-line mission rows with inline Answer chips, and
+/// responsive layout across phones, tablets, and desktops.
 class MissionsScreen extends StatefulWidget {
   const MissionsScreen({super.key, required this.store});
 
@@ -24,12 +26,24 @@ class MissionsScreen extends StatefulWidget {
 class _MissionsScreenState extends State<MissionsScreen> {
   final _searchController = TextEditingController();
   String _query = '';
-  _MissionStatusFilter _statusFilter = _MissionStatusFilter.all;
+  bool _searchVisible = false;
+  _MissionStatusFilter _statusFilter = _MissionStatusFilter.active;
 
   @override
   void dispose() {
     _searchController.dispose();
     super.dispose();
+  }
+
+  void _toggleSearch() {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _searchVisible = !_searchVisible;
+      if (!_searchVisible) {
+        _searchController.clear();
+        _query = '';
+      }
+    });
   }
 
   bool _matchesQuery(String? a, String? b, String? c, String? d) {
@@ -134,23 +148,84 @@ class _MissionsScreenState extends State<MissionsScreen> {
         final p = FleetPalette.of(context);
         final machines = store.state.machines;
         final queue = store.state.queue;
-        final missions = store.state.missions
+        final allMissions = store.state.missions;
+
+        final activeCount = allMissions.where((m) => !m.terminal).length;
+        final waitingCount = allMissions.where((m) => m.waiting).length;
+        final doneCount = allMissions.where((m) => m.terminal).length;
+
+        final missions = allMissions
             .where(
               (m) =>
                   _matchesStatus(m) &&
                   _matchesQuery(m.title, m.ticket, m.repoSlug, m.stage),
             )
             .toList(growable: false);
+
+        final waitingMissions = missions
+            .where((m) => m.waiting)
+            .toList(growable: false);
+        final runningMissions = missions
+            .where((m) => !m.waiting && !m.terminal)
+            .toList(growable: false);
+        final completedMissions = missions
+            .where((m) => m.terminal && !m.waiting)
+            .toList(growable: false);
+
         final epics = store.state.epics
             .where(
               (e) => _matchesQuery(e.title, e.ticket, e.repoSlug, e.stage),
             )
             .toList(growable: false);
 
+        void openMission(MissionSummary m) {
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => MissionDetailScreen(store: store, summary: m),
+            ),
+          );
+        }
+
+        Widget buildMissionGroup(
+          String title,
+          List<MissionSummary> list,
+          bool wide,
+        ) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const SizedBox(height: 18),
+              LinearSectionHeader(title: title, count: list.length),
+              LinearGroup(
+                children: list.map((m) {
+                  final esc = findOpenEscalationForMission(store.state, m);
+                  return CompactMissionRow(
+                    mission: m,
+                    wide: wide,
+                    onTap: () => openMission(m),
+                    onAnswer: esc != null
+                        ? () => showQuickEscalationSheet(context, store, esc)
+                        : null,
+                  );
+                }).toList(growable: false),
+              ),
+            ],
+          );
+        }
+
         return Scaffold(
           appBar: AppBar(
             title: const Text('Missions'),
             actions: [
+              IconButton(
+                key: const Key('missions_search_toggle'),
+                tooltip: _searchVisible ? 'Hide search' : 'Search missions',
+                onPressed: _toggleSearch,
+                icon: Icon(
+                  _searchVisible ? Icons.search_off_rounded : Icons.search_rounded,
+                  size: 19,
+                ),
+              ),
               LinearButton(
                 key: const Key('missions_launch_fab'),
                 label: 'Launch',
@@ -169,375 +244,332 @@ class _MissionsScreenState extends State<MissionsScreen> {
               const SizedBox(width: 8),
             ],
           ),
-          body: AdaptivePageBody(
-            child: RefreshIndicator(
-              onRefresh: () => store.refresh(bypassEtag: true),
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(20, 6, 20, 36),
-                children: [
-                  // Minimal recessed search input
-                  TextField(
-                    key: const Key('missions_search_field'),
-                    controller: _searchController,
-                    style: TextStyle(fontSize: 13.5, color: p.textPrimary),
-                    decoration: InputDecoration(
-                      hintText: 'Filter missions, tickets, repos...',
-                      prefixIcon: Icon(
-                        Icons.search_rounded,
-                        size: 18,
-                        color: p.textTertiary,
-                      ),
-                      suffixIcon: _query.isNotEmpty
-                          ? IconButton(
-                              onPressed: () {
-                                _searchController.clear();
-                                setState(() => _query = '');
-                              },
-                              icon: Icon(
-                                Icons.close_rounded,
-                                size: 16,
-                                color: p.textTertiary,
-                              ),
-                            )
-                          : null,
-                    ),
-                    onChanged: (v) => setState(() => _query = v.trim()),
-                  ),
-                  const SizedBox(height: 14),
+          body: LayoutBuilder(
+            builder: (context, constraints) {
+              final wide = constraints.maxWidth >= FleetTheme.railBreakpoint;
+              final hPad =
+                  FleetTheme.pageHorizontalPadding(constraints.maxWidth);
 
-                  // Clean underline/minimal text tabs + Mac filter
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        ..._MissionStatusFilter.values.map((f) {
-                          final selected = _statusFilter == f;
-                          final label = switch (f) {
-                            _MissionStatusFilter.all => 'All',
-                            _MissionStatusFilter.active => 'Active',
-                            _MissionStatusFilter.waiting => 'Waiting',
-                            _MissionStatusFilter.done => 'Done',
-                          };
-                          return Padding(
-                            padding: const EdgeInsets.only(right: 4),
-                            child: _QuietFilterTab(
-                              label: label,
-                              selected: selected,
-                              onTap: () {
-                                HapticFeedback.selectionClick();
-                                setState(() => _statusFilter = f);
-                              },
-                            ),
-                          );
-                        }),
-                        if (machines.isNotEmpty) ...[
-                          Container(
-                            height: 14,
-                            width: 1,
-                            margin: const EdgeInsets.symmetric(horizontal: 10),
-                            color: p.border,
-                          ),
-                          _QuietFilterTab(
-                            label: 'All Macs',
-                            selected: store.machineFilter == null,
-                            onTap: () {
-                              HapticFeedback.selectionClick();
-                              store.setMachineFilter(null);
-                            },
-                          ),
-                          const SizedBox(width: 4),
-                          ...machines.map(
-                            (m) => Padding(
-                              padding: const EdgeInsets.only(right: 4),
-                              child: _QuietFilterTab(
-                                key: Key('machine_filter_${m.id}'),
-                                label: m.name,
-                                dotColor: machineStatusColor(m.status, p),
-                                selected: store.machineFilter == m.id,
-                                onTap: () {
-                                  HapticFeedback.selectionClick();
-                                  store.setMachineFilter(m.id);
-                                },
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-
-                  // Pending Fleet Queue
-                  if (queue.isNotEmpty) ...[
-                    const SizedBox(height: 22),
-                    LinearSectionHeader(
-                      title: 'Pending Fleet Queue',
-                      count: queue.length,
-                    ),
-                    LinearGroup(
-                      children: queue.map((q) {
-                        return Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 11,
-                          ),
-                          child: Row(
-                            children: [
-                              StatusDot(color: p.signalAmber, size: 7),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      q.displayLabel,
-                                      style: TextStyle(
-                                        fontSize: 13.5,
-                                        fontWeight: FontWeight.w500,
-                                        color: p.textPrimary,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      '${q.repo.split('/').last} · ${q.mode} · ${q.status}',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: p.textTertiary,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              LinearButton(
-                                key: Key('queue_assign_${q.id}'),
-                                label: 'Assign',
-                                variant: LinearButtonVariant.secondary,
-                                compact: true,
-                                onPressed: store.actionBusy
-                                    ? null
-                                    : () => _assignQueueItem(q),
-                              ),
-                              const SizedBox(width: 4),
-                              LinearButton(
-                                key: Key('queue_cancel_${q.id}'),
-                                label: 'Cancel',
-                                variant: LinearButtonVariant.ghost,
-                                compact: true,
-                                onPressed: store.actionBusy
-                                    ? null
-                                    : () => _cancelQueueItem(q),
-                              ),
-                            ],
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                  ],
-
-                  // Epics
-                  if (epics.isNotEmpty) ...[
-                    const SizedBox(height: 24),
-                    LinearSectionHeader(title: 'Epics', count: epics.length),
-                    LinearGroup(
-                      children: epics.map((e) {
-                        return Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 12,
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.layers_outlined,
-                                size: 16,
-                                color: p.textTertiary,
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      e.displayTitle,
-                                      style: TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w500,
-                                        color: p.textPrimary,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      [
-                                        e.repoSlug,
-                                        if (e.stage != null) e.stage!,
-                                        if (e.missionsCount > 0)
-                                          '${e.missionsCount} missions',
-                                        if (e.machineName != null)
-                                          e.machineName!,
-                                      ].join(' · '),
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: p.textTertiary,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                  ],
-
-                  // Missions
-                  const SizedBox(height: 24),
-                  LinearSectionHeader(title: 'Missions', count: missions.length),
-                  if (missions.isEmpty)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 32,
-                      ),
-                      decoration: BoxDecoration(
-                        color: p.surface,
-                        borderRadius: BorderRadius.circular(FleetTheme.radiusMd),
-                        border: Border.all(color: p.border),
-                      ),
-                      child: Column(
-                        children: [
-                          Text(
-                            'No missions match this filter',
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w500,
-                              color: p.textPrimary,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Clear your search or launch a new mission.',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              color: p.textTertiary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    )
-                  else
-                    LinearGroup(
-                      children: missions.map((m) {
-                        final updatedAge = formatIsoAge(m.updated);
-                        final dotColor = stageStatusColor(
-                          m.stage,
-                          m.status,
-                          waiting: m.waiting,
-                          palette: p,
-                        );
-                        final meta = <String>[
-                          m.repoSlug,
-                          if (m.stage != null) m.stage!,
-                          if (m.machineName != null) m.machineName!,
-                          if (m.prNumber != null) 'PR #${m.prNumber}',
-                          if (m.autopilot) 'Autopilot',
-                        ];
-                        return InkWell(
-                          key: Key('mission_card_${m.id}'),
-                          onTap: () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => MissionDetailScreen(
-                                  store: store,
-                                  summary: m,
-                                ),
-                              ),
-                            );
-                          },
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(14, 13, 14, 13),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    StatusDot(
-                                      color: dotColor,
-                                      size: 7,
-                                      glow: m.waiting,
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      m.ticket ?? m.id,
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontFamily: 'monospace',
-                                        fontWeight: FontWeight.w500,
-                                        color: p.textSecondary,
-                                      ),
-                                    ),
-                                    if (m.waiting) ...[
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        'Waiting for you',
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w500,
-                                          color: p.signalAmber,
-                                        ),
-                                      ),
-                                    ],
-                                    const Spacer(),
-                                    if (updatedAge != null)
-                                      Text(
-                                        updatedAge,
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: p.textTertiary,
-                                          fontFeatures: const [
-                                            FontFeature.tabularFigures(),
-                                          ],
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  m.displayTitle,
+              return AdaptivePageBody(
+                maxWidth: wide
+                    ? FleetTheme.mediumContentWidth
+                    : FleetTheme.maxContentWidth,
+                child: RefreshIndicator(
+                  onRefresh: () => store.refresh(bypassEtag: true),
+                  child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: EdgeInsets.fromLTRB(hPad, 4, hPad, 36),
+                    children: [
+                      // Collapsible recessed search input
+                      AnimatedSize(
+                        duration: const Duration(milliseconds: 160),
+                        curve: Curves.easeOutCubic,
+                        child: _searchVisible
+                            ? Padding(
+                                padding: const EdgeInsets.only(bottom: 10),
+                                child: TextField(
+                                  key: const Key('missions_search_field'),
+                                  controller: _searchController,
+                                  autofocus: true,
                                   style: TextStyle(
-                                    fontSize: 14.5,
-                                    fontWeight: FontWeight.w500,
-                                    letterSpacing: -0.15,
+                                    fontSize: 13.5,
                                     color: p.textPrimary,
                                   ),
+                                  decoration: InputDecoration(
+                                    hintText:
+                                        'Filter missions, tickets, repos...',
+                                    prefixIcon: Icon(
+                                      Icons.search_rounded,
+                                      size: 18,
+                                      color: p.textTertiary,
+                                    ),
+                                    suffixIcon: _query.isNotEmpty
+                                        ? IconButton(
+                                            onPressed: () {
+                                              _searchController.clear();
+                                              setState(() => _query = '');
+                                            },
+                                            icon: Icon(
+                                              Icons.close_rounded,
+                                              size: 16,
+                                              color: p.textTertiary,
+                                            ),
+                                          )
+                                        : null,
+                                  ),
+                                  onChanged: (v) =>
+                                      setState(() => _query = v.trim()),
                                 ),
-                                const SizedBox(height: 5),
-                                Text(
-                                  meta.join(' · '),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: p.textTertiary,
+                              )
+                            : const SizedBox.shrink(),
+                      ),
+
+                      // Compact status tabs with live counts + Mac filter
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            ..._MissionStatusFilter.values.map((f) {
+                              final selected = _statusFilter == f;
+                              final label = switch (f) {
+                                _MissionStatusFilter.active =>
+                                  'Active ($activeCount)',
+                                _MissionStatusFilter.waiting =>
+                                  'Waiting ($waitingCount)',
+                                _MissionStatusFilter.all =>
+                                  'All (${allMissions.length})',
+                                _MissionStatusFilter.done =>
+                                  'Done ($doneCount)',
+                              };
+                              return Padding(
+                                padding: const EdgeInsets.only(right: 4),
+                                child: _QuietFilterTab(
+                                  label: label,
+                                  dotColor: f == _MissionStatusFilter.waiting &&
+                                          waitingCount > 0
+                                      ? p.signalAmber
+                                      : null,
+                                  selected: selected,
+                                  onTap: () {
+                                    HapticFeedback.selectionClick();
+                                    setState(() => _statusFilter = f);
+                                  },
+                                ),
+                              );
+                            }),
+                            if (machines.isNotEmpty) ...[
+                              Container(
+                                height: 14,
+                                width: 1,
+                                margin:
+                                    const EdgeInsets.symmetric(horizontal: 10),
+                                color: p.border,
+                              ),
+                              _QuietFilterTab(
+                                label: 'All Macs',
+                                selected: store.machineFilter == null,
+                                onTap: () {
+                                  HapticFeedback.selectionClick();
+                                  store.setMachineFilter(null);
+                                },
+                              ),
+                              const SizedBox(width: 4),
+                              ...machines.map(
+                                (m) => Padding(
+                                  padding: const EdgeInsets.only(right: 4),
+                                  child: _QuietFilterTab(
+                                    key: Key('machine_filter_${m.id}'),
+                                    label: m.name,
+                                    dotColor: machineStatusColor(m.status, p),
+                                    selected: store.machineFilter == m.id,
+                                    onTap: () {
+                                      HapticFeedback.selectionClick();
+                                      store.setMachineFilter(m.id);
+                                    },
                                   ),
                                 ),
-                                if (m.stagesOrder.isNotEmpty) ...[
-                                  const SizedBox(height: 10),
-                                  StageProgressBar(
-                                    stagesOrder: m.stagesOrder,
-                                    stagesSummary: m.stagesSummary,
-                                    currentStage: m.stage,
-                                    waiting: m.waiting,
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+
+                      // Pending Fleet Queue
+                      if (queue.isNotEmpty) ...[
+                        const SizedBox(height: 18),
+                        LinearSectionHeader(
+                          title: 'Pending Fleet Queue',
+                          count: queue.length,
+                        ),
+                        LinearGroup(
+                          children: queue.map((q) {
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 13,
+                                vertical: 9,
+                              ),
+                              child: Row(
+                                children: [
+                                  StatusDot(color: p.signalAmber, size: 7),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          q.displayLabel,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w500,
+                                            color: p.textPrimary,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 1),
+                                        Text(
+                                          '${q.repo.split('/').last} · ${q.mode} · ${q.status}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            color: p.textTertiary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  LinearButton(
+                                    key: Key('queue_assign_${q.id}'),
+                                    label: 'Assign',
+                                    variant: LinearButtonVariant.secondary,
+                                    compact: true,
+                                    onPressed: store.actionBusy
+                                        ? null
+                                        : () => _assignQueueItem(q),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  LinearButton(
+                                    key: Key('queue_cancel_${q.id}'),
+                                    label: 'Cancel',
+                                    variant: LinearButtonVariant.ghost,
+                                    compact: true,
+                                    onPressed: store.actionBusy
+                                        ? null
+                                        : () => _cancelQueueItem(q),
                                   ),
                                 ],
-                              ],
-                            ),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ],
+
+                      // Missions — grouped by urgency
+                      if (missions.isEmpty) ...[
+                        const SizedBox(height: 18),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 18,
+                            vertical: 24,
                           ),
-                        );
-                      }).toList(),
-                    ),
-                ],
-              ),
-            ),
+                          decoration: BoxDecoration(
+                            color: p.surface,
+                            borderRadius:
+                                BorderRadius.circular(FleetTheme.radiusMd),
+                            border: Border.all(color: p.border),
+                          ),
+                          child: Column(
+                            children: [
+                              Text(
+                                _statusFilter == _MissionStatusFilter.active
+                                    ? 'No active missions'
+                                    : 'No missions match this filter',
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: p.textPrimary,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                _statusFilter == _MissionStatusFilter.active &&
+                                        doneCount > 0
+                                    ? 'Switch to All or Done to inspect $doneCount completed runs.'
+                                    : 'Clear your search or launch a new mission.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: p.textTertiary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ] else ...[
+                        if (waitingMissions.isNotEmpty)
+                          buildMissionGroup(
+                            'Waiting for you',
+                            waitingMissions,
+                            wide,
+                          ),
+                        if (runningMissions.isNotEmpty)
+                          buildMissionGroup('Running', runningMissions, wide),
+                        if (completedMissions.isNotEmpty)
+                          buildMissionGroup(
+                            'Completed',
+                            completedMissions,
+                            wide,
+                          ),
+                      ],
+
+                      // Epics
+                      if (epics.isNotEmpty) ...[
+                        const SizedBox(height: 20),
+                        LinearSectionHeader(title: 'Epics', count: epics.length),
+                        LinearGroup(
+                          children: epics.map((e) {
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 13,
+                                vertical: 10,
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.layers_outlined,
+                                    size: 15,
+                                    color: p.textTertiary,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          e.displayTitle,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w500,
+                                            color: p.textPrimary,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 1),
+                                        Text(
+                                          [
+                                            e.repoSlug,
+                                            if (e.stage != null) e.stage!,
+                                            if (e.missionsCount > 0)
+                                              '${e.missionsCount} missions',
+                                            if (e.machineName != null)
+                                              e.machineName!,
+                                          ].join(' · '),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            color: p.textTertiary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
         );
       },

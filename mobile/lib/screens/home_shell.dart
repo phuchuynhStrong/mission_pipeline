@@ -103,8 +103,102 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           ),
         ];
 
+        final update = store.availableUpdate;
         final content = Column(
           children: [
+            if (update != null)
+              Container(
+                key: const Key('ota_update_banner'),
+                decoration: BoxDecoration(
+                  color: p.surfaceRaised,
+                  border: Border(bottom: BorderSide(color: p.border)),
+                ),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 8,
+                ),
+                child: SafeArea(
+                  bottom: false,
+                  child: Row(
+                    children: [
+                      StatusDot(color: p.signalGreen, size: 7, glow: true),
+                      const SizedBox(width: 9),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              store.updateBusy
+                                  ? 'Downloading ${update.displayVersion}${store.updateProgress != null ? ' (${store.updateProgress}%)' : '...'}'
+                                  : 'Update ${update.displayVersion} ready',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: p.textPrimary,
+                              ),
+                            ),
+                            if (store.updateMessage != null)
+                              Text(
+                                store.updateMessage!,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: p.signalAmber,
+                                ),
+                              )
+                            else if (update.notes != null &&
+                                update.notes!.isNotEmpty)
+                              Text(
+                                update.notes!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: p.textSecondary,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      LinearButton(
+                        key: const Key('ota_install_btn'),
+                        label: store.updateBusy ? 'Installing' : 'Install',
+                        compact: true,
+                        loading: store.updateBusy,
+                        onPressed: store.updateBusy
+                            ? null
+                            : () async {
+                                try {
+                                  await store.installAvailableUpdate();
+                                } catch (_) {
+                                  // Error surfaced inline in store.updateMessage.
+                                }
+                              },
+                      ),
+                      if (!store.updateBusy) ...[
+                        const SizedBox(width: 4),
+                        GestureDetector(
+                          key: const Key('ota_dismiss_btn'),
+                          onTap: store.dismissAvailableUpdate,
+                          child: Padding(
+                            padding: const EdgeInsets.all(4),
+                            child: Icon(
+                              Icons.close_rounded,
+                              size: 16,
+                              color: p.textTertiary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
             if (store.error != null)
               Container(
                 color: p.signalRed.withValues(alpha: 0.12),

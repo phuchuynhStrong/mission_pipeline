@@ -486,3 +486,89 @@ test('local mode keeps backwards compatibility and returns 501 for mobile endpoi
     await fs.rm(home, { recursive: true, force: true });
   }
 });
+
+test('E2E Hub OTA release: upload APK with dashboard token, query and download with paired device token', async () => {
+  clearPairingCodes();
+  const home = await mkTmp();
+  const { server, token } = await createServer({ home, mode: 'hub' });
+  try {
+    const base = await listen(server);
+
+    // Pair a mobile device
+    const start = await (await fetch(base + '/api/mobile/pair/start', {
+      method: 'POST',
+      headers: { 'x-inbox-token': token, 'content-type': 'application/json' },
+      body: JSON.stringify({ hub_url: base }),
+    })).json();
+    const { device_token } = await (await fetch(base + '/api/mobile/pair/exchange', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code: start.code, name: 'Pixel 9', platform: 'android' }),
+    })).json();
+
+    // Initially no release exists
+    const emptyRes = await fetch(base + '/api/mobile/release', {
+      headers: { authorization: 'Bearer ' + device_token },
+    });
+    assert.equal(emptyRes.status, 200);
+    assert.equal((await emptyRes.json()).release, null);
+
+    // Device token cannot upload releases (dashboard token required)
+    const fakeApk = Buffer.from('PK\x03\x04fake-android-apk-bytes-v1.2.1');
+    const forbiddenUpload = await fetch(base + '/api/mobile/release', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer ' + device_token,
+        'content-type': 'application/vnd.android.package-archive',
+        'x-app-version': '1.2.1',
+        'x-app-build': '5',
+      },
+      body: fakeApk,
+    });
+    assert.equal(forbiddenUpload.status, 403);
+
+    // Dashboard token uploads APK release
+    const uploadRes = await fetch(base + '/api/mobile/release', {
+      method: 'POST',
+      headers: {
+        'x-inbox-token': token,
+        'content-type': 'application/vnd.android.package-archive',
+        'x-app-version': '1.2.1',
+        'x-app-build': '5',
+        'x-app-notes': 'Compact Inbox & OTA',
+      },
+      body: fakeApk,
+    });
+    assert.equal(uploadRes.status, 200);
+    const uploaded = await uploadRes.json();
+    assert.equal(uploaded.ok, true);
+    assert.equal(uploaded.release.version, '1.2.1');
+    assert.equal(uploaded.release.build_number, 5);
+    assert.equal(uploaded.release.size_bytes, fakeApk.length);
+    assert.equal(uploaded.release.notes, 'Compact Inbox & OTA');
+    assert.match(uploaded.release.sha256, /^[0-9a-f]{64}$/);
+
+    // Device token queries latest release
+    const latestRes = await fetch(base + '/api/mobile/release', {
+      headers: { authorization: 'Bearer ' + device_token },
+    });
+    assert.equal(latestRes.status, 200);
+    const latest = (await latestRes.json()).release;
+    assert.equal(latest.version, '1.2.1');
+    assert.equal(latest.build_number, 5);
+    assert.equal(latest.download_path, '/api/mobile/release/download');
+
+    // Device token downloads APK bytes with matching SHA-256 header
+    const dlRes = await fetch(base + latest.download_path, {
+      headers: { authorization: 'Bearer ' + device_token },
+    });
+    assert.equal(dlRes.status, 200);
+    assert.equal(dlRes.headers.get('content-type'), 'application/vnd.android.package-archive');
+    assert.equal(dlRes.headers.get('x-app-sha256'), latest.sha256);
+    const downloaded = Buffer.from(await dlRes.arrayBuffer());
+    assert.deepEqual(downloaded, fakeApk);
+  } finally {
+    await new Promise((r) => server.close(r));
+    await fs.rm(home, { recursive: true, force: true });
+  }
+});

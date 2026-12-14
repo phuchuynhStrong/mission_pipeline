@@ -4,11 +4,13 @@ import 'package:fleet_mobile/api/hub_client.dart';
 import 'package:fleet_mobile/models/fleet_models.dart';
 import 'package:fleet_mobile/screens/fleet_screen.dart';
 import 'package:fleet_mobile/screens/health_screen.dart';
+import 'package:fleet_mobile/screens/home_shell.dart';
 import 'package:fleet_mobile/screens/inbox_screen.dart';
 import 'package:fleet_mobile/screens/linear_screen.dart';
 import 'package:fleet_mobile/screens/mission_detail_screen.dart';
 import 'package:fleet_mobile/screens/missions_screen.dart';
 import 'package:fleet_mobile/screens/pair_screen.dart';
+import 'package:fleet_mobile/services/ota_updater.dart';
 import 'package:fleet_mobile/state/fleet_store.dart';
 import 'package:fleet_mobile/theme/fleet_theme.dart';
 import 'package:fleet_mobile/widgets/lane_timeline.dart';
@@ -202,22 +204,133 @@ void main() {
     expect(store.isConnected, isTrue);
   });
 
-  testWidgets('InboxScreen renders escalation and submits Answer', (tester) async {
+  testWidgets('InboxScreen renders escalation, live missions, and submits Answer', (tester) async {
     final calls = <String>[];
     final store = _makeStore(recordedRequests: calls);
 
     await tester.pumpWidget(_wrap(InboxScreen(store: store)));
 
+    expect(find.text('Needs Attention'), findsOneWidget);
+    expect(find.text('In Progress'), findsOneWidget);
     expect(find.text('Approve approach for auth refactor?'), findsOneWidget);
     expect(find.text('Recommended'), findsOneWidget);
-    expect(find.textContaining('MacBook Pro'), findsOneWidget);
+    expect(find.textContaining('MacBook Pro'), findsWidgets);
 
-    await tester.tap(find.text('Approve').first);
-    await tester.pump();
+    // Expand options to inspect full choice list
+    await tester.tap(find.byKey(const Key('inbox_expand_btn_esc-1')));
+    await tester.pumpAndSettle();
+    expect(find.text('Revise'), findsOneWidget);
+
     await tester.tap(find.byKey(const Key('inbox_answer_btn_esc-1')));
     await tester.pumpAndSettle();
 
     expect(calls, contains('POST /api/items/esc-1/answer'));
+  });
+
+  testWidgets('InboxScreen adapts cleanly on phone (375px) and wide desktop (1280px)', (tester) async {
+    final calls = <String>[];
+    final store = _makeStore(recordedRequests: calls);
+
+    // Narrow phone viewport
+    tester.view.physicalSize = const Size(375, 812);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(_wrap(InboxScreen(store: store)));
+    await tester.pumpAndSettle();
+    expect(find.text('Needs Attention'), findsOneWidget);
+    expect(find.text('In Progress'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // Wide desktop two-column viewport
+    tester.view.physicalSize = const Size(1280, 800);
+    await tester.pumpWidget(_wrap(InboxScreen(store: store)));
+    await tester.pumpAndSettle();
+    expect(find.text('Needs Attention'), findsOneWidget);
+    expect(find.text('In Progress'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('MissionsScreen toggles collapsible search and quick-answers waiting mission', (tester) async {
+    final calls = <String>[];
+    final store = _makeStore(recordedRequests: calls);
+
+    await tester.pumpWidget(_wrap(MissionsScreen(store: store)));
+
+    // Search field is collapsed by default
+    expect(find.byKey(const Key('missions_search_field')), findsNothing);
+    await tester.tap(find.byKey(const Key('missions_search_toggle')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('missions_search_field')), findsOneWidget);
+
+    // Quick Answer chip opens escalation sheet and answers inline
+    await tester.tap(find.byKey(const Key('mission_quick_answer_m1')));
+    await tester.pumpAndSettle();
+    expect(find.text('Approve approach for auth refactor?'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('inbox_answer_btn_esc-1')));
+    await tester.pumpAndSettle();
+    expect(calls, contains('POST /api/items/esc-1/answer'));
+  });
+
+  testWidgets('MissionDetailScreen renders inline escalation triage and wide 2-column layout', (tester) async {
+    final calls = <String>[];
+    final store = _makeStore(
+      recordedRequests: calls,
+      extraHandler: (req) async {
+        if (req.url.path == '/api/missions/app/m1') {
+          return http.Response(
+            jsonEncode({
+              'mission': {
+                'repo_slug': 'app',
+                'id': 'm1',
+                'ticket': 'WBS-15469',
+                'title': 'Auth refactor',
+                'stage': 'review',
+                'status': 'waiting_user',
+                'waiting': true,
+                'stages_order': ['plan', 'build', 'review'],
+                'machine_id': 'mac-1',
+                'machine_name': 'MacBook Pro',
+                'machine_status': 'online',
+              },
+              'events': [
+                {'at': '20:00', 'text': 'Waiting for review approval'},
+              ],
+              'artifacts': const [],
+              'timeline': {
+                'height': 100,
+                'columns': const [],
+                'bars': const [],
+                'bands': const [],
+                'ticks': const [],
+              },
+            }),
+            200,
+          );
+        }
+        return http.Response('not found', 404);
+      },
+    );
+
+    tester.view.physicalSize = const Size(1200, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      _wrap(
+        MissionDetailScreen(
+          store: store,
+          summary: store.state.missions.single,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('detail_inline_escalation')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('inbox_answer_btn_esc-1')));
+    await tester.pumpAndSettle();
+    expect(calls, contains('POST /api/items/esc-1/answer'));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('MissionsScreen renders queue banner, missions, and Launch Sheet', (tester) async {
@@ -586,4 +699,75 @@ void main() {
 
     expect(calls, contains('POST /api/proposals/prop-1/decide'));
   });
+
+  testWidgets('HomeShell renders OTA update banner, triggers install, and dismisses', (tester) async {
+    final calls = <String>[];
+    String? installedUrl;
+    final store = FleetStore(
+      storage: InMemoryConnectionStorage(),
+      enableSse: false,
+      otaUpdater: _FakeOtaUpdater(
+        onInstall: (url) => installedUrl = url,
+      ),
+      clientFactory: (url, tok) => HubClient(
+        baseUrl: url,
+        token: tok,
+        httpClient: MockClient((req) async {
+          calls.add('${req.method} ${req.url.path}');
+          return http.Response(jsonEncode({'ok': true}), 200);
+        }),
+      ),
+    );
+    store.seedForTest(
+      config: const ConnectionConfig(
+        hubUrl: 'https://hub.example.com',
+        token: 'dev-tok',
+      ),
+      state: _sampleState(),
+      availableUpdate: const AppReleaseInfo(
+        version: '1.2.1',
+        buildNumber: 5,
+        downloadPath: '/api/mobile/release/download',
+        sha256: 'abc123',
+        notes: 'Compact Inbox & OTA',
+      ),
+    );
+
+    await tester.pumpWidget(_wrap(HomeShell(store: store)));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('ota_update_banner')), findsOneWidget);
+    expect(find.text('Update v1.2.1 (5) ready'), findsOneWidget);
+    expect(find.text('Compact Inbox & OTA'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('ota_install_btn')));
+    await tester.pumpAndSettle();
+    expect(installedUrl, 'https://hub.example.com/api/mobile/release/download');
+
+    await tester.tap(find.byKey(const Key('ota_dismiss_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ota_update_banner')), findsNothing);
+  });
+}
+
+class _FakeOtaUpdater implements OtaUpdater {
+  _FakeOtaUpdater({required this.onInstall});
+
+  final ValueChanged<String> onInstall;
+
+  @override
+  Future<InstalledAppVersion?> getInstalledVersion() async =>
+      const InstalledAppVersion(versionName: '1.2.0', buildNumber: 4);
+
+  @override
+  Future<OtaInstallOutcome> downloadAndInstall({
+    required String url,
+    required String token,
+    String? sha256,
+    ValueChanged<int>? onProgress,
+  }) async {
+    onProgress?.call(50);
+    onInstall(url);
+    return OtaInstallOutcome.installing;
+  }
 }

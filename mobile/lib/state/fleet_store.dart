@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/hub_client.dart';
 import '../models/fleet_models.dart';
+import '../services/ota_updater.dart';
 
 abstract class ConnectionStorage {
   Future<ConnectionConfig?> load();
@@ -79,10 +80,12 @@ class FleetStore extends ChangeNotifier {
     ConnectionStorage? storage,
     HubClientFactory? clientFactory,
     PairExchangeFn? pairExchangeFn,
+    OtaUpdater? otaUpdater,
     this.enableSse = true,
   }) : _storage = storage ?? SharedPreferencesConnectionStorage(),
        _clientFactory = clientFactory ?? _defaultClientFactory,
-       _pairExchangeFn = pairExchangeFn ?? _defaultPairExchange;
+       _pairExchangeFn = pairExchangeFn ?? _defaultPairExchange,
+       _otaUpdater = otaUpdater ?? MethodChannelOtaUpdater();
 
   static HubClient _defaultClientFactory(String baseUrl, String token) =>
       HubClient(baseUrl: baseUrl, token: token);
@@ -102,10 +105,13 @@ class FleetStore extends ChangeNotifier {
   final ConnectionStorage _storage;
   final HubClientFactory _clientFactory;
   final PairExchangeFn _pairExchangeFn;
+  final OtaUpdater _otaUpdater;
   final bool enableSse;
 
   HubClient? _client;
   StreamSubscription<String>? _sseSub;
+  DateTime? _lastUpdateCheckAt;
+  int? _dismissedUpdateBuild;
 
   ConnectionConfig? _config;
   BootstrapInfo? _bootstrap;
@@ -122,6 +128,10 @@ class FleetStore extends ChangeNotifier {
   bool _sseConnected = false;
   String? _error;
   ThemeMode _themeMode = ThemeMode.system;
+  AppReleaseInfo? _availableUpdate;
+  bool _updateBusy = false;
+  int? _updateProgress;
+  String? _updateMessage;
 
   ConnectionConfig? get config => _config;
   BootstrapInfo? get bootstrap => _bootstrap;
@@ -139,6 +149,10 @@ class FleetStore extends ChangeNotifier {
   String? get error => _error;
   bool get isConnected => _config != null && _client != null;
   ThemeMode get themeMode => _themeMode;
+  AppReleaseInfo? get availableUpdate => _availableUpdate;
+  bool get updateBusy => _updateBusy;
+  int? get updateProgress => _updateProgress;
+  String? get updateMessage => _updateMessage;
 
   void setThemeMode(ThemeMode mode) {
     if (_themeMode == mode) return;
@@ -162,6 +176,7 @@ class FleetStore extends ChangeNotifier {
         _attachConfig(saved);
         await refresh(bypassEtag: true, silent: true);
         unawaited(refreshRepos());
+        unawaited(checkForUpdate());
         _startSse();
       }
     } catch (e) {
@@ -183,6 +198,7 @@ class FleetStore extends ChangeNotifier {
     List<ProposalItem>? proposals,
     String? machineFilter,
     String? error,
+    AppReleaseInfo? availableUpdate,
   }) {
     if (config != null) {
       _attachConfig(config);
@@ -193,6 +209,7 @@ class FleetStore extends ChangeNotifier {
     if (proposals != null) _proposals = proposals;
     _machineFilter = machineFilter;
     _error = error;
+    _availableUpdate = availableUpdate;
     _initialized = true;
     notifyListeners();
   }
@@ -247,6 +264,7 @@ class FleetStore extends ChangeNotifier {
       }
       await refresh(bypassEtag: true, silent: true);
       unawaited(refreshRepos());
+      unawaited(checkForUpdate(force: true));
       _startSse();
     } catch (e) {
       _error = _formatError(e);
@@ -285,6 +303,7 @@ class FleetStore extends ChangeNotifier {
         // Optional for direct token mode.
       }
       unawaited(refreshRepos());
+      unawaited(checkForUpdate(force: true));
       _startSse();
     } catch (e) {
       candidate.dispose();
@@ -308,6 +327,12 @@ class FleetStore extends ChangeNotifier {
     _healthError = null;
     _machineFilter = null;
     _error = null;
+    _availableUpdate = null;
+    _updateBusy = false;
+    _updateProgress = null;
+    _updateMessage = null;
+    _dismissedUpdateBuild = null;
+    _lastUpdateCheckAt = null;
     await _storage.clear();
     notifyListeners();
   }
@@ -354,6 +379,97 @@ class FleetStore extends ChangeNotifier {
     if (!isConnected) return;
     _startSse();
     unawaited(refresh(silent: true));
+    unawaited(checkForUpdate());
+  }
+
+  /// Checks Hub `/api/mobile/release` and compares build numbers against the
+  /// installed Android package. Throttled to 2 minutes unless [force] is true.
+  Future<void> checkForUpdate({bool force = false}) async {
+    final client = _client;
+    if (client == null || _updateBusy) return;
+    final now = DateTime.now();
+    if (!force &&
+        _lastUpdateCheckAt != null &&
+        now.difference(_lastUpdateCheckAt!) < const Duration(minutes: 2)) {
+      return;
+    }
+    _lastUpdateCheckAt = now;
+    try {
+      final installed = await _otaUpdater.getInstalledVersion();
+      if (installed == null) return;
+      final latest = await client.fetchLatestRelease();
+      if (latest == null) {
+        if (_availableUpdate != null) {
+          _availableUpdate = null;
+          notifyListeners();
+        }
+        return;
+      }
+      if (latest.buildNumber > installed.buildNumber &&
+          latest.buildNumber != _dismissedUpdateBuild) {
+        _availableUpdate = latest;
+        _updateMessage = null;
+        notifyListeners();
+      } else if (_availableUpdate != null &&
+          latest.buildNumber <= installed.buildNumber) {
+        _availableUpdate = null;
+        notifyListeners();
+      }
+    } catch (_) {
+      // Non-fatal: older hubs or transient network drops should never disrupt UI.
+    }
+  }
+
+  void dismissAvailableUpdate() {
+    if (_availableUpdate == null) return;
+    _dismissedUpdateBuild = _availableUpdate!.buildNumber;
+    _availableUpdate = null;
+    _updateMessage = null;
+    _updateProgress = null;
+    notifyListeners();
+  }
+
+  /// Downloads the latest APK from the Hub with SHA-256 verification and
+  /// launches Android's package installer.
+  Future<OtaInstallOutcome> installAvailableUpdate() async {
+    final cfg = _config;
+    final release = _availableUpdate;
+    if (cfg == null || release == null || _updateBusy) {
+      return OtaInstallOutcome.unsupported;
+    }
+    _updateBusy = true;
+    _updateProgress = 0;
+    _updateMessage = null;
+    notifyListeners();
+    try {
+      final path = release.downloadPath.startsWith('/')
+          ? release.downloadPath
+          : '/${release.downloadPath}';
+      final url = '${cfg.normalizedHubUrl}$path';
+      final outcome = await _otaUpdater.downloadAndInstall(
+        url: url,
+        token: cfg.token,
+        sha256: release.sha256,
+        onProgress: (pct) {
+          if (_updateProgress != pct) {
+            _updateProgress = pct;
+            notifyListeners();
+          }
+        },
+      );
+      if (outcome == OtaInstallOutcome.permissionRequired) {
+        _updateMessage =
+            'Enable "Install unknown apps" for Pactory, then tap Install again.';
+      }
+      return outcome;
+    } catch (e) {
+      _updateMessage = _formatError(e);
+      rethrow;
+    } finally {
+      _updateBusy = false;
+      _updateProgress = null;
+      notifyListeners();
+    }
   }
 
   void onAppPaused() {
