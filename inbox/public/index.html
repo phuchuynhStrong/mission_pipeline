@@ -422,20 +422,43 @@ textarea:focus { border-color: var(--accent); outline: none; }
 .btn.disc:hover:not(:disabled) { background: var(--accent); color: var(--on-accent); }
 
 /* Notices */
+.nt-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.nt-head .label { margin: 0; }
+.nt-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }
+.nt-tools .filters { padding: 0; gap: 4px; }
+.nt-tools .filters button { font-size: 11.5px; padding: 3px 8px; }
 .nt {
   display: flex; align-items: flex-start; gap: 8px;
   padding: 8px 10px; margin: 0 0 6px;
   border: 1px solid var(--border); border-radius: var(--r1); background: var(--surface);
-  font-size: 13px; overflow-wrap: anywhere;
+  font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; transition: border-color .12s;
 }
-.nt-body { flex: 1; min-width: 0; }
-.nt .k { font: 600 10.5px var(--mono); color: var(--warn); margin-right: 6px; text-transform: uppercase; }
-.nt .w { color: var(--text-dim); font-size: 12px; margin-left: 6px; }
+.nt:hover { border-color: var(--border-bright); }
+.nt-body { flex: 1; min-width: 0; cursor: pointer; }
+.nt-top { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; flex-wrap: wrap; }
+.nt .k { font: 600 10px var(--mono); color: var(--warn); text-transform: uppercase; letter-spacing: .04em; }
+.nt .k.err { color: var(--err); }
+.nt .k.acc { color: var(--accent-hi); }
+.nt .w { color: var(--text-dim); font-size: 11.5px; }
+.nt-text {
+  color: var(--text-sec);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.nt.open .nt-text { display: block; -webkit-line-clamp: unset; }
 .nt-x {
   border: 0; background: transparent; color: var(--text-dim); cursor: pointer;
-  padding: 2px 5px; border-radius: 4px; font-size: 14px; line-height: 1;
+  padding: 2px 5px; border-radius: 4px; font-size: 14px; line-height: 1; flex-shrink: 0;
 }
 .nt-x:hover { background: var(--err-dim); color: var(--err); }
+.inbox-more {
+  width: 100%; margin: 4px 0 8px; padding: 6px 10px;
+  border: 1px dashed var(--border-bright); border-radius: var(--r1);
+  background: transparent; color: var(--text-dim); font: 500 12px inherit; cursor: pointer;
+}
+.inbox-more:hover { background: var(--surface-hover); color: var(--text); }
+.zero-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 14px; }
+.sched-row { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 13px; }
+.sched-row:last-child { border-bottom: 0; }
 
 /* Missions toolbar & list */
 .mtools {
@@ -1679,10 +1702,14 @@ body.modal-open { overflow: hidden; }
       <div id="wait"></div>
     </section>
     <section class="col">
-      <p class="label">Answered / closed</p>
+      <div class="nt-head"><p class="label">Answered / closed</p><span class="pill dim" id="done-cnt" hidden></span></div>
       <div id="done"></div>
       <div class="sec">
-        <p class="label">Notices</p>
+        <div class="nt-head">
+          <p class="label">Notices</p>
+          <button type="button" class="btn sm ghost" id="nt-clear-all" hidden>Clear visible</button>
+        </div>
+        <div class="nt-tools" id="nt-tools" hidden></div>
         <p class="banner" id="werr" hidden></p>
         <div id="notices"></div>
       </div>
@@ -2455,8 +2482,8 @@ body.modal-open { overflow: hidden; }
       renderDigest(missions, items, notices);
       renderAgentsStrip(liveWorkers, missions);
       renderWaiting(waiting, $("wait"));
-      $("done").replaceChildren(...(done.length ? done.map(doneCard) : [h("p", { class: "empty" }, "No recent answers yet.")]));
-      $("notices").replaceChildren(...(notices.length ? notices.map(noticeRow) : [h("p", { class: "empty" }, "All clear — no open notices.")]));
+      renderDone(done);
+      renderNotices(notices, missions);
       const we = $("werr");
       we.textContent = state.workers_error ? "Worker list failed: " + state.workers_error : "";
       we.hidden = !state.workers_error;
@@ -4238,7 +4265,15 @@ body.modal-open { overflow: hidden; }
       return el;
     });
     for (const id of [...cardCache.keys()]) if (!keep.has(id)) cardCache.delete(id);
-    if (!els.length) els.push(h("div", { class: "empty-box" }, h("strong", {}, "Inbox Zero"), "No decisions waiting for you. The factory is running smoothly."));
+    if (!els.length) {
+      els.push(h("div", { class: "empty-box" },
+        h("strong", {}, "Inbox Zero"),
+        "No decisions waiting for you. The factory is running smoothly.",
+        h("div", { class: "zero-acts" },
+          h("button", { type: "button", class: "btn sm pri", onclick: () => openLaunchModal() }, "+ New mission"),
+          h("a", { class: "btn sm", href: "#/missions" }, "View missions"),
+          h("a", { class: "btn sm", href: "#/health" }, "Factory health"))));
+    }
     const same = els.length === host.children.length && els.every((e, i) => e === host.children[i]);
     if (!same) host.replaceChildren(...els);
   }
@@ -4427,19 +4462,115 @@ body.modal-open { overflow: hidden; }
     if (i >= 0) state.items[i] = item;
   }
 
-  function noticeRow(n) {
+  let doneExpanded = false;
+  let ntExpanded = false;
+  let ntFilter = "all";
+  const ntOpenIds = new Set();
+
+  function renderDone(done) {
+    const cnt = $("done-cnt");
+    if (cnt) { cnt.textContent = String(done.length); cnt.hidden = !done.length; }
+    if (!done.length) { $("done").replaceChildren(h("p", { class: "empty" }, "No recent answers yet.")); return; }
+    const LIMIT = 4;
+    const shown = doneExpanded ? done : done.slice(0, LIMIT);
+    const out = shown.map(doneCard);
+    if (done.length > LIMIT) {
+      out.push(h("button", { type: "button", class: "inbox-more", onclick: () => { doneExpanded = !doneExpanded; renderDone(done); } },
+        doneExpanded ? "Show fewer" : "Show " + (done.length - LIMIT) + " more answered"));
+    }
+    $("done").replaceChildren(...out);
+  }
+
+  function ntBucket(kind) {
+    const k = String(kind || "").toLowerCase();
+    if (k === "escalation" || k === "watchdog") return "escalation";
+    if (k === "risk_gate" || k === "risk") return "risk";
+    if (k === "precheck") return "precheck";
+    if (k === "review" || k === "greptile") return "review";
+    return "other";
+  }
+
+  function noticeRow(n, missionById) {
     const dismiss = h("button", { type: "button", class: "nt-x", title: "Dismiss notice", "aria-label": "Dismiss notice" }, "×");
-    dismiss.addEventListener("click", async () => {
+    dismiss.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
       dismiss.disabled = true;
       const r = await api("/api/notices/" + encodeURIComponent(n.id) + "/clear", { method: "POST", body: "{}" });
       if (r.ok) { toast("Notice dismissed"); load(); }
       else { toast("Could not dismiss notice", "err"); dismiss.disabled = false; }
     });
-    return h("div", { class: "nt" },
-      h("div", { class: "nt-body" }, h("span", { class: "k" }, str(n.kind)), str(n.line),
-        n.mission ? h("span", { class: "w" }, "· " + str(n.mission)) : null,
-        n.at ? h("span", { class: "w" }, "· " + age(n.at)) : null),
+    const k = String(n.kind || "");
+    const kCls = /escalation|watchdog|err/i.test(k) ? " err" : /epic|intake|autopilot/i.test(k) ? " acc" : "";
+    const m = n.mission && missionById.get(String(n.mission).toLowerCase());
+    const clean = str(n.line).replace(/\/Users\/[^\s,;)]+\/([^/\s,;)]+)/g, "$1");
+    const row = h("div", { class: "nt" + (ntOpenIds.has(n.id) ? " open" : "") },
+      h("div", { class: "nt-body", title: "Click to expand or collapse", onclick: () => {
+        if (ntOpenIds.has(n.id)) ntOpenIds.delete(n.id); else ntOpenIds.add(n.id);
+        row.classList.toggle("open");
+      } },
+        h("div", { class: "nt-top" },
+          h("span", { class: "k" + kCls }, str(n.kind)),
+          m ? h("a", { href: mhref(m), style: "font-size:11.5px;font-weight:600", onclick: (ev) => ev.stopPropagation() }, str(m.ticket || m.id))
+            : (n.mission ? h("span", { class: "w" }, str(n.mission)) : null),
+          n.at ? h("span", { class: "w", style: "margin-left:auto" }, age(n.at)) : null),
+        h("div", { class: "nt-text" }, clean)),
       n.id ? dismiss : null);
+    return row;
+  }
+
+  function renderNotices(notices, missions) {
+    const tools = $("nt-tools");
+    const clearBtn = $("nt-clear-all");
+    if (!notices.length) {
+      tools.hidden = true;
+      clearBtn.hidden = true;
+      $("notices").replaceChildren(h("p", { class: "empty" }, "All clear — no open notices."));
+      return;
+    }
+    const missionById = new Map();
+    for (const m of missions || []) {
+      if (m.id) missionById.set(String(m.id).toLowerCase(), m);
+      if (m.ticket) missionById.set(String(m.ticket).toLowerCase(), m);
+    }
+    const counts = { all: notices.length, escalation: 0, risk: 0, precheck: 0, review: 0, other: 0 };
+    for (const n of notices) counts[ntBucket(n.kind)]++;
+    if (ntFilter !== "all" && !counts[ntFilter]) ntFilter = "all";
+    const opts = [["all", "All"], ["escalation", "Escalation"], ["risk", "Risk"], ["precheck", "Precheck"], ["review", "Review"], ["other", "Other"]]
+      .filter(([k]) => k === "all" || counts[k] > 0);
+    tools.hidden = opts.length <= 2;
+    tools.replaceChildren(h("div", { class: "filters", role: "tablist", "aria-label": "Notice filter" },
+      ...opts.map(([k, lbl]) => h("button", {
+        type: "button", role: "tab", "aria-selected": String(ntFilter === k), class: ntFilter === k ? "on" : "",
+        onclick: () => { ntFilter = k; ntExpanded = false; renderNotices(notices, missions); },
+      }, lbl + " " + counts[k]))));
+
+    const visible = ntFilter === "all" ? notices : notices.filter((n) => ntBucket(n.kind) === ntFilter);
+    const clearable = visible.filter((n) => n.id);
+    clearBtn.hidden = !clearable.length;
+    clearBtn.textContent = ntFilter === "all" ? "Clear all (" + clearable.length + ")" : "Clear visible (" + clearable.length + ")";
+    clearBtn.onclick = async () => {
+      if (clearable.length > 5 && !confirm("Dismiss " + clearable.length + " notices?")) return;
+      clearBtn.disabled = true;
+      clearBtn.textContent = "Clearing…";
+      let ok = 0;
+      for (let i = 0; i < clearable.length; i += 8) {
+        const chunk = clearable.slice(i, i + 8);
+        const res = await Promise.all(chunk.map((n) => api("/api/notices/" + encodeURIComponent(n.id) + "/clear", { method: "POST", body: "{}" })));
+        ok += res.filter((r) => r.ok).length;
+      }
+      clearBtn.disabled = false;
+      toast("Dismissed " + ok + (ok === 1 ? " notice" : " notices"));
+      load();
+    };
+
+    const LIMIT = 8;
+    const shown = ntExpanded ? visible : visible.slice(0, LIMIT);
+    const out = shown.map((n) => noticeRow(n, missionById));
+    if (visible.length > LIMIT) {
+      out.push(h("button", { type: "button", class: "inbox-more", onclick: () => { ntExpanded = !ntExpanded; renderNotices(notices, missions); } },
+        ntExpanded ? "Show fewer notices" : "Show " + (visible.length - LIMIT) + " more notices"));
+    }
+    $("notices").replaceChildren(...out);
   }
 
   // ---------- schedules, launch modal, autopilot ----------
