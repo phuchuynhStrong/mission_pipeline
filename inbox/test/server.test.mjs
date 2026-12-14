@@ -252,7 +252,7 @@ test('HTML detail is sandboxed (opaque origin, no same-origin) and sends no refe
   assert.equal(r.status, 200);
   assert.match(r.headers['content-type'], /^text\/html/);
   assert.equal(r.headers['content-security-policy'],
-    "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'");
+    "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data:; connect-src 'none'");
   assert.doesNotMatch(r.headers['content-security-policy'], /allow-same-origin/);
   assert.equal(r.headers['referrer-policy'], 'no-referrer');
   // A fetch from the sandboxed page carries Origin: null; the API refuses it.

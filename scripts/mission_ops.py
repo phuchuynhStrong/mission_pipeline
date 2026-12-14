@@ -389,8 +389,100 @@ def cmd_ui_changed(a, m):
     print("\n".join(["yes", *hits]) if hits else "no")
 
 
+def _count_spec_confirms(spec_path):
+    """Count open CONFIRM checklist items in a qa-handoff.spec.yaml or .spec.json."""
+    try:
+        with open(spec_path, "r", encoding="utf-8") as fh:
+            raw = fh.read()
+    except OSError:
+        return None
+    if spec_path.endswith(".json"):
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            return None
+        count = 0
+        for blk in data.get("blocks") or []:
+            if not isinstance(blk, dict) or blk.get("type") != "checklist":
+                continue
+            is_confirm_block = str(blk.get("id") or "").startswith("confirm")
+            for item in blk.get("items") or []:
+                if not isinstance(item, dict):
+                    continue
+                text = str(item.get("text") or "")
+                done = item.get("done") is True
+                if not done and (is_confirm_block or text.lstrip().startswith("CONFIRM:")):
+                    count += 1
+        return count
+    # Lightweight stdlib YAML parser for ak-render checklist items (no PyYAML needed under python3 -I).
+    count = 0
+    in_confirm_block = False
+    in_items = False
+    cur_item = None
+    def flush_item():
+        nonlocal count, cur_item
+        if cur_item is None:
+            return
+        text = cur_item.get("text", "")
+        done = cur_item.get("done") is True
+        if not done and (in_confirm_block or text.lstrip().startswith("CONFIRM:")):
+            count += 1
+        cur_item = None
+    for line in raw.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.startswith("- type:"):
+            flush_item()
+            in_confirm_block = False
+            in_items = False
+            continue
+        if stripped.startswith("id:"):
+            val = stripped.split(":", 1)[1].strip().strip("'\"")
+            if val.startswith("confirm"):
+                in_confirm_block = True
+            continue
+        if stripped == "items:":
+            flush_item()
+            in_items = True
+            continue
+        if in_items and stripped.startswith("- "):
+            flush_item()
+            body = stripped[2:].strip()
+            if body.startswith("{") and body.endswith("}"):
+                inner = body[1:-1]
+                tm = re.search(r'\btext:\s*(?:"([^"]*)"|\'([^\']*)\'|([^,}]+))', inner)
+                dm = re.search(r'\bdone:\s*(true|false)\b', inner, re.IGNORECASE)
+                text = (tm.group(1) or tm.group(2) or tm.group(3) or "").strip() if tm else ""
+                done = bool(dm and dm.group(1).lower() == "true")
+                cur_item = {"text": text, "done": done}
+                flush_item()
+            else:
+                cur_item = {"text": "", "done": False}
+                if body.startswith("text:"):
+                    cur_item["text"] = body.split(":", 1)[1].strip().strip("'\"")
+                elif body.startswith("done:"):
+                    cur_item["done"] = body.split(":", 1)[1].strip().lower() == "true"
+            continue
+        if in_items and cur_item is not None:
+            if stripped.startswith("text:"):
+                cur_item["text"] = stripped.split(":", 1)[1].strip().strip("'\"")
+            elif stripped.startswith("done:"):
+                cur_item["done"] = stripped.split(":", 1)[1].strip().lower() == "true"
+    flush_item()
+    return count
+
+
 def cmd_confirm_count(a, m):
-    p = os.path.join(files_dir(a), "qa-handoff.html")
+    fdir = files_dir(a)
+    for spec_name in ("qa-handoff.spec.yaml", "qa-handoff.spec.yml", "qa-handoff.spec.json"):
+        sp = os.path.join(fdir, spec_name)
+        if os.path.isfile(sp):
+            n = _count_spec_confirms(sp)
+            if n is not None:
+                print(n)
+                return
+    p = os.path.join(fdir, "qa-handoff.html")
     try:
         with open(p) as f:
             html = f.read()

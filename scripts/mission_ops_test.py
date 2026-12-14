@@ -385,6 +385,39 @@ class ConfirmCountTest(OpsCase):
         self.mission()
         self.assertEqual(self.ops("confirm-count", "app", "m1").returncode, 3)
 
+    def test_counts_open_confirms_from_ak_render_spec_yaml(self):
+        self.mission()
+        spec = (
+            "version: 1\n"
+            "blocks:\n"
+            "  - type: checklist\n"
+            "    id: confirm-boxes\n"
+            "    title: Open Confirmation Items\n"
+            "    items:\n"
+            '      - { text: "CONFIRM: tab label", done: false }\n'
+            '      - { text: "CONFIRM: empty copy", done: true }\n'
+            "      - text: \"CONFIRM: icon style\"\n"
+            "        done: false\n"
+        )
+        self.write(os.path.join(self.files, "qa-handoff.spec.yaml"), spec)
+        self.write(os.path.join(self.files, "qa-handoff.html"), "<!DOCTYPE html><html><body>compiled</body></html>")
+        r = self.ops("confirm-count", "app", "m1")
+        self.assertEqual((r.returncode, r.stdout), (0, "2\n"))
+
+    def test_counts_zero_when_all_spec_confirms_done(self):
+        self.mission()
+        spec = (
+            "version: 1\n"
+            "blocks:\n"
+            "  - type: checklist\n"
+            "    id: confirm-boxes\n"
+            "    items:\n"
+            '      - { text: "CONFIRM: resolved", done: true }\n'
+        )
+        self.write(os.path.join(self.files, "qa-handoff.spec.yaml"), spec)
+        r = self.ops("confirm-count", "app", "m1")
+        self.assertEqual((r.returncode, r.stdout), (0, "0\n"))
+
 
 class CommentCheckNameTest(OpsCase):
     def test_other_file_by_name(self):

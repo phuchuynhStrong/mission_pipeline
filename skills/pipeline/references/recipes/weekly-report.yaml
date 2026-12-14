@@ -1,0 +1,38 @@
+version: 1
+meta:
+  title: Weekly Factory Report — YYYY-MM-DD
+  description: Merge health, failure groupings, gate blocks, precheck A/B results, and proposed improvements.
+theme:
+  preset: swiss-clean
+blocks:
+  - type: hero
+    eyebrow: Factory Weekly · Last 7 Days
+    title: Weekly Health & Improvement Summary
+    description: Metrics, repeated failures, precheck A/B comparison, and skill change proposals.
+  - type: kpi
+    id: weekly-kpis
+    title: Window Snapshot
+    items:
+      - { label: Merges, value: "0", caption: Completed in window }
+      - { label: Gate Blocks, value: "0", caption: Missions sent back to build }
+      - { label: Proposals, value: "0", caption: Ready on Improve screen }
+  - type: table
+    id: failure-groups
+    title: Failures & Disagreements by Station
+    columns: [Station, Cause, Count, Action]
+    rows:
+      - [review, Replace with grouped cause, "2", "Proposal #1"]
+  - type: benchmark-comparison
+    id: precheck-ab
+    title: Precheck A/B Comparison
+    baseline: { label: autogate }
+    candidate: { label: wb-ai-check }
+    metrics:
+      - { label: Median duration, baseline: 180, candidate: 145, better: lower, format: number, unit: s }
+      - { label: Bugs per hour, baseline: 1.2, candidate: 1.6, better: higher, format: number }
+      - { label: QA escapes, baseline: 1, candidate: 0, better: lower, format: integer }
+  - type: checklist
+    id: proposals
+    title: Proposals for Improve Screen
+    items:
+      - { text: "P1: Replace with proposed skill change title", done: false }

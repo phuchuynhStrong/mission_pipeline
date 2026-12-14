@@ -203,6 +203,22 @@ class PlanGateTest(GateCase):
         html = "<html><body><pre>\n<!-- case-tasks:start -->\nVC-01: T1<br>\n<b>VC-02</b>: T2\n<!-- case-tasks:end -->\n</pre>\n<p>tier: cross-app</p></body></html>"
         self.assertEqual(self.plan(html), [])
 
+    def test_pass_ak_render_escaped_html_and_sibling_spec(self):
+        sp = self.f("spec.md", SPEC)
+        frozen = gates.cases_hash(gates.parse_cases(SPEC)[0])
+        escaped_html = (
+            "<!DOCTYPE html><html><body><pre><code>"
+            "&lt;!-- case-tasks:start --&gt;\nVC-01: T1\nVC-02: T2\n&lt;!-- case-tasks:end --&gt;\n"
+            "tier: mobile"
+            "</code></pre></body></html>"
+        )
+        self.assertEqual(gates.gate_plan(self.f("plan.html", escaped_html), sp, frozen), [])
+
+        # Also works when case-tasks live in sibling plan.spec.yaml
+        plain_html = "<!DOCTYPE html><html><body><h1>Plan</h1></body></html>"
+        self.f("plan.spec.yaml", "version: 1\n<!-- case-tasks:start -->\nVC-01: T1\nVC-02: T2\n<!-- case-tasks:end -->\ntier: mobile\n")
+        self.assertEqual(gates.gate_plan(self.f("plan.html", plain_html), sp, frozen), [])
+
     def test_missing_file(self):
         self.assertEqual(codes(gates.gate_plan("", "", "")), ["PLAN-FILE-MISSING"])
 

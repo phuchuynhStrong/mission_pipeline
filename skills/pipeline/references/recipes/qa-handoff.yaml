@@ -1,0 +1,29 @@
+version: 1
+meta:
+  title: QA Test Handoff — Replace with Ticket ID
+  description: Tester walkthrough, expected results, open confirmation items, and scope notes.
+theme:
+  preset: swiss-clean
+blocks:
+  - type: hero
+    eyebrow: QA Handoff · Replace with Ticket ID
+    title: Replace with plain-language feature or fix title
+    description: What changed for users and how to verify it in the app.
+  - type: checklist
+    id: confirm-boxes
+    title: Open Confirmation Items
+    items:
+      - { text: "CONFIRM: Replace with any behavior requiring owner confirmation before publish", done: false }
+  - type: steps
+    id: test-scenarios
+    title: Scenarios to Test
+    items:
+      - title: "Scenario 1: Replace with main user flow"
+        text: "Open the screen, perform the action, and verify the expected result shown in the app."
+      - title: "Scenario 2: Replace with edge case or empty state"
+        text: "Verify the app handles empty, offline, or restricted-role states cleanly."
+  - type: callout
+    id: not-checked
+    tone: info
+    title: Not Checked / Scope Notes
+    text: Replace with any environment or device variation not covered during dev check.

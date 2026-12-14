@@ -1,0 +1,41 @@
+version: 1
+meta:
+  title: Fix Proposals — Replace with Ticket ID
+  description: Review findings requiring a product or design decision before applying fixes.
+theme:
+  preset: swiss-clean
+blocks:
+  - type: hero
+    eyebrow: Review Decisions · Replace with Ticket ID
+    title: Replace with concise one-line summary of findings
+    description: Review each finding below and select the preferred option.
+  - type: code-review
+    id: findings
+    title: Findings Summary
+    items:
+      - kind: question
+        title: "F1 [DECISION]: Replace with finding title (path/to/file.dart:42)"
+        text: "Describe the mismatch between ticket, spec, and implementation."
+      - kind: bad
+        title: "F2 [FIX]: Replace with concrete defect (path/to/file.dart:88)"
+        text: "Describe the defect and concrete fix."
+  - type: comparison
+    id: option-comparison-1
+    title: "F1 Options"
+    left:
+      label: "Option A (Recommended)"
+      items:
+        - "What the user sees: replace with visible outcome"
+        - "What breaks: none"
+        - "Trade-off: replace with trade-off"
+    right:
+      label: "Option B"
+      items:
+        - "What the user sees: replace with alternative outcome"
+        - "What breaks: replace with impact"
+        - "Trade-off: replace with trade-off"
+  - type: callout
+    id: recommendation
+    tone: success
+    title: Recommendation
+    text: Replace with the recommended fix selection and why.

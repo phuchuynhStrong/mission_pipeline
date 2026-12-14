@@ -1,0 +1,38 @@
+version: 1
+meta:
+  title: Epic Build Order — Replace with Epic ID
+  description: Execution waves, inter-child dependencies, and dropped external blockers.
+theme:
+  preset: swiss-clean
+blocks:
+  - type: hero
+    eyebrow: Epic Wave Plan · Replace with Epic ID
+    title: Replace with epic title
+    description: Children grouped by execution wave based on Linear blockers and shared file maps.
+  - type: kanban
+    id: waves
+    title: Execution Waves
+    columns:
+      - { id: wave-1, title: Wave 1 (Ready) }
+      - { id: wave-2, title: Wave 2 (Waits on Wave 1) }
+    cards:
+      - title: Replace with Child 1 Ticket
+        column: wave-1
+        text: "No waits. Independent file map."
+        tags: [ready]
+      - title: Replace with Child 2 Ticket
+        column: wave-2
+        text: "Waits for: Child 1 (shared file: lib/shared/model.dart)."
+        tags: [blocked]
+  - type: table
+    id: dependencies
+    title: Dependency Reasons
+    columns: [Child, Waits for, Reason]
+    rows:
+      - [Child 1, none, No overlaps or blockers]
+      - [Child 2, Child 1, Shared file lib/shared/model.dart]
+  - type: callout
+    id: dropped-links
+    tone: info
+    title: Dropped External Links
+    text: None. (List any non-child blockers or cycle-breaking drops here.)

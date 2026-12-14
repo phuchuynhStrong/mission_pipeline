@@ -22,6 +22,13 @@ text, specs and plans committed to the repo) write no details of this workflow: 
 "worker", "senior", "planner", "reviewer round", "fix round", "Claude", "agent", "dispatch",
 terminal handles or ~/.claude paths. Write as a developer on the team would. Include such
 details only when the user explicitly asks.
+HTML artifacts (ak-render): never hand-write raw HTML/CSS boilerplate. For any HTML artifact
+`<stem>.html`, start from the matching Factory recipe (`python3 -I {plugin_root}/scripts/render.py
+recipe <name>`), write a concise Page Spec to `<stem>.spec.yaml` next to `<stem>.html`, and
+compile it with `python3 -I {plugin_root}/scripts/render.py compile <stem>.spec.yaml --out
+<stem>.html` (add `--public` for committed plans or published QA handoffs). Keep `<stem>.spec.yaml`
+alongside `<stem>.html` so downstream readers (`advisor`, `discuss`, `gates.py`, `mission_ops.py`)
+can inspect structured data directly.
 ```
 
 ## reader
@@ -62,10 +69,12 @@ Write {validate_path}: one section per question with "Answered: <answer> (source
 "Missing: <what is missing>". A question the readings answer counts as answered.
 Verdict UNCLEAR only when a question is Missing; a small gap that a reasonable default fills
 is not Missing (name the default in the section instead).
-When UNCLEAR, also write {validate_page}: an HTML page that lists only the Missing questions,
-each with what the readings show and 2 or 3 possible answers with their effect, then your
-recommendation. Follow the CLAUDE.md HTML page checklist. Do not open it.
-Ownership: only {validate_path} and {validate_page}. No code changes.
+When UNCLEAR, also write {validate_page} using the `validate` ak-render recipe: write the spec
+to {validate_page} with `.html` replaced by `.spec.yaml` (listing only the Missing questions, each
+with what the readings show, 2 or 3 possible answers with their effect, and your recommendation),
+then compile it to {validate_page} via `python3 -I {plugin_root}/scripts/render.py compile`. Do not
+open it.
+Ownership: only {validate_path}, {validate_page}, and its sibling `.spec.yaml`. No code changes.
 Observable acceptance, one of:
 - worker_done --outcome succeeded, body starts `CLEAR`, --report-path {validate_path}.
 - worker_done --outcome succeeded, body starts `UNCLEAR: <n> questions — <one line>`,
@@ -111,10 +120,10 @@ stop with "brainstorm".
 Target: {repo}, current worktree. Mission text: {mission_path}. Readings: {readings_paths}.
 Change: design the solution together with the user, who will type in THIS terminal. Open
 with a short summary of what the readings say and the 2 to 3 design options you see. Draw the
-options as an HTML page with the illustrating-fix-proposals skill, section "Design options
-page" (options first; each with What the user sees / What breaks / Trade-off, its own
-before-after wireframe and flow; recommendation last). Where the skill and the CLAUDE.md
-HTML page checklist differ, the checklist wins. Give the page path in your opening message. Ask the
+options as an HTML page using the `fix-proposals` ak-render recipe (options first; each with What
+the user sees / What breaks / Trade-off, its own before-after comparison and flow; recommendation
+last) compiled via `python3 -I {plugin_root}/scripts/render.py compile`. Give the page path in your
+opening message. Ask the
 user one question at a time. When the user says the design is settled, write the spec to
 {spec_path} (sections: Goal, Scope and non-goals, Current behaviour with citations, Design,
 Data contract, UI, Edge cases, Test list, Open questions). Then ask the user to confirm the
@@ -158,11 +167,12 @@ Focus (unspecified inputs likely to break), unit test list (no widget tests), an
 spec-coverage check. Each task names its files, what to change, and how to verify with
 `flutter analyze` and unit tests, and says whether it touches files no other task touches.
 No full code blocks per step.
-HTML: inline <style> only; no external scripts, stylesheets, fonts or images; no JavaScript.
-Colours as CSS variables with a light and a dark set (prefers-color-scheme). A section nav at
-the top with anchor links; one card per task; paths and symbols in <code>; readable at 375px
-width with no sideways scroll. A diagram only if a flow needs one, as inline SVG.
-Ownership: only {plan_path}. No code changes.
+HTML: write a declarative Page Spec starting from the `plan` ak-render recipe (`python3 -I
+{plugin_root}/scripts/render.py recipe plan`) to {plan_path} with `.html` replaced by `.spec.yaml`
+(keeping the `case-tasks` code block and `tier:` line when verification cases exist), then compile
+to {plan_path} with `python3 -I {plugin_root}/scripts/render.py compile <spec> --out {plan_path}
+--public`.
+Ownership: only {plan_path} and its sibling `.spec.yaml`. No code changes.
 Observable acceptance: {plan_path} exists and opens offline, worker_done --outcome succeeded
 --report-path {plan_path}, and the FIRST line of its body is exactly:
 tasks: <N>; parallel: <yes|no>; spec-is-plan: no
@@ -261,9 +271,10 @@ Observable acceptance, one of:
   --report-path {review_path}; {pr_body_path} exists.
 - FIX findings and no DECISION: worker_done --outcome failed, body starts
   `FIX: <n> findings — <one line>`, --report-path {review_path}.
-- any DECISION finding: first write the fixes page with the illustrating-fix-proposals skill
-  (one card per DECISION or FIX finding) at {review_path} with `.md` replaced by `-fixes.html`,
-  and `open` it. Then worker_done --outcome failed, body starts `NEEDS_USER: <one line>`,
+- any DECISION finding: first write the fixes page using the `fix-proposals` ak-render recipe
+  (one finding per DECISION or FIX item, with option comparisons and recommendation) as a Page Spec
+  at {review_path} with `.md` replaced by `-fixes.spec.yaml`, compile it to `-fixes.html` via
+  `python3 -I {plugin_root}/scripts/render.py compile`, and `open` it. Then worker_done --outcome failed, body starts `NEEDS_USER: <one line>`,
   --report-path {review_path}; then print the page path in this terminal, ask which fixes to
   apply, and stay idle in this terminal so the user can read and discuss the findings here.
 ```
@@ -391,13 +402,15 @@ The agent-work-handoff page for Phuc. Its risk level is the risk gate.
 ```
 Target: worktree {worktree_path}, branch {branch}, PR #{pr_number}. Ticket: {TICKET}.
 Spec: {spec_path}. Precheck report: {precheck_path} (empty when skipped).
-Change: load the agent-work-handoff skill (~/brain/skills/agent-work-handoff/SKILL.md) and
-follow it for PR #{pr_number}. Save the page to {page_path} (not the scratchpad). The level is
-the skill's: the higher of the size rule and the content rule in ~/brain/facts.md. When you are
-unsure between two levels, take the higher one.
-Ownership: only {page_path} and its render files next to it. No code changes, no push, no
+Change: load the agent-work-handoff skill (~/brain/skills/agent-work-handoff/SKILL.md) for the
+risk level rules (the higher of the size rule and the content rule in ~/brain/facts.md; when unsure
+between two levels, take the higher one). Write the handoff Page Spec using the `owner-page`
+ak-render recipe to {page_path} with `.html` replaced by `.spec.yaml` and compile it to {page_path}
+via `python3 -I {plugin_root}/scripts/render.py compile` (or use the skill's own renderer when an
+eval requires it). Save the page to {page_path} (not the scratchpad).
+Ownership: only {page_path}, its sibling `.spec.yaml`, and any render files next to it. No code changes, no push, no
 comment anywhere.
-Observable acceptance: {page_path} exists and render.mjs shows no ✗; worker_done
+Observable acceptance: {page_path} exists and validates cleanly (`render.py validate` or `render.mjs` shows no ✗); worker_done
 --outcome succeeded, body starts `RISK: <Low|Medium|High> — <one line: the top risk>`,
 --report-path {page_path}.
 ```
@@ -422,9 +435,11 @@ Change: decide which children wait for which, then write {order_json} and {order
 4. Write direct waits only. A " running" child never waits; others may wait for it.
 {order_json}: one JSON object with a key for EVERY child id:
 {"<id>": {"waits_for": ["<id>", ...], "why": "<one line: the shared files, or the link>"}}
-{order_html}: one self-contained page (inline <style> only, no scripts, no external files, light and
-dark colours): one column per wave, each child's ticket, its waits and their why, and the dropped links.
-Ownership: only {order_json} and {order_html}. No code changes.
+{order_html}: write a Page Spec starting from the `epic-order` ak-render recipe to {order_html}
+with `.html` replaced by `.spec.yaml` (one kanban column per wave, each child's ticket, its waits
+and their why, and the dropped links), then compile it to {order_html} via `python3 -I
+{plugin_root}/scripts/render.py compile`.
+Ownership: only {order_json}, {order_html}, and its sibling `.spec.yaml`. No code changes.
 Observable acceptance: worker_done --outcome succeeded --report-path {order_json}, and the FIRST line
 of its body is exactly: ORDER: <total number of waits> waits
 ```
@@ -460,10 +475,14 @@ ticket (Phuc, 2026-12-10: publish and comment need no yes). Open CONFIRM boxes s
 ```
 Target: worktree {worktree_path}, branch {branch} (merged), PR #{pr_number}. Ticket: {TICKET}.
 Answers: {answers} (empty on the first run; Phuc's answers to the CONFIRM boxes in finish mode).
-Change: first run (no answers): load the make-handoff-document skill from this repo (.claude/skills/)
-and follow it for {TICKET}, with these changes: write the page to {qa_path} instead of docs/reports/,
-and no review round. Finish mode (answers given): edit only the CONFIRM boxes of {qa_path} with the
-answers; change nothing else.
+Change: first run (no answers): follow the content rules of the repo's make-handoff-document skill
+(.claude/skills/) for {TICKET} (no review round), write the Page Spec using the `qa-handoff`
+ak-render recipe to {qa_path} with `.html` replaced by `.spec.yaml` (putting every open CONFIRM
+item in the `confirm-boxes` checklist with `done: false`), and compile to {qa_path} via `python3 -I
+{plugin_root}/scripts/render.py compile <spec> --out {qa_path} --public`. Finish mode (answers
+given): update only the `confirm-boxes` items in `qa-handoff.spec.yaml` with Phuc's answers (marking
+them `done: true` or removing resolved prompts) and recompile {qa_path} with `--public`; change
+nothing else.
 Then run `python3 -I {plugin_root}/scripts/mission_ops.py confirm-count {slug} {id}`. Not 0: do not
 publish; finish with body `CONFIRM: <n> — <the open boxes, one short line>`.
 0: publish {qa_path} as the skill's step 7 says (Artifact, action publish, capabilities downloads).
@@ -503,9 +522,10 @@ Observable acceptance, one of:
 - rating acceptable and no VERIFIED comment needs a code change (or Greptile never ran):
   worker_done --outcome succeeded, body starts `GREPTILE_OK: <score or none> — <one line>`,
   --report-path {greptile_path}.
-- otherwise: first write the fixes page with the illustrating-fix-proposals skill (one card
-  per VERIFIED comment that needs a code change) at {greptile_path} with `.md` replaced by
-  `-fixes.html`, and `open` it. Then worker_done --outcome failed, body starts
+- otherwise: first write the fixes page using the `fix-proposals` ak-render recipe (one finding
+  per VERIFIED comment that needs a code change) as a Page Spec at {greptile_path} with `.md`
+  replaced by `-fixes.spec.yaml`, compile it to `-fixes.html` via `python3 -I
+  {plugin_root}/scripts/render.py compile`, and `open` it. Then worker_done --outcome failed, body starts
   `NEEDS_USER: <score> — <one line on what to fix>`, --report-path {greptile_path}; then print
   the page path in this terminal, ask which fixes to apply, and stay idle in this terminal so
   the user can read and discuss the findings here.
@@ -525,7 +545,8 @@ Keypoint station: {station}.
 Question: {question}
 Allowed options: {options}
 Detail file: {detail_path}
-Change: read {detail_path}, {mission_path}, and any needed spec, plan, or code files to make a
+Change: read {detail_path} (prefer its sibling `.spec.yaml` when present — it holds the same
+content without HTML boilerplate), {mission_path}, and any needed spec, plan, or code files to make a
 grounded decision for this keypoint. Write a concise rationale (evidence, trade-offs, chosen
 action) to {decision_path}.
 When to decide (`DECISION:`): the evidence in the ticket, codebase, prior decisions, and detail
@@ -559,7 +580,7 @@ Original question: {question}
 Discussion thread so far:
 {thread}
 Latest user message: {user_message}
-Change: read {detail_path}, {spec_path}, and any relevant code or `git diff` in {worktree_or_repo}
+Change: read {detail_path} (prefer its sibling `.spec.yaml` when present), {spec_path}, and any relevant code or `git diff` in {worktree_or_repo}
 to answer the user's latest message directly and accurately. Cite exact `path:line` when referencing
 code or diffs. If the user is weighing options or asking for a fix proposal, give a concrete,
 grounded recommendation with clear trade-offs so they can either ask another follow-up or click a

@@ -17,7 +17,7 @@ File formats (design 5.17):
   found defect      - FD-<nn> | <place> | <in scope|out of scope> | <open|closed> | <who> | <evidence>
   verify report     verify.json, see gate_verify
 """
-import hashlib, json, os, re, subprocess
+import hashlib, html, json, os, re, subprocess
 
 FINDING_TYPES = ("ambiguous", "contradicts", "not testable", "missing case", "already true", "blocked by")
 FAMILIES = ("main", "error", "permission", "regression")
@@ -228,8 +228,19 @@ def gate_plan(plan_path, spec_path, frozen_hash):
         errs.append(("PLAN-NOT-FROZEN", "the cases are not frozen yet: run freeze-cases after the spec gate"))
     elif block is None or cases_hash(block) != frozen_hash:
         errs.append(("PLAN-CASES-CHANGED", "the cases block of the spec changed after it was frozen"))
-    plain = "\n".join(TAG.sub("", line) for line in text.splitlines())  # an HTML plan: tags off, comments kept
+    plain = "\n".join(html.unescape(TAG.sub("", line)) for line in text.splitlines())  # HTML plan: tags off, comments & escaped blocks kept
     hit = CASE_TASKS.search(plain)
+    if not hit and plan_path.endswith(".html"):
+        base = plan_path[:-5]
+        for ext in (".spec.yaml", ".spec.yml", ".spec.json"):
+            spec_text = read_text(base + ext)
+            if spec_text:
+                spec_hit = CASE_TASKS.search(spec_text)
+                if spec_hit:
+                    hit = spec_hit
+                    if not re.search(r"^\s*tier:\s*(\S+)\s*$", plain, re.M):
+                        plain = plain + "\n" + spec_text
+                    break
     mapped = set()
     if not hit:
         errs.append(("PLAN-NO-CASE-TASKS", "no block between <!-- case-tasks:start --> and <!-- case-tasks:end -->"))
