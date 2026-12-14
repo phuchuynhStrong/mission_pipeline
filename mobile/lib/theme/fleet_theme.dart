@@ -145,6 +145,7 @@ class FleetTheme {
   static const double radiusLg = 14;
   static const double maxContentWidth = 740;
   static const double railBreakpoint = 680;
+  static const String monoFont = 'monospace';
 
   static ThemeData light() => _build(Brightness.light, FleetPalette.light);
   static ThemeData dark() => _build(Brightness.dark, FleetPalette.dark);

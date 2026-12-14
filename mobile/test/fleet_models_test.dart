@@ -228,5 +228,142 @@ void main() {
       expect(detail.timeline.ticks.single.label, '20:00');
       expect(detail.git.branch, 'feat/auth');
     });
+
+    test('LinearListResult and LinearIssueDetail parse nested Linear payloads', () {
+      final list = LinearListResult.fromJson({
+        'issues': [
+          {
+            'id': 'uuid-1',
+            'identifier': 'WBS-15469',
+            'title': 'Relay Linear queries through Mac Bridge',
+            'state': {'name': 'In Progress', 'type': 'started'},
+            'priority': 2,
+            'assignee': {'name': 'Phuc'},
+            'team': {'key': 'WBS', 'name': 'Core'},
+            'labels': [
+              {'name': 'hub'},
+              'mobile',
+            ],
+          },
+        ],
+        'truncated': true,
+      });
+
+      expect(list.truncated, isTrue);
+      expect(list.issues, hasLength(1));
+      final issue = list.issues.single;
+      expect(issue.displayKey, 'WBS-15469');
+      expect(issue.stateName, 'In Progress');
+      expect(issue.stateType, 'started');
+      expect(issue.priorityLabel, 'High');
+      expect(issue.assigneeName, 'Phuc');
+      expect(issue.teamKey, 'WBS');
+      expect(issue.labels, ['hub', 'mobile']);
+
+      final detail = LinearIssueDetail.fromJson({
+        'issue': {
+          'id': 'uuid-1',
+          'identifier': 'WBS-15469',
+          'title': 'Relay Linear queries',
+          'description': 'Full ticket body',
+        },
+        'comments': [
+          {
+            'id': 'c1',
+            'body': 'Looks good',
+            'user': {'name': 'Alice'},
+          },
+        ],
+        'children': [
+          {'id': 'uuid-2', 'identifier': 'WBS-15470', 'title': 'Subtask'},
+        ],
+        'relations': [
+          {
+            'id': 'r1',
+            'type': 'blocks',
+            'relatedIssue': {'identifier': 'WBS-15471', 'title': 'Downstream'},
+          },
+        ],
+        'attachments': [
+          {'id': 'a1', 'title': 'PR #418', 'url': 'https://github.com/org/repo/pull/418'},
+        ],
+      });
+
+      expect(detail.issue.description, 'Full ticket body');
+      expect(detail.comments.single.authorName, 'Alice');
+      expect(detail.children.single.displayKey, 'WBS-15470');
+      expect(detail.relations.single.relatedIdentifier, 'WBS-15471');
+      expect(detail.attachments.single.title, 'PR #418');
+    });
+
+    test('HealthData parses summary and computes Precheck A/B fallback from lines', () {
+      final health = HealthData.fromJson({
+        'lines': [
+          {
+            'id': 'l1',
+            'mission': {'ticket': 'WBS-1', 'title': 'Fix bug'},
+            'precheck_gate': 'GREEN',
+            'precheck_method': 'autogate',
+            'precheck': {
+              'surface': 'field',
+              'kind': 'bug',
+              'duration_sec': 300,
+              'bugs_found': 1,
+              'expecteds_covered_pct': 90,
+            },
+          },
+          {
+            'id': 'l2',
+            'mission': {'ticket': 'WBS-2', 'title': 'Add feature'},
+            'precheck_gate': 'RED',
+            'precheck_method': 'wb-ai-check',
+            'precheck': {
+              'surface': 'web',
+              'kind': 'feature',
+              'duration_sec': 600,
+              'bugs_found': 3,
+              'ui_defects_found': 2,
+              'expecteds_covered_pct': 95,
+            },
+          },
+        ],
+        'summary': {
+          'n': 2,
+          'total': 2,
+          'enough': false,
+          'window_days': 30,
+          'strip': [
+            {
+              'key': 'first_pass',
+              'label': 'First-pass yield',
+              'value': 80,
+              'unit': '%',
+              'detail': '4 of 5',
+              'series': [1, 1, 0, 1],
+            },
+          ],
+          'failures': [],
+        },
+        'evals': [
+          {
+            'name': 'gate-eval',
+            'runs': [
+              {'run': '2026-12-14', 'passed': 19, 'total': 20, 'pct': 95},
+            ],
+          },
+        ],
+      });
+
+      expect(health.lines, hasLength(2));
+      expect(health.summary.strip.single.formattedValue, '80%');
+      expect(health.evals.single.latest?.pct, 95);
+      expect(health.precheckAb.hasData, isTrue);
+      expect(health.precheckAb.methods.autogate.runs, 1);
+      expect(health.precheckAb.methods.autogate.greenRate, 100);
+      expect(health.precheckAb.methods.wbAiCheck.runs, 1);
+      expect(health.precheckAb.methods.wbAiCheck.bugsFound, 3);
+      expect(health.precheckAb.forFilter('field', 'bug').autogate.runs, 1);
+      expect(health.precheckAb.forFilter('field', 'bug').wbAiCheck.runs, 0);
+    });
   });
 }

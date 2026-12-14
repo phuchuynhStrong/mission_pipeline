@@ -5,7 +5,9 @@ import '../state/fleet_store.dart';
 import '../theme/fleet_theme.dart';
 import '../widgets/linear_primitives.dart';
 import 'fleet_screen.dart';
+import 'health_screen.dart';
 import 'inbox_screen.dart';
+import 'linear_screen.dart';
 import 'missions_screen.dart';
 
 /// Bespoke Linear/Raycast adaptive shell — ultra-clean monochrome sidebar on
@@ -61,8 +63,10 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         final queueCount = store.state.queue.length;
 
         final screens = [
-          InboxScreen(store: store),
+          InboxScreen(store: store, onNavigateTab: _selectTab),
           MissionsScreen(store: store),
+          LinearScreen(store: store),
+          HealthScreen(store: store),
           FleetScreen(store: store),
         ];
 
@@ -78,6 +82,18 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             icon: Icons.bolt_outlined,
             activeIcon: Icons.bolt_rounded,
             count: queueCount,
+          ),
+          (
+            label: 'Linear',
+            icon: Icons.confirmation_number_outlined,
+            activeIcon: Icons.confirmation_number_rounded,
+            count: 0,
+          ),
+          (
+            label: 'Health',
+            icon: Icons.monitor_heart_outlined,
+            activeIcon: Icons.monitor_heart_rounded,
+            count: 0,
           ),
           (
             label: 'Fleet',
@@ -164,7 +180,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                                   const SizedBox(width: 8),
                                   Expanded(
                                     child: Text(
-                                      'Fleet Hub',
+                                      'Pactory',
                                       style: TextStyle(
                                         fontSize: 14,
                                         fontWeight: FontWeight.w600,

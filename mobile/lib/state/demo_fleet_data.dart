@@ -206,6 +206,34 @@ class DemoFleetHub {
           'machine_status': 'online',
         },
       ],
+      'notices': [
+        {
+          'id': 'nt_demo_1',
+          'kind': 'merged',
+          'text': 'WBS-15442 merged to main via PR #415 (0 review fix rounds, Precheck GREEN)',
+          'at': minAgo(18),
+          'ticket': 'WBS-15442',
+          'machine_id': 'mac-studio-01',
+          'machine_name': 'Mac Studio M3 Ultra',
+        },
+        {
+          'id': 'nt_demo_2',
+          'kind': 'warn',
+          'text': 'Mac Mini Lab is draining — 1 active mission checkpointed before maintenance window; no new work will be scheduled until resumed.',
+          'at': minAgo(32),
+          'machine_id': 'mac-mini-ci',
+          'machine_name': 'Mac Mini Lab',
+        },
+        {
+          'id': 'nt_demo_3',
+          'kind': 'precheck',
+          'text': 'Precheck A/B picked wb-ai-check for FLT-204 (round-robin cursor updated)',
+          'at': minAgo(45),
+          'ticket': 'FLT-204',
+          'machine_id': 'mbp-16-02',
+          'machine_name': 'MacBook Pro 16"',
+        },
+      ],
       'queue': [
         {
           'id': 'q_demo_1',
@@ -347,14 +375,306 @@ class DemoFleetHub {
     };
   }
 
+  static Map<String, dynamic> buildLinearListJson() {
+    final now = DateTime.now().toUtc();
+    String hrsAgo(int h) => now.subtract(Duration(hours: h)).toIso8601String();
+    return {
+      'issues': [
+        {
+          'id': 'lin-15469',
+          'identifier': 'WBS-15469',
+          'title': 'Per-device OAuth token rotation & revocation middleware',
+          'description': '## Goal\nSupport per-device revocable tokens with SHA-256 hashing at rest and dual-auth backward compatibility.\n\n## Acceptance Criteria\n- Exchange short-lived 8-char code for Bearer token\n- Revoke individual devices from Fleet Hub',
+          'state': {'name': 'In Progress', 'type': 'started', 'color': '#F59E0B'},
+          'priority': 2,
+          'priorityLabel': 'High',
+          'assignee': {'name': 'Phuc Huynh'},
+          'team': {'key': 'WBS', 'name': 'Core Platform'},
+          'labels': [
+            {'name': 'security'},
+            {'name': 'hub'},
+          ],
+          'url': 'https://linear.app/example/issue/WBS-15469',
+          'updatedAt': hrsAgo(1),
+          'createdAt': hrsAgo(18),
+        },
+        {
+          'id': 'lin-210',
+          'identifier': 'FLT-210',
+          'title': 'Add Linear ticket browser & Factory Health to Pactory mobile',
+          'description': 'Relay /api/linear/* through online Mac Bridges and render Precheck A/B metrics in the mobile app.',
+          'state': {'name': 'Todo', 'type': 'unstarted', 'color': '#6366F1'},
+          'priority': 1,
+          'priorityLabel': 'Urgent',
+          'assignee': {'name': 'Phuc Huynh'},
+          'team': {'key': 'FLT', 'name': 'Fleet'},
+          'labels': [
+            {'name': 'mobile'},
+            {'name': 'linear'},
+          ],
+          'url': 'https://linear.app/example/issue/FLT-210',
+          'updatedAt': hrsAgo(2),
+          'createdAt': hrsAgo(24),
+        },
+        {
+          'id': 'lin-15442',
+          'identifier': 'WBS-15442',
+          'title': 'Fix worktree cleanup when branch already deleted on remote',
+          'description': 'Prune stale git worktrees safely even if upstream tracking branch is gone.',
+          'state': {'name': 'Done', 'type': 'completed', 'color': '#22C55E'},
+          'priority': 3,
+          'priorityLabel': 'Medium',
+          'assignee': {'name': 'Phuc Huynh'},
+          'team': {'key': 'WBS', 'name': 'Core Platform'},
+          'labels': [
+            {'name': 'bug'},
+          ],
+          'url': 'https://linear.app/example/issue/WBS-15442',
+          'updatedAt': hrsAgo(6),
+          'createdAt': hrsAgo(48),
+        },
+      ],
+      'truncated': false,
+      'fetched_at': now.toIso8601String(),
+    };
+  }
+
+  static Map<String, dynamic> buildHealthJson() {
+    final now = DateTime.now().toUtc();
+    String daysAgo(int d) => now.subtract(Duration(days: d)).toIso8601String();
+    return {
+      'lines': [
+        {
+          'id': '20261214T100000-m-15442',
+          'at': daysAgo(0),
+          'merged_at': daysAgo(0),
+          'mission': {
+            'repo_slug': 'mission_pipeline',
+            'id': 'm-15442',
+            'ticket': 'WBS-15442',
+            'title': 'Fix worktree cleanup when branch already deleted',
+          },
+          'pr': {'number': 415, 'url': 'https://github.com/org/mission_pipeline/pull/415'},
+          'pr_open_to_merge_min': 48,
+          'wall_minutes': 34,
+          'agent_minutes': 22,
+          'review_fix_rounds': 0,
+          'greptile': '5/5',
+          'risk': {'agent': 'Low', 'phuc': 'Low'},
+          'precheck_gate': 'GREEN',
+          'precheck_method': 'autogate',
+          'precheck': {
+            'method': 'autogate',
+            'surface': 'field',
+            'kind': 'bug',
+            'duration_sec': 420,
+            'bugs_found': 1,
+            'ui_defects_found': 0,
+            'false_positives': 0,
+            'qa_escapes': 0,
+            'expecteds_covered_pct': 92,
+          },
+          'machine_id': 'mac-studio-01',
+          'machine_name': 'Mac Studio M3 Ultra',
+        },
+        {
+          'id': '20261213T160000-m-201',
+          'at': daysAgo(1),
+          'merged_at': daysAgo(1),
+          'mission': {
+            'repo_slug': 'fleet-mobile',
+            'id': 'm-201',
+            'ticket': 'FLT-201',
+            'title': 'Monochrome Linear theme & adaptive rail',
+          },
+          'pr': {'number': 412, 'url': 'https://github.com/org/fleet-mobile/pull/412'},
+          'pr_open_to_merge_min': 72,
+          'wall_minutes': 51,
+          'agent_minutes': 39,
+          'review_fix_rounds': 1,
+          'greptile': '4/5',
+          'risk': {'agent': 'Medium', 'phuc': 'Medium'},
+          'precheck_gate': 'GREEN',
+          'precheck_method': 'wb-ai-check',
+          'precheck': {
+            'method': 'wb-ai-check',
+            'surface': 'field',
+            'kind': 'feature',
+            'duration_sec': 540,
+            'bugs_found': 2,
+            'ui_defects_found': 1,
+            'false_positives': 0,
+            'qa_escapes': 0,
+            'expecteds_covered_pct': 96,
+          },
+          'machine_id': 'mbp-16-02',
+          'machine_name': 'MacBook Pro 16"',
+        },
+      ],
+      'summary': {
+        'n': 14,
+        'total': 18,
+        'enough': false,
+        'window_days': 30,
+        'strip': [
+          {
+            'key': 'open_to_merge',
+            'label': 'PR open → merge',
+            'value': 1.1,
+            'unit': 'h',
+            'detail': 'median of 14',
+            'series': [1.8, 1.4, 1.2, 0.9, 1.1, 0.8],
+          },
+          {
+            'key': 'first_pass',
+            'label': 'First-pass yield',
+            'value': 79,
+            'unit': '%',
+            'detail': '11 of 14 clean merges',
+            'series': [1, 1, 0, 1, 1, 1],
+          },
+          {
+            'key': 'risk_agreement',
+            'label': 'Risk agreement',
+            'value': 92,
+            'unit': '%',
+            'detail': 'agent vs Phuc, 12/13',
+            'series': [1, 1, 1, 0, 1, 1],
+          },
+          {
+            'key': 'revert_rate',
+            'label': 'Revert rate',
+            'value': 0,
+            'unit': '%',
+            'detail': '0 of 14 merges',
+            'series': [0, 0, 0, 0, 0, 0],
+          },
+        ],
+        'failures': [
+          {
+            'station': 'review',
+            'cause': '2 or more fix rounds',
+            'count': 2,
+            'line_ids': ['20261211T100000-m-190'],
+            'last': {'ticket': 'WBS-15410', 'at': daysAgo(3)},
+          },
+        ],
+      },
+      'evals': [
+        {
+          'name': 'review-gate-eval',
+          'runs': [
+            {'run': '2026-12-14', 'passed': 19, 'total': 20, 'pct': 95},
+            {'run': '2026-12-10', 'passed': 17, 'total': 20, 'pct': 85},
+          ],
+        },
+      ],
+    };
+  }
+
+  static List<Map<String, dynamic>> buildProposalsJson() {
+    final now = DateTime.now().toUtc();
+    return [
+      {
+        'id': 'prop-20261214-01',
+        'created': now.subtract(const Duration(hours: 5)).toIso8601String(),
+        'title': 'Auto-skip redundant build step when only docs changed',
+        'why': '3 recent docs-only missions spent 4m each running full test suites.',
+        'target': 'skills/mission-pipeline/SKILL.md',
+        'status': 'needs_review',
+        'evidence': ['20261214T100000-m-15442'],
+      },
+    ];
+  }
+
   /// Creates a FleetStore wired to an in-memory mock HubClient for instant interactive demo.
   static void activateDemoOn(FleetStore store) {
     final stateJson = buildInitialStateJson();
+    final linearJson = buildLinearListJson();
+    final healthJson = buildHealthJson();
+    final proposals = buildProposalsJson();
     const jsonHeaders = {'content-type': 'application/json; charset=utf-8'};
     final mock = MockClient((req) async {
       final path = req.url.path;
       if (path == '/api/state') {
         return http.Response(jsonEncode(stateJson), 200, headers: jsonHeaders);
+      }
+      if (path == '/api/health') {
+        return http.Response(jsonEncode(healthJson), 200, headers: jsonHeaders);
+      }
+      if (path == '/api/proposals') {
+        return http.Response(
+          jsonEncode({'proposals': proposals}),
+          200,
+          headers: jsonHeaders,
+        );
+      }
+      if (path.startsWith('/api/proposals/') && path.endsWith('/decide')) {
+        final parts = path.split('/');
+        final pid = parts.length > 3 ? Uri.decodeComponent(parts[3]) : '';
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        for (final p in proposals) {
+          if (p['id'] == pid) {
+            p['status'] = body['decision'];
+            p['decision'] = {
+              'at': DateTime.now().toUtc().toIso8601String(),
+              'note': body['note'],
+            };
+          }
+        }
+        return http.Response(jsonEncode({'ok': true}), 200, headers: jsonHeaders);
+      }
+      if (path.startsWith('/api/notices/') && path.endsWith('/clear')) {
+        final parts = path.split('/');
+        final nid = parts.length > 3 ? Uri.decodeComponent(parts[3]) : '';
+        final notices = stateJson['notices'] as List?;
+        notices?.removeWhere((n) => (n as Map)['id'] == nid);
+        return http.Response(jsonEncode({'ok': true}), 200, headers: jsonHeaders);
+      }
+      if (path == '/api/linear/list') {
+        return http.Response(jsonEncode(linearJson), 200, headers: jsonHeaders);
+      }
+      if (path == '/api/linear/search') {
+        final q = (req.url.queryParameters['q'] ?? '').toLowerCase();
+        final issues = (linearJson['issues'] as List)
+            .where((raw) {
+              final m = raw as Map;
+              return m['identifier'].toString().toLowerCase().contains(q) ||
+                  m['title'].toString().toLowerCase().contains(q);
+            })
+            .toList();
+        return http.Response(
+          jsonEncode({'issues': issues, 'fetched_at': linearJson['fetched_at']}),
+          200,
+          headers: jsonHeaders,
+        );
+      }
+      if (path.startsWith('/api/linear/issue/')) {
+        final lid = Uri.decodeComponent(path.substring('/api/linear/issue/'.length));
+        final issues = (linearJson['issues'] as List).cast<Map<String, dynamic>>();
+        final match = issues.firstWhere(
+          (i) => i['identifier'] == lid || i['id'] == lid,
+          orElse: () => issues.first,
+        );
+        return http.Response(
+          jsonEncode({
+            'issue': match,
+            'comments': [
+              {
+                'id': 'c1',
+                'body': 'Bridge relay verified end-to-end with unit tests.',
+                'user': {'name': 'Phuc Huynh'},
+                'createdAt': DateTime.now().toUtc().subtract(const Duration(minutes: 25)).toIso8601String(),
+              },
+            ],
+            'children': const [],
+            'attachments': const [],
+            'relations': const [],
+            'fetched_at': DateTime.now().toUtc().toIso8601String(),
+          }),
+          200,
+          headers: jsonHeaders,
+        );
       }
       if (path == '/api/repos') {
         return http.Response(

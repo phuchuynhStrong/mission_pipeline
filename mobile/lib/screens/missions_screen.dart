@@ -55,13 +55,7 @@ class _MissionsScreenState extends State<MissionsScreen> {
   }
 
   Future<void> _openLaunchSheet() async {
-    HapticFeedback.lightImpact();
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (ctx) => _LaunchMissionSheet(store: widget.store),
-    );
+    await showLaunchMissionSheet(context, widget.store);
   }
 
   Future<void> _assignQueueItem(QueuedMission q) async {
@@ -603,10 +597,35 @@ class _QuietFilterTab extends StatelessWidget {
   }
 }
 
+Future<void> showLaunchMissionSheet(
+  BuildContext context,
+  FleetStore store, {
+  String? initialTicket,
+  String? initialPrompt,
+}) async {
+  HapticFeedback.lightImpact();
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (ctx) => _LaunchMissionSheet(
+      store: store,
+      initialTicket: initialTicket,
+      initialPrompt: initialPrompt,
+    ),
+  );
+}
+
 class _LaunchMissionSheet extends StatefulWidget {
-  const _LaunchMissionSheet({required this.store});
+  const _LaunchMissionSheet({
+    required this.store,
+    this.initialTicket,
+    this.initialPrompt,
+  });
 
   final FleetStore store;
+  final String? initialTicket;
+  final String? initialPrompt;
 
   @override
   State<_LaunchMissionSheet> createState() => _LaunchMissionSheetState();
@@ -628,6 +647,12 @@ class _LaunchMissionSheetState extends State<_LaunchMissionSheet> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialTicket != null && widget.initialTicket!.isNotEmpty) {
+      _ticketController.text = widget.initialTicket!;
+    }
+    if (widget.initialPrompt != null && widget.initialPrompt!.isNotEmpty) {
+      _promptController.text = widget.initialPrompt!;
+    }
     final online = widget.store.state.machines
         .where((m) => m.isOnline)
         .toList(growable: false);

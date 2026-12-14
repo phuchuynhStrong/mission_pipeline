@@ -628,6 +628,9 @@ class NoticeInfo {
     this.kind,
     this.text = '',
     this.at,
+    this.ticket,
+    this.missionId,
+    this.repoSlug,
     this.machineId,
     this.machineName,
   });
@@ -636,16 +639,26 @@ class NoticeInfo {
   final String? kind;
   final String text;
   final String? at;
+  final String? ticket;
+  final String? missionId;
+  final String? repoSlug;
   final String? machineId;
   final String? machineName;
 
   factory NoticeInfo.fromJson(dynamic raw) {
     final json = _asMap(raw);
+    final mission = _asMap(json['mission']);
     return NoticeInfo(
       id: _asString(json['id']),
       kind: _asNullableString(json['kind']),
       text: _asString(json['text'] ?? json['message']),
       at: _asNullableString(json['at']),
+      ticket: _asNullableString(json['ticket']) ??
+          _asNullableString(mission['ticket']),
+      missionId: _asNullableString(json['mission_id']) ??
+          _asNullableString(mission['id']),
+      repoSlug: _asNullableString(json['repo_slug']) ??
+          _asNullableString(mission['repo_slug']),
       machineId: _asNullableString(json['machine_id']),
       machineName: _asNullableString(json['machine_name']),
     );
@@ -1043,6 +1056,882 @@ class MissionDetail {
       machineName: _asNullableString(json['machine_name']) ?? mission.machineName,
       machineStatus:
           _asNullableString(json['machine_status']) ?? mission.machineStatus,
+    );
+  }
+}
+
+double? _asNullableDouble(dynamic value) {
+  if (value == null) return null;
+  if (value is double) return value;
+  if (value is num) return value.toDouble();
+  if (value is String) return double.tryParse(value);
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Linear Tickets & Issue Viewer Models (/api/linear/*)
+// ---------------------------------------------------------------------------
+
+class LinearIssueSummary {
+  const LinearIssueSummary({
+    required this.id,
+    required this.identifier,
+    required this.title,
+    this.description,
+    this.stateName,
+    this.stateType,
+    this.stateColor,
+    this.priority,
+    this.priorityLabel,
+    this.assigneeName,
+    this.teamKey,
+    this.teamName,
+    this.labels = const [],
+    this.url,
+    this.createdAt,
+    this.updatedAt,
+    this.parentIdentifier,
+  });
+
+  final String id;
+  final String identifier;
+  final String title;
+  final String? description;
+  final String? stateName;
+  final String? stateType;
+  final String? stateColor;
+  final int? priority;
+  final String? priorityLabel;
+  final String? assigneeName;
+  final String? teamKey;
+  final String? teamName;
+  final List<String> labels;
+  final String? url;
+  final String? createdAt;
+  final String? updatedAt;
+  final String? parentIdentifier;
+
+  String get displayKey => identifier.isNotEmpty ? identifier : id;
+
+  static String? _priorityName(int? p) {
+    switch (p) {
+      case 1:
+        return 'Urgent';
+      case 2:
+        return 'High';
+      case 3:
+        return 'Medium';
+      case 4:
+        return 'Low';
+      default:
+        return null;
+    }
+  }
+
+  factory LinearIssueSummary.fromJson(dynamic raw) {
+    final json = _asMap(raw);
+    final stateMap = _asMap(json['state']);
+    final assigneeMap = _asMap(json['assignee']);
+    final teamMap = _asMap(json['team']);
+    final parentMap = _asMap(json['parent']);
+
+    final rawLabels = _asList(json['labels']);
+    final labels = <String>[];
+    for (final entry in rawLabels) {
+      if (entry is String && entry.isNotEmpty) {
+        labels.add(entry);
+      } else if (entry is Map) {
+        final name = _asNullableString(entry['name']);
+        if (name != null) labels.add(name);
+      }
+    }
+
+    final prio = _asNullableInt(json['priority']);
+    final prioLabel = _asNullableString(json['priorityLabel']) ??
+        _asNullableString(json['priority_label']) ??
+        _priorityName(prio);
+
+    final stateName = _asNullableString(stateMap['name']) ??
+        (json['state'] is String ? _asNullableString(json['state']) : null) ??
+        _asNullableString(json['stateName']) ??
+        _asNullableString(json['state_name']);
+    final stateType = _asNullableString(stateMap['type']) ??
+        _asNullableString(json['stateType']) ??
+        _asNullableString(json['state_type']);
+    final stateColor = _asNullableString(stateMap['color']) ??
+        _asNullableString(json['stateColor']);
+
+    final assigneeName = _asNullableString(assigneeMap['name']) ??
+        _asNullableString(assigneeMap['displayName']) ??
+        (json['assignee'] is String
+            ? _asNullableString(json['assignee'])
+            : null) ??
+        _asNullableString(json['assigneeName']);
+
+    final teamKey = _asNullableString(teamMap['key']) ??
+        _asNullableString(json['teamKey']) ??
+        _asNullableString(json['team_key']);
+    final teamName = _asNullableString(teamMap['name']) ??
+        (json['team'] is String ? _asNullableString(json['team']) : null) ??
+        _asNullableString(json['teamName']);
+
+    final identifier = _asString(json['identifier'] ?? json['key']);
+    final id = _asString(json['id'], identifier);
+
+    return LinearIssueSummary(
+      id: id,
+      identifier: identifier.isNotEmpty ? identifier : id,
+      title: _asString(json['title'], '(Untitled)'),
+      description: _asNullableString(json['description']),
+      stateName: stateName,
+      stateType: stateType,
+      stateColor: stateColor,
+      priority: prio,
+      priorityLabel: prioLabel,
+      assigneeName: assigneeName,
+      teamKey: teamKey,
+      teamName: teamName,
+      labels: labels,
+      url: _asNullableString(json['url']),
+      createdAt: _asNullableString(json['createdAt'] ?? json['created_at']),
+      updatedAt: _asNullableString(json['updatedAt'] ?? json['updated_at']),
+      parentIdentifier: _asNullableString(parentMap['identifier']),
+    );
+  }
+}
+
+class LinearListResult {
+  const LinearListResult({
+    this.issues = const [],
+    this.truncated = false,
+    this.fetchedAt,
+  });
+
+  final List<LinearIssueSummary> issues;
+  final bool truncated;
+  final String? fetchedAt;
+
+  factory LinearListResult.fromJson(Map<String, dynamic> json) {
+    return LinearListResult(
+      issues: _asList(json['issues'])
+          .map(LinearIssueSummary.fromJson)
+          .toList(growable: false),
+      truncated: _asBool(json['truncated']),
+      fetchedAt: _asNullableString(json['fetched_at']),
+    );
+  }
+}
+
+class LinearComment {
+  const LinearComment({
+    required this.id,
+    required this.body,
+    this.authorName,
+    this.createdAt,
+    this.updatedAt,
+  });
+
+  final String id;
+  final String body;
+  final String? authorName;
+  final String? createdAt;
+  final String? updatedAt;
+
+  factory LinearComment.fromJson(dynamic raw) {
+    final json = _asMap(raw);
+    final user = _asMap(json['user']);
+    final author = _asNullableString(user['name']) ??
+        _asNullableString(user['displayName']) ??
+        _asNullableString(json['author']) ??
+        _asNullableString(json['userName']);
+    return LinearComment(
+      id: _asString(json['id']),
+      body: _asString(json['body']),
+      authorName: author,
+      createdAt: _asNullableString(json['createdAt'] ?? json['created_at']),
+      updatedAt: _asNullableString(json['updatedAt'] ?? json['updated_at']),
+    );
+  }
+}
+
+class LinearAttachment {
+  const LinearAttachment({
+    required this.id,
+    required this.title,
+    this.subtitle,
+    this.url,
+    this.sourceType,
+  });
+
+  final String id;
+  final String title;
+  final String? subtitle;
+  final String? url;
+  final String? sourceType;
+
+  factory LinearAttachment.fromJson(dynamic raw) {
+    final json = _asMap(raw);
+    return LinearAttachment(
+      id: _asString(json['id']),
+      title: _asString(json['title'], _asString(json['url'], 'Attachment')),
+      subtitle: _asNullableString(json['subtitle']),
+      url: _asNullableString(json['url']),
+      sourceType: _asNullableString(json['sourceType'] ?? json['source_type']),
+    );
+  }
+}
+
+class LinearRelation {
+  const LinearRelation({
+    required this.id,
+    required this.type,
+    required this.relatedIdentifier,
+    this.relatedTitle,
+    this.relatedState,
+  });
+
+  final String id;
+  final String type;
+  final String relatedIdentifier;
+  final String? relatedTitle;
+  final String? relatedState;
+
+  factory LinearRelation.fromJson(dynamic raw) {
+    final json = _asMap(raw);
+    final related = _asMap(json['relatedIssue'] ?? json['issue']);
+    final stateMap = _asMap(related['state']);
+    return LinearRelation(
+      id: _asString(json['id']),
+      type: _asString(json['type'], 'related'),
+      relatedIdentifier: _asString(
+        related['identifier'] ?? json['identifier'],
+        _asString(related['id']),
+      ),
+      relatedTitle: _asNullableString(related['title'] ?? json['title']),
+      relatedState: _asNullableString(stateMap['name']) ??
+          (related['state'] is String
+              ? _asNullableString(related['state'])
+              : null),
+    );
+  }
+}
+
+class LinearIssueDetail {
+  const LinearIssueDetail({
+    required this.issue,
+    this.comments = const [],
+    this.children = const [],
+    this.attachments = const [],
+    this.relations = const [],
+    this.fetchedAt,
+  });
+
+  final LinearIssueSummary issue;
+  final List<LinearComment> comments;
+  final List<LinearIssueSummary> children;
+  final List<LinearAttachment> attachments;
+  final List<LinearRelation> relations;
+  final String? fetchedAt;
+
+  factory LinearIssueDetail.fromJson(Map<String, dynamic> json) {
+    return LinearIssueDetail(
+      issue: LinearIssueSummary.fromJson(json['issue']),
+      comments: _asList(json['comments'])
+          .map(LinearComment.fromJson)
+          .toList(growable: false),
+      children: _asList(json['children'])
+          .map(LinearIssueSummary.fromJson)
+          .toList(growable: false),
+      attachments: _asList(json['attachments'])
+          .map(LinearAttachment.fromJson)
+          .toList(growable: false),
+      relations: _asList(json['relations'])
+          .map(LinearRelation.fromJson)
+          .toList(growable: false),
+      fetchedAt: _asNullableString(json['fetched_at']),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Factory Health, Precheck A/B & Proposals Models (/api/health, /api/proposals)
+// ---------------------------------------------------------------------------
+
+class HealthStripMetric {
+  const HealthStripMetric({
+    required this.key,
+    required this.label,
+    this.value,
+    this.unit = '',
+    this.detail = '',
+    this.series = const [],
+  });
+
+  final String key;
+  final String label;
+  final double? value;
+  final String unit;
+  final String detail;
+  final List<double> series;
+
+  String get formattedValue {
+    if (value == null) return '—';
+    final v = value!;
+    final isWhole = v == v.roundToDouble();
+    final numStr = isWhole ? v.toInt().toString() : v.toStringAsFixed(1);
+    return unit.isEmpty ? numStr : '$numStr$unit';
+  }
+
+  factory HealthStripMetric.fromJson(dynamic raw) {
+    final json = _asMap(raw);
+    final rawSeries = _asList(json['series']);
+    final series = <double>[];
+    for (final item in rawSeries) {
+      final d = _asNullableDouble(item);
+      if (d != null) series.add(d);
+    }
+    return HealthStripMetric(
+      key: _asString(json['key']),
+      label: _asString(json['label']),
+      value: _asNullableDouble(json['value']),
+      unit: _asString(json['unit']),
+      detail: _asString(json['detail']),
+      series: series,
+    );
+  }
+}
+
+class HealthFailureGroup {
+  const HealthFailureGroup({
+    required this.station,
+    required this.cause,
+    required this.count,
+    this.lineIds = const [],
+    this.lastTicket,
+    this.lastAt,
+    this.lastDetail,
+  });
+
+  final String station;
+  final String cause;
+  final int count;
+  final List<String> lineIds;
+  final String? lastTicket;
+  final String? lastAt;
+  final String? lastDetail;
+
+  factory HealthFailureGroup.fromJson(dynamic raw) {
+    final json = _asMap(raw);
+    final last = _asMap(json['last']);
+    return HealthFailureGroup(
+      station: _asString(json['station']),
+      cause: _asString(json['cause']),
+      count: _asInt(json['count'], 0),
+      lineIds: _asStringList(json['line_ids']),
+      lastTicket: _asNullableString(last['ticket']),
+      lastAt: _asNullableString(last['at']),
+      lastDetail: _asNullableString(last['detail']),
+    );
+  }
+}
+
+class HealthSummary {
+  const HealthSummary({
+    this.n = 0,
+    this.total = 0,
+    this.enough = false,
+    this.windowDays = 30,
+    this.strip = const [],
+    this.failures = const [],
+  });
+
+  final int n;
+  final int total;
+  final bool enough;
+  final int windowDays;
+  final List<HealthStripMetric> strip;
+  final List<HealthFailureGroup> failures;
+
+  factory HealthSummary.fromJson(dynamic raw) {
+    final json = _asMap(raw);
+    return HealthSummary(
+      n: _asInt(json['n'], 0),
+      total: _asInt(json['total'], 0),
+      enough: _asBool(json['enough']),
+      windowDays: _asInt(json['window_days'], 30),
+      strip: _asList(json['strip'])
+          .map(HealthStripMetric.fromJson)
+          .toList(growable: false),
+      failures: _asList(json['failures'])
+          .map(HealthFailureGroup.fromJson)
+          .toList(growable: false),
+    );
+  }
+}
+
+class MetricLine {
+  const MetricLine({
+    required this.id,
+    this.at,
+    this.mergedAt,
+    this.missionSlug,
+    this.missionId,
+    this.missionTicket,
+    this.missionTitle,
+    this.prNumber,
+    this.prUrl,
+    this.prOpenToMergeMin,
+    this.wallMinutes,
+    this.agentMinutes,
+    this.reviewFixRounds,
+    this.greptile,
+    this.validateResult,
+    this.validatePhucVerdict,
+    this.riskAgent,
+    this.riskPhuc,
+    this.handoffScore,
+    this.precheckGate,
+    this.precheckMethod,
+    this.precheckSurface,
+    this.precheckKind,
+    this.precheckDurationSec,
+    this.precheckBugsFound,
+    this.precheckUiDefectsFound,
+    this.precheckFalsePositives,
+    this.precheckQaEscapes,
+    this.precheckCoveragePct,
+    this.reverted = false,
+    this.tokens,
+    this.machineId,
+    this.machineName,
+  });
+
+  final String id;
+  final String? at;
+  final String? mergedAt;
+  final String? missionSlug;
+  final String? missionId;
+  final String? missionTicket;
+  final String? missionTitle;
+  final int? prNumber;
+  final String? prUrl;
+  final double? prOpenToMergeMin;
+  final double? wallMinutes;
+  final double? agentMinutes;
+  final int? reviewFixRounds;
+  final String? greptile;
+  final String? validateResult;
+  final String? validatePhucVerdict;
+  final String? riskAgent;
+  final String? riskPhuc;
+  final double? handoffScore;
+  final String? precheckGate;
+  final String? precheckMethod;
+  final String? precheckSurface;
+  final String? precheckKind;
+  final double? precheckDurationSec;
+  final int? precheckBugsFound;
+  final int? precheckUiDefectsFound;
+  final int? precheckFalsePositives;
+  final int? precheckQaEscapes;
+  final double? precheckCoveragePct;
+  final bool reverted;
+  final int? tokens;
+  final String? machineId;
+  final String? machineName;
+
+  String get displayLabel {
+    if (missionTicket != null && missionTicket!.isNotEmpty) {
+      return missionTicket!;
+    }
+    if (missionTitle != null && missionTitle!.isNotEmpty) return missionTitle!;
+    return missionId ?? id;
+  }
+
+  factory MetricLine.fromJson(dynamic raw) {
+    final json = _asMap(raw);
+    final mission = _asMap(json['mission']);
+    final pr = _asMap(json['pr']);
+    final validate = _asMap(json['validate']);
+    final risk = _asMap(json['risk']);
+    final precheck = _asMap(json['precheck']);
+    final method = _asNullableString(json['precheck_method']) ??
+        _asNullableString(precheck['method']);
+
+    return MetricLine(
+      id: _asString(json['id']),
+      at: _asNullableString(json['at']),
+      mergedAt: _asNullableString(json['merged_at']),
+      missionSlug: _asNullableString(mission['repo_slug']),
+      missionId: _asNullableString(mission['id']),
+      missionTicket: _asNullableString(mission['ticket']),
+      missionTitle: _asNullableString(mission['title']),
+      prNumber: _asNullableInt(pr['number']),
+      prUrl: _asNullableString(pr['url']),
+      prOpenToMergeMin: _asNullableDouble(json['pr_open_to_merge_min']),
+      wallMinutes: _asNullableDouble(json['wall_minutes']),
+      agentMinutes: _asNullableDouble(json['agent_minutes']),
+      reviewFixRounds: _asNullableInt(json['review_fix_rounds']),
+      greptile: _asNullableString(json['greptile']),
+      validateResult: _asNullableString(validate['result']),
+      validatePhucVerdict: _asNullableString(validate['phuc_verdict']),
+      riskAgent: _asNullableString(risk['agent']),
+      riskPhuc: _asNullableString(risk['phuc']),
+      handoffScore: _asNullableDouble(json['handoff_score']),
+      precheckGate: _asNullableString(json['precheck_gate']),
+      precheckMethod: method,
+      precheckSurface: _asNullableString(precheck['surface']),
+      precheckKind: _asNullableString(precheck['kind']),
+      precheckDurationSec: _asNullableDouble(precheck['duration_sec']),
+      precheckBugsFound: _asNullableInt(precheck['bugs_found']),
+      precheckUiDefectsFound: _asNullableInt(precheck['ui_defects_found']),
+      precheckFalsePositives: _asNullableInt(precheck['false_positives']),
+      precheckQaEscapes: _asNullableInt(precheck['qa_escapes']),
+      precheckCoveragePct: _asNullableDouble(precheck['expecteds_covered_pct']),
+      reverted: json['reverted'] != null && json['reverted'] != false,
+      tokens: _asNullableInt(json['tokens']),
+      machineId: _asNullableString(json['machine_id']),
+      machineName: _asNullableString(json['machine_name']),
+    );
+  }
+}
+
+class PrecheckMethodStats {
+  const PrecheckMethodStats({
+    this.runs = 0,
+    this.medianDurationSec,
+    this.bugsFound = 0,
+    this.avgBugsPerRun,
+    this.uiDefectsFound = 0,
+    this.falsePositives = 0,
+    this.qaEscapes,
+    this.medianCoveragePct,
+    this.greenRate,
+    this.redRate,
+    this.blockedRate,
+    this.humanInterruptRate,
+    this.bugsPerHour,
+  });
+
+  final int runs;
+  final double? medianDurationSec;
+  final int bugsFound;
+  final double? avgBugsPerRun;
+  final int uiDefectsFound;
+  final int falsePositives;
+  final int? qaEscapes;
+  final double? medianCoveragePct;
+  final int? greenRate;
+  final int? redRate;
+  final int? blockedRate;
+  final int? humanInterruptRate;
+  final double? bugsPerHour;
+
+  factory PrecheckMethodStats.fromJson(dynamic raw) {
+    final json = _asMap(raw);
+    return PrecheckMethodStats(
+      runs: _asInt(json['runs'], 0),
+      medianDurationSec: _asNullableDouble(json['median_duration_sec']),
+      bugsFound: _asInt(json['bugs_found'], 0),
+      avgBugsPerRun: _asNullableDouble(json['avg_bugs_per_run']),
+      uiDefectsFound: _asInt(json['ui_defects_found'], 0),
+      falsePositives: _asInt(json['false_positives'], 0),
+      qaEscapes: _asNullableInt(json['qa_escapes']),
+      medianCoveragePct: _asNullableDouble(json['median_coverage_pct']),
+      greenRate: _asNullableInt(json['green_rate']),
+      redRate: _asNullableInt(json['red_rate']),
+      blockedRate: _asNullableInt(json['blocked_rate']),
+      humanInterruptRate: _asNullableInt(json['human_interrupt_rate']),
+      bugsPerHour: _asNullableDouble(json['bugs_per_hour']),
+    );
+  }
+
+  static double? _median(List<double> xs) {
+    if (xs.isEmpty) return null;
+    final sorted = [...xs]..sort();
+    final mid = sorted.length ~/ 2;
+    return sorted.length.isOdd
+        ? sorted[mid]
+        : (sorted[mid - 1] + sorted[mid]) / 2.0;
+  }
+
+  factory PrecheckMethodStats.fromLines(List<MetricLine> lines) {
+    final n = lines.length;
+    if (n == 0) return const PrecheckMethodStats();
+    final durations = <double>[];
+    final coverages = <double>[];
+    int bugs = 0;
+    int uiDefects = 0;
+    int falsePos = 0;
+    int qaEscapesSum = 0;
+    bool hasQaEscapes = false;
+    int green = 0;
+    int red = 0;
+    int blocked = 0;
+    int interrupt = 0;
+    double timedSec = 0;
+    int timedBugs = 0;
+
+    for (final l in lines) {
+      if (l.precheckDurationSec != null) {
+        durations.add(l.precheckDurationSec!);
+        timedSec += l.precheckDurationSec!;
+        timedBugs += l.precheckBugsFound ?? 0;
+      }
+      if (l.precheckCoveragePct != null) {
+        coverages.add(l.precheckCoveragePct!);
+      }
+      bugs += l.precheckBugsFound ?? 0;
+      uiDefects += l.precheckUiDefectsFound ?? 0;
+      falsePos += l.precheckFalsePositives ?? 0;
+      if (l.precheckQaEscapes != null) {
+        qaEscapesSum += l.precheckQaEscapes!;
+        hasQaEscapes = true;
+      }
+      final g = l.precheckGate;
+      if (g == 'GREEN' || g == 'skipped') {
+        green++;
+      } else if (g != null && g.isNotEmpty) {
+        interrupt++;
+        if (g == 'RED') red++;
+        if (g == 'BLOCKED') blocked++;
+      }
+    }
+
+    return PrecheckMethodStats(
+      runs: n,
+      medianDurationSec: _median(durations),
+      bugsFound: bugs,
+      avgBugsPerRun: double.parse((bugs / n).toStringAsFixed(1)),
+      uiDefectsFound: uiDefects,
+      falsePositives: falsePos,
+      qaEscapes: hasQaEscapes ? qaEscapesSum : null,
+      medianCoveragePct: _median(coverages),
+      greenRate: ((green / n) * 100).round(),
+      redRate: ((red / n) * 100).round(),
+      blockedRate: ((blocked / n) * 100).round(),
+      humanInterruptRate: ((interrupt / n) * 100).round(),
+      bugsPerHour: timedSec > 0
+          ? double.parse((timedBugs / (timedSec / 3600.0)).toStringAsFixed(1))
+          : null,
+    );
+  }
+}
+
+class PrecheckAbPair {
+  const PrecheckAbPair({
+    this.autogate = const PrecheckMethodStats(),
+    this.wbAiCheck = const PrecheckMethodStats(),
+  });
+
+  final PrecheckMethodStats autogate;
+  final PrecheckMethodStats wbAiCheck;
+
+  int get totalRuns => autogate.runs + wbAiCheck.runs;
+
+  factory PrecheckAbPair.fromJson(dynamic raw) {
+    final json = _asMap(raw);
+    return PrecheckAbPair(
+      autogate: PrecheckMethodStats.fromJson(json['autogate']),
+      wbAiCheck: PrecheckMethodStats.fromJson(json['wb-ai-check']),
+    );
+  }
+}
+
+class PrecheckAbSummary {
+  const PrecheckAbSummary({
+    this.methods = const PrecheckAbPair(),
+    this.byFilter = const {},
+  });
+
+  final PrecheckAbPair methods;
+  final Map<String, PrecheckAbPair> byFilter;
+
+  bool get hasData => methods.totalRuns > 0;
+
+  PrecheckAbPair forFilter(String surface, String kind) {
+    final key = '$surface|$kind';
+    return byFilter[key] ??
+        (surface == 'all' && kind == 'all' ? methods : const PrecheckAbPair());
+  }
+
+  factory PrecheckAbSummary.fromJson(dynamic raw) {
+    final json = _asMap(raw);
+    final rawByFilter = _asMap(json['by_filter']);
+    final byFilter = <String, PrecheckAbPair>{};
+    for (final entry in rawByFilter.entries) {
+      byFilter[entry.key] = PrecheckAbPair.fromJson(entry.value);
+    }
+    return PrecheckAbSummary(
+      methods: PrecheckAbPair.fromJson(json['methods']),
+      byFilter: byFilter,
+    );
+  }
+
+  /// Client-side fallback when a Hub server omits `precheck_ab` in /api/health.
+  factory PrecheckAbSummary.fromLines(List<MetricLine> lines) {
+    final tagged = lines
+        .where(
+          (l) =>
+              l.precheckMethod == 'autogate' ||
+              l.precheckMethod == 'wb-ai-check',
+        )
+        .toList(growable: false);
+
+    PrecheckAbPair pairFor(List<MetricLine> subset) {
+      return PrecheckAbPair(
+        autogate: PrecheckMethodStats.fromLines(
+          subset.where((l) => l.precheckMethod == 'autogate').toList(),
+        ),
+        wbAiCheck: PrecheckMethodStats.fromLines(
+          subset.where((l) => l.precheckMethod == 'wb-ai-check').toList(),
+        ),
+      );
+    }
+
+    final byFilter = <String, PrecheckAbPair>{};
+    for (final surface in const ['all', 'field', 'web', 'both']) {
+      for (final kind in const ['all', 'bug', 'feature']) {
+        final subset = tagged.where((l) {
+          final okSurface = surface == 'all' || l.precheckSurface == surface;
+          final okKind = kind == 'all' || l.precheckKind == kind;
+          return okSurface && okKind;
+        }).toList(growable: false);
+        byFilter['$surface|$kind'] = pairFor(subset);
+      }
+    }
+
+    return PrecheckAbSummary(
+      methods: byFilter['all|all'] ?? const PrecheckAbPair(),
+      byFilter: byFilter,
+    );
+  }
+}
+
+class EvalScoreRun {
+  const EvalScoreRun({
+    required this.run,
+    required this.passed,
+    required this.total,
+    required this.pct,
+  });
+
+  final String run;
+  final int passed;
+  final int total;
+  final double pct;
+
+  factory EvalScoreRun.fromJson(dynamic raw) {
+    final json = _asMap(raw);
+    return EvalScoreRun(
+      run: _asString(json['run']),
+      passed: _asInt(json['passed'], 0),
+      total: _asInt(json['total'], 0),
+      pct: _asDouble(json['pct'], 0),
+    );
+  }
+}
+
+class EvalSuite {
+  const EvalSuite({required this.name, this.runs = const []});
+
+  final String name;
+  final List<EvalScoreRun> runs;
+
+  EvalScoreRun? get latest => runs.isEmpty ? null : runs.first;
+
+  factory EvalSuite.fromJson(dynamic raw) {
+    final json = _asMap(raw);
+    return EvalSuite(
+      name: _asString(json['name']),
+      runs: _asList(json['runs'])
+          .map(EvalScoreRun.fromJson)
+          .toList(growable: false),
+    );
+  }
+}
+
+class HealthData {
+  const HealthData({
+    this.lines = const [],
+    this.summary = const HealthSummary(),
+    this.evals = const [],
+    this.precheckAb = const PrecheckAbSummary(),
+  });
+
+  final List<MetricLine> lines;
+  final HealthSummary summary;
+  final List<EvalSuite> evals;
+  final PrecheckAbSummary precheckAb;
+
+  factory HealthData.fromJson(Map<String, dynamic> json) {
+    final lines = _asList(json['lines'])
+        .map(MetricLine.fromJson)
+        .toList(growable: false);
+    final precheckAb = json['precheck_ab'] != null
+        ? PrecheckAbSummary.fromJson(json['precheck_ab'])
+        : PrecheckAbSummary.fromLines(lines);
+    return HealthData(
+      lines: lines,
+      summary: HealthSummary.fromJson(json['summary']),
+      evals: _asList(json['evals'])
+          .map(EvalSuite.fromJson)
+          .toList(growable: false),
+      precheckAb: precheckAb,
+    );
+  }
+}
+
+class ProposalItem {
+  const ProposalItem({
+    required this.id,
+    this.created,
+    this.updated,
+    required this.title,
+    this.why = '',
+    this.evidence = const [],
+    this.target,
+    this.diffPath,
+    required this.status,
+    this.decisionAt,
+    this.decisionNote,
+    this.machineId,
+    this.machineName,
+  });
+
+  final String id;
+  final String? created;
+  final String? updated;
+  final String title;
+  final String why;
+  final List<String> evidence;
+  final String? target;
+  final String? diffPath;
+  final String status; // needs_review | approved | rejected
+  final String? decisionAt;
+  final String? decisionNote;
+  final String? machineId;
+  final String? machineName;
+
+  bool get isNeedsReview => status == 'needs_review';
+
+  factory ProposalItem.fromJson(dynamic raw) {
+    final json = _asMap(raw);
+    final decision = _asMap(json['decision']);
+    return ProposalItem(
+      id: _asString(json['id']),
+      created: _asNullableString(json['created']),
+      updated: _asNullableString(json['updated']),
+      title: _asString(json['title']),
+      why: _asString(json['why']),
+      evidence: _asStringList(json['evidence']),
+      target: _asNullableString(json['target']),
+      diffPath: _asNullableString(json['diff_path']),
+      status: _asString(json['status'], 'needs_review'),
+      decisionAt: _asNullableString(decision['at']),
+      decisionNote: _asNullableString(decision['note']),
+      machineId: _asNullableString(json['machine_id']),
+      machineName: _asNullableString(json['machine_name']),
     );
   }
 }

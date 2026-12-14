@@ -7,20 +7,111 @@ import '../theme/fleet_theme.dart';
 import '../widgets/linear_primitives.dart';
 import '../widgets/status_badges.dart';
 import 'artifact_viewer_screen.dart';
+import 'missions_screen.dart';
 
 /// Linear-style calm escalation triage queue — zero pill clutter, crisp
-/// inline metadata, selectable option rows, and one-tap primary approval.
+/// inline metadata, selectable option rows, one-tap primary approval,
+/// actionable Inbox Zero, and a filterable/bulk-clearable Notices section.
 class InboxScreen extends StatefulWidget {
-  const InboxScreen({super.key, required this.store});
+  const InboxScreen({
+    super.key,
+    required this.store,
+    this.onNavigateTab,
+  });
 
   final FleetStore store;
+  final ValueChanged<int>? onNavigateTab;
 
   @override
   State<InboxScreen> createState() => _InboxScreenState();
 }
 
 class _InboxScreenState extends State<InboxScreen> {
+  static const int _initialNoticeLimit = 6;
+
   bool _showResolved = false;
+  String _noticeKindFilter = 'all';
+  bool _noticesExpanded = false;
+  final Set<String> _expandedNoticeIds = {};
+
+  Future<void> _clearSingleNotice(NoticeInfo notice) async {
+    HapticFeedback.lightImpact();
+    try {
+      await widget.store.clearNotice(notice.id, machineId: notice.machineId);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Notice cleared')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Clear failed: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _clearVisibleNotices(List<NoticeInfo> visible) async {
+    if (visible.isEmpty) return;
+    if (visible.length > 1) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Clear ${visible.length} notices?'),
+          content: const Text(
+            'This will clear all currently filtered notices on their Macs.',
+          ),
+          actions: [
+            LinearButton(
+              label: 'Cancel',
+              variant: LinearButtonVariant.ghost,
+              compact: true,
+              onPressed: () => Navigator.pop(ctx, false),
+            ),
+            LinearButton(
+              key: const Key('inbox_clear_notices_confirm'),
+              label: 'Clear all',
+              compact: true,
+              onPressed: () => Navigator.pop(ctx, true),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+    }
+    HapticFeedback.mediumImpact();
+    try {
+      final count = await widget.store.clearNotices(visible);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Cleared $count notice(s)')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Bulk clear failed: $e')),
+        );
+      }
+    }
+  }
+
+  Color _noticeKindColor(FleetPalette p, String? kind) {
+    switch ((kind ?? '').toLowerCase()) {
+      case 'error':
+      case 'err':
+      case 'failed':
+      case 'reverted':
+        return p.signalRed;
+      case 'merged':
+      case 'done':
+      case 'ok':
+        return p.signalGreen;
+      default:
+        return p.signalAmber;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -33,6 +124,25 @@ class _InboxScreenState extends State<InboxScreen> {
         final items = _showResolved
             ? allItems
             : allItems.where((i) => i.isClaimable).toList(growable: false);
+
+        final allNotices = store.state.notices;
+        final kinds = <String>[];
+        for (final n in allNotices) {
+          final k = (n.kind ?? 'info').toLowerCase();
+          if (!kinds.contains(k)) kinds.add(k);
+        }
+        final activeKind = kinds.contains(_noticeKindFilter)
+            ? _noticeKindFilter
+            : 'all';
+        final filteredNotices = activeKind == 'all'
+            ? allNotices
+            : allNotices
+                .where((n) => (n.kind ?? 'info').toLowerCase() == activeKind)
+                .toList(growable: false);
+        final shownNotices = _noticesExpanded ||
+                filteredNotices.length <= _initialNoticeLimit
+            ? filteredNotices
+            : filteredNotices.take(_initialNoticeLimit).toList(growable: false);
 
         return Scaffold(
           appBar: AppBar(
@@ -63,51 +173,276 @@ class _InboxScreenState extends State<InboxScreen> {
           body: AdaptivePageBody(
             child: RefreshIndicator(
               onRefresh: () => store.refresh(bypassEtag: true),
-              child: items.isEmpty
-                  ? ListView(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      padding: const EdgeInsets.all(32),
-                      children: [
-                        const SizedBox(height: 96),
-                        Center(
-                          child: Icon(
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+                children: [
+                  if (items.isEmpty) ...[
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 32,
+                      ),
+                      decoration: BoxDecoration(
+                        color: p.surface,
+                        borderRadius: BorderRadius.circular(FleetTheme.radiusMd),
+                        border: Border.all(color: p.border),
+                      ),
+                      child: Column(
+                        children: [
+                          Icon(
                             Icons.check_circle_outline_rounded,
-                            size: 36,
+                            size: 32,
                             color: p.textTertiary,
                           ),
-                        ),
-                        const SizedBox(height: 14),
-                        Text(
-                          _showResolved
-                              ? 'No escalations yet'
-                              : 'All caught up',
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          'Review stops, risk gates, and agent questions across your Macs appear here.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            color: p.textSecondary,
+                          const SizedBox(height: 12),
+                          Text(
+                            _showResolved ? 'No escalations yet' : 'Inbox Zero',
+                            textAlign: TextAlign.center,
+                            style: Theme.of(context).textTheme.titleMedium,
                           ),
-                        ),
-                      ],
-                    )
-                  : ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
-                      itemCount: items.length,
-                      separatorBuilder: (_, _) => Divider(
-                        height: 36,
-                        thickness: 1,
-                        color: p.borderSubtle,
-                      ),
-                      itemBuilder: (context, index) => _EscalationItemView(
-                        item: items[index],
-                        store: store,
+                          const SizedBox(height: 6),
+                          Text(
+                            'No decisions waiting for you. The factory is running smoothly.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              color: p.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          Wrap(
+                            alignment: WrapAlignment.center,
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              LinearButton(
+                                key: const Key('inbox_zero_launch_btn'),
+                                label: 'New mission',
+                                icon: Icons.add_rounded,
+                                compact: true,
+                                onPressed: () =>
+                                    showLaunchMissionSheet(context, store),
+                              ),
+                              if (widget.onNavigateTab != null) ...[
+                                LinearButton(
+                                  label: 'View missions',
+                                  variant: LinearButtonVariant.secondary,
+                                  compact: true,
+                                  onPressed: () => widget.onNavigateTab!(1),
+                                ),
+                                LinearButton(
+                                  label: 'Factory health',
+                                  variant: LinearButtonVariant.secondary,
+                                  compact: true,
+                                  onPressed: () => widget.onNavigateTab!(3),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ],
                       ),
                     ),
+                  ] else ...[
+                    for (var i = 0; i < items.length; i++) ...[
+                      if (i > 0)
+                        Divider(
+                          height: 36,
+                          thickness: 1,
+                          color: p.borderSubtle,
+                        ),
+                      _EscalationItemView(item: items[i], store: store),
+                    ],
+                  ],
+
+                  // Notices wall (filterable, 2-line clamped, bulk clearable)
+                  if (allNotices.isNotEmpty) ...[
+                    const SizedBox(height: 28),
+                    LinearSectionHeader(
+                      title: 'Notices',
+                      count: filteredNotices.length,
+                      trailing: LinearButton(
+                        key: const Key('inbox_clear_visible_notices_btn'),
+                        label: 'Clear visible',
+                        variant: LinearButtonVariant.ghost,
+                        compact: true,
+                        onPressed: store.actionBusy || filteredNotices.isEmpty
+                            ? null
+                            : () => _clearVisibleNotices(filteredNotices),
+                      ),
+                    ),
+                    if (kinds.length > 1) ...[
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            for (final k in ['all', ...kinds])
+                              Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: GestureDetector(
+                                  onTap: () {
+                                    HapticFeedback.selectionClick();
+                                    setState(() {
+                                      _noticeKindFilter = k;
+                                      _noticesExpanded = false;
+                                    });
+                                  },
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: activeKind == k
+                                          ? p.surfaceRaised
+                                          : Colors.transparent,
+                                      borderRadius: BorderRadius.circular(
+                                        FleetTheme.radiusSm,
+                                      ),
+                                      border: Border.all(
+                                        color: activeKind == k
+                                            ? p.border
+                                            : p.borderSubtle,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      k == 'all'
+                                          ? 'All (${allNotices.length})'
+                                          : k.toUpperCase(),
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: activeKind == k
+                                            ? FontWeight.w600
+                                            : FontWeight.w400,
+                                        color: activeKind == k
+                                            ? p.textPrimary
+                                            : p.textSecondary,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    LinearGroup(
+                      children: shownNotices.map((n) {
+                        final expanded = _expandedNoticeIds.contains(n.id);
+                        final age = formatIsoAge(n.at);
+                        final kindLabel = (n.kind ?? 'info').toUpperCase();
+                        return InkWell(
+                          onTap: () {
+                            setState(() {
+                              if (expanded) {
+                                _expandedNoticeIds.remove(n.id);
+                              } else {
+                                _expandedNoticeIds.add(n.id);
+                              }
+                            });
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Wrap(
+                                        spacing: 6,
+                                        crossAxisAlignment:
+                                            WrapCrossAlignment.center,
+                                        children: [
+                                          Text(
+                                            kindLabel,
+                                            style: TextStyle(
+                                              fontFamily: FleetTheme.monoFont,
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: _noticeKindColor(p, n.kind),
+                                            ),
+                                          ),
+                                          if (n.ticket != null)
+                                            Text(
+                                              n.ticket!,
+                                              style: TextStyle(
+                                                fontFamily: FleetTheme.monoFont,
+                                                fontSize: 11,
+                                                color: p.textSecondary,
+                                              ),
+                                            ),
+                                          if (n.machineName != null)
+                                            Text(
+                                              n.machineName!,
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                color: p.textTertiary,
+                                              ),
+                                            ),
+                                          if (age != null)
+                                            Text(
+                                              age,
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                color: p.textTertiary,
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        n.text,
+                                        maxLines: expanded ? null : 2,
+                                        overflow: expanded
+                                            ? TextOverflow.visible
+                                            : TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          height: 1.4,
+                                          color: p.textSecondary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Clear notice',
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: store.actionBusy
+                                      ? null
+                                      : () => _clearSingleNotice(n),
+                                  icon: Icon(
+                                    Icons.close_rounded,
+                                    size: 16,
+                                    color: p.textTertiary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                    if (!_noticesExpanded &&
+                        filteredNotices.length > _initialNoticeLimit) ...[
+                      const SizedBox(height: 8),
+                      LinearButton(
+                        label:
+                            'Show ${filteredNotices.length - _initialNoticeLimit} more notices',
+                        variant: LinearButtonVariant.secondary,
+                        compact: true,
+                        expand: true,
+                        onPressed: () =>
+                            setState(() => _noticesExpanded = true),
+                      ),
+                    ],
+                  ],
+                ],
+              ),
             ),
           ),
         );

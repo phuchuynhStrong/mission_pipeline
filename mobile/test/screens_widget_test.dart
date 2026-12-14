@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'package:fleet_mobile/api/hub_client.dart';
 import 'package:fleet_mobile/models/fleet_models.dart';
 import 'package:fleet_mobile/screens/fleet_screen.dart';
+import 'package:fleet_mobile/screens/health_screen.dart';
 import 'package:fleet_mobile/screens/inbox_screen.dart';
+import 'package:fleet_mobile/screens/linear_screen.dart';
 import 'package:fleet_mobile/screens/mission_detail_screen.dart';
 import 'package:fleet_mobile/screens/missions_screen.dart';
 import 'package:fleet_mobile/screens/pair_screen.dart';
@@ -365,5 +367,223 @@ void main() {
     await tester.tap(find.byKey(const Key('fleet_drain_confirm_btn')));
     await tester.pumpAndSettle();
     expect(calls, contains('POST /api/fleet/machines/mac-1/drain'));
+  });
+
+  testWidgets('InboxScreen renders Inbox Zero actions and bulk-clears notices', (tester) async {
+    final calls = <String>[];
+    final mock = MockClient((req) async {
+      calls.add('${req.method} ${req.url.path}');
+      return http.Response(jsonEncode({'ok': true}), 200);
+    });
+    final store = FleetStore(
+      storage: InMemoryConnectionStorage(),
+      clientFactory: (url, tok) =>
+          HubClient(baseUrl: url, token: tok, httpClient: mock),
+      enableSse: false,
+    );
+    store.seedForTest(
+      config: const ConnectionConfig(
+        hubUrl: 'https://hub.example.com',
+        token: 'tok',
+      ),
+      state: FleetState.fromJson({
+        'mode': 'hub',
+        'items': const [],
+        'notices': [
+          {
+            'id': 'nt1',
+            'kind': 'merged',
+            'text': 'PR #415 merged cleanly',
+            'machine_id': 'mac-1',
+          },
+          {
+            'id': 'nt2',
+            'kind': 'warn',
+            'text': 'Mac draining',
+            'machine_id': 'mac-1',
+          },
+        ],
+      }),
+    );
+
+    await tester.pumpWidget(_wrap(InboxScreen(store: store)));
+
+    expect(find.text('Inbox Zero'), findsOneWidget);
+    expect(find.byKey(const Key('inbox_zero_launch_btn')), findsOneWidget);
+    expect(find.text('PR #415 merged cleanly'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('inbox_clear_visible_notices_btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('inbox_clear_notices_confirm')));
+    await tester.pumpAndSettle();
+
+    expect(calls, contains('POST /api/notices/nt1/clear'));
+    expect(calls, contains('POST /api/notices/nt2/clear'));
+  });
+
+  testWidgets('LinearScreen lists issues and opens LinearIssueScreen', (tester) async {
+    final mock = MockClient((req) async {
+      if (req.url.path == '/api/linear/list') {
+        return http.Response(
+          jsonEncode({
+            'issues': [
+              {
+                'id': 'lin-1',
+                'identifier': 'WBS-15469',
+                'title': 'Relay Linear queries through Bridge',
+                'state': {'name': 'In Progress', 'type': 'started'},
+              },
+            ],
+          }),
+          200,
+        );
+      }
+      if (req.url.path == '/api/linear/issue/WBS-15469') {
+        return http.Response(
+          jsonEncode({
+            'issue': {
+              'id': 'lin-1',
+              'identifier': 'WBS-15469',
+              'title': 'Relay Linear queries through Bridge',
+              'description': 'Detailed bridge spec',
+              'state': {'name': 'In Progress', 'type': 'started'},
+            },
+            'comments': [
+              {
+                'id': 'c1',
+                'body': 'Shipped on main',
+                'user': {'name': 'Phuc'},
+              },
+            ],
+            'children': const [],
+            'attachments': const [],
+            'relations': const [],
+          }),
+          200,
+        );
+      }
+      return http.Response(jsonEncode({'ok': true}), 200);
+    });
+
+    final store = FleetStore(
+      storage: InMemoryConnectionStorage(),
+      clientFactory: (url, tok) =>
+          HubClient(baseUrl: url, token: tok, httpClient: mock),
+      enableSse: false,
+    );
+    store.seedForTest(
+      config: const ConnectionConfig(
+        hubUrl: 'https://hub.example.com',
+        token: 'tok',
+      ),
+      state: FleetState.fromJson(_sampleStateJson()),
+    );
+
+    await tester.pumpWidget(_wrap(LinearScreen(store: store)));
+    await tester.pumpAndSettle();
+
+    expect(find.text('WBS-15469'), findsOneWidget);
+    expect(find.text('Relay Linear queries through Bridge'), findsOneWidget);
+
+    await tester.tap(find.text('Relay Linear queries through Bridge'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Detailed bridge spec'), findsOneWidget);
+    expect(find.text('Shipped on main'), findsOneWidget);
+    expect(find.byKey(const Key('linear_issue_launch_btn')), findsOneWidget);
+  });
+
+  testWidgets('HealthScreen renders KPI strip, Precheck A/B, and approves proposal', (tester) async {
+    final calls = <String>[];
+    final mock = MockClient((req) async {
+      calls.add('${req.method} ${req.url.path}');
+      if (req.url.path == '/api/health') {
+        return http.Response(
+          jsonEncode({
+            'lines': [
+              {
+                'id': 'l1',
+                'mission': {'ticket': 'WBS-15442', 'title': 'Worktree fix'},
+                'precheck_gate': 'GREEN',
+                'precheck_method': 'autogate',
+                'precheck': {
+                  'surface': 'field',
+                  'kind': 'bug',
+                  'duration_sec': 300,
+                  'bugs_found': 1,
+                },
+              },
+            ],
+            'summary': {
+              'n': 10,
+              'total': 10,
+              'enough': false,
+              'window_days': 30,
+              'strip': [
+                {
+                  'key': 'first_pass',
+                  'label': 'First-pass yield',
+                  'value': 80,
+                  'unit': '%',
+                  'detail': '8 of 10',
+                  'series': [1, 1, 0, 1],
+                },
+              ],
+              'failures': const [],
+            },
+            'evals': const [],
+          }),
+          200,
+        );
+      }
+      if (req.url.path == '/api/proposals') {
+        return http.Response(
+          jsonEncode({
+            'proposals': [
+              {
+                'id': 'prop-1',
+                'title': 'Skip build on docs-only PRs',
+                'why': 'Saves 4m per mission',
+                'status': 'needs_review',
+              },
+            ],
+          }),
+          200,
+        );
+      }
+      return http.Response(jsonEncode({'ok': true}), 200);
+    });
+
+    final store = FleetStore(
+      storage: InMemoryConnectionStorage(),
+      clientFactory: (url, tok) =>
+          HubClient(baseUrl: url, token: tok, httpClient: mock),
+      enableSse: false,
+    );
+    store.seedForTest(
+      config: const ConnectionConfig(
+        hubUrl: 'https://hub.example.com',
+        token: 'tok',
+      ),
+      state: FleetState.fromJson(_sampleStateJson()),
+    );
+
+    await tester.pumpWidget(_wrap(HealthScreen(store: store)));
+    await tester.pumpAndSettle();
+
+    expect(find.text('First-pass yield'), findsOneWidget);
+    expect(find.text('80%'), findsOneWidget);
+    expect(find.text('autogate'), findsOneWidget);
+    expect(find.text('wb-ai-check'), findsOneWidget);
+
+    await tester.drag(find.byType(ListView), const Offset(0, -350));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Approve'));
+    await tester.tap(find.text('Approve'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('health_proposal_decide_confirm')));
+    await tester.pumpAndSettle();
+
+    expect(calls, contains('POST /api/proposals/prop-1/decide'));
   });
 }

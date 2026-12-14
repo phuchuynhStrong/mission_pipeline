@@ -389,6 +389,118 @@ class HubClient {
     return raw.map(RepoInfo.fromJson).toList(growable: false);
   }
 
+  Future<Map<String, dynamic>> clearNotice(
+    String noticeId, {
+    String? machineId,
+  }) async {
+    final encodedId = Uri.encodeComponent(noticeId);
+    return _postJson('/api/notices/$encodedId/clear', {
+      if (machineId != null && machineId.isNotEmpty) 'machine_id': machineId,
+    });
+  }
+
+  Future<LinearListResult> fetchLinearList({
+    String filter = 'assigned',
+    String team = '',
+    int limit = 30,
+    bool refresh = false,
+    String? machineId,
+  }) async {
+    final query = <String, String>{
+      'filter': filter,
+      'limit': limit.toString(),
+      if (team.trim().isNotEmpty) 'team': team.trim(),
+      if (refresh) 'refresh': '1',
+      if (machineId != null && machineId.isNotEmpty) 'machine': machineId,
+    };
+    final response = await _http
+        .get(_uri('/api/linear/list', query), headers: _authHeaders())
+        .timeout(const Duration(seconds: 30));
+    return LinearListResult.fromJson(_decodeJsonResponse(response));
+  }
+
+  Future<LinearListResult> searchLinearIssues(
+    String queryText, {
+    int limit = 20,
+    String? machineId,
+  }) async {
+    final query = <String, String>{
+      'q': queryText.trim(),
+      'limit': limit.toString(),
+      if (machineId != null && machineId.isNotEmpty) 'machine': machineId,
+    };
+    final response = await _http
+        .get(_uri('/api/linear/search', query), headers: _authHeaders())
+        .timeout(const Duration(seconds: 30));
+    return LinearListResult.fromJson(_decodeJsonResponse(response));
+  }
+
+  Future<LinearIssueDetail> fetchLinearIssue(
+    String id, {
+    bool refresh = false,
+    String? machineId,
+  }) async {
+    final encodedId = Uri.encodeComponent(id.trim());
+    final query = <String, String>{
+      if (refresh) 'refresh': '1',
+      if (machineId != null && machineId.isNotEmpty) 'machine': machineId,
+    };
+    final response = await _http
+        .get(
+          _uri('/api/linear/issue/$encodedId', query.isEmpty ? null : query),
+          headers: _authHeaders(),
+        )
+        .timeout(const Duration(seconds: 30));
+    return LinearIssueDetail.fromJson(_decodeJsonResponse(response));
+  }
+
+  Future<HealthData> fetchHealth({String? machineId}) async {
+    final query = (machineId != null && machineId.isNotEmpty)
+        ? {'machine': machineId}
+        : null;
+    final response = await _http
+        .get(_uri('/api/health', query), headers: _authHeaders())
+        .timeout(requestTimeout);
+    return HealthData.fromJson(_decodeJsonResponse(response));
+  }
+
+  Future<List<ProposalItem>> fetchProposals({String? machineId}) async {
+    final query = (machineId != null && machineId.isNotEmpty)
+        ? {'machine': machineId}
+        : null;
+    final response = await _http
+        .get(_uri('/api/proposals', query), headers: _authHeaders())
+        .timeout(requestTimeout);
+    final decoded = _decodeJsonResponse(response);
+    final raw = decoded['proposals'];
+    if (raw is! List) return const [];
+    return raw.map(ProposalItem.fromJson).toList(growable: false);
+  }
+
+  Future<Map<String, dynamic>> setMetricField(
+    String lineId,
+    String field,
+    dynamic value,
+  ) async {
+    final encodedId = Uri.encodeComponent(lineId);
+    return _postJson('/api/metrics/$encodedId/set', {
+      'field': field,
+      'value': value,
+    });
+  }
+
+  Future<Map<String, dynamic>> decideProposal(
+    String proposalId,
+    String decision, {
+    String? note,
+  }) async {
+    final encodedId = Uri.encodeComponent(proposalId);
+    return _postJson('/api/proposals/$encodedId/decide', {
+      'decision': decision,
+      if (note != null && note.trim().isNotEmpty) 'note': note.trim(),
+    });
+  }
+
   /// Opens a foreground SSE stream to `/api/events` with automatic reconnect.
   /// Emits event names (e.g. `'change'`) whenever the Hub notifies of updates.
   Stream<String> connectEvents({void Function(bool connected)? onStatus}) {

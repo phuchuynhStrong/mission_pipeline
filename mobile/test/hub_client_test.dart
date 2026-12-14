@@ -190,5 +190,94 @@ void main() {
       expect(md.isHtml, isFalse);
       expect(md.content, '# Mission Brief');
     });
+
+    test('Linear, Notices, Health, and Proposals endpoints send expected requests', () async {
+      final requests = <String>[];
+      final mock = MockClient((req) async {
+        requests.add('${req.method} ${req.url.path}?${req.url.query}');
+        if (req.url.path == '/api/linear/list') {
+          return http.Response(
+            jsonEncode({
+              'issues': [
+                {'id': '1', 'identifier': 'WBS-10', 'title': 'Linear item'},
+              ],
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/api/linear/search') {
+          return http.Response(
+            jsonEncode({
+              'issues': [
+                {'id': '2', 'identifier': 'WBS-11', 'title': 'Search hit'},
+              ],
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/api/linear/issue/WBS-10') {
+          return http.Response(
+            jsonEncode({
+              'issue': {'id': '1', 'identifier': 'WBS-10', 'title': 'Linear item'},
+              'comments': const [],
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/api/health') {
+          return http.Response(
+            jsonEncode({
+              'lines': const [],
+              'summary': {'n': 0, 'total': 0, 'strip': const [], 'failures': const []},
+              'evals': const [],
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/api/proposals') {
+          return http.Response(
+            jsonEncode({
+              'proposals': [
+                {'id': 'p1', 'title': 'Skip docs build', 'status': 'needs_review'},
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response(jsonEncode({'ok': true}), 200);
+      });
+
+      final client = HubClient(
+        baseUrl: 'https://hub.example.com',
+        token: 'tok',
+        httpClient: mock,
+      );
+
+      final list = await client.fetchLinearList(filter: 'open', refresh: true);
+      expect(list.issues.single.displayKey, 'WBS-10');
+
+      final search = await client.searchLinearIssues('WBS-11');
+      expect(search.issues.single.displayKey, 'WBS-11');
+
+      final detail = await client.fetchLinearIssue('WBS-10');
+      expect(detail.issue.title, 'Linear item');
+
+      await client.clearNotice('n1', machineId: 'mac-1');
+      final health = await client.fetchHealth();
+      expect(health.summary.n, 0);
+
+      final props = await client.fetchProposals();
+      expect(props.single.id, 'p1');
+
+      await client.decideProposal('p1', 'approved', note: 'LGTM');
+
+      expect(requests.any((r) => r.startsWith('GET /api/linear/list?')), isTrue);
+      expect(requests.any((r) => r.startsWith('GET /api/linear/search?')), isTrue);
+      expect(requests.any((r) => r.startsWith('GET /api/linear/issue/WBS-10?')), isTrue);
+      expect(requests.any((r) => r.startsWith('POST /api/notices/n1/clear?')), isTrue);
+      expect(requests.any((r) => r.startsWith('GET /api/health?')), isTrue);
+      expect(requests.any((r) => r.startsWith('GET /api/proposals?')), isTrue);
+      expect(requests.any((r) => r.startsWith('POST /api/proposals/p1/decide?')), isTrue);
+    });
   });
 }

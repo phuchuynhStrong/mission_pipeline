@@ -111,6 +111,10 @@ class FleetStore extends ChangeNotifier {
   BootstrapInfo? _bootstrap;
   FleetState _state = const FleetState();
   List<RepoInfo> _repos = const [];
+  HealthData? _health;
+  List<ProposalItem> _proposals = const [];
+  bool _healthLoading = false;
+  String? _healthError;
   String? _machineFilter;
   bool _initialized = false;
   bool _loading = false;
@@ -123,6 +127,10 @@ class FleetStore extends ChangeNotifier {
   BootstrapInfo? get bootstrap => _bootstrap;
   FleetState get state => _state;
   List<RepoInfo> get repos => _repos;
+  HealthData? get health => _health;
+  List<ProposalItem> get proposals => _proposals;
+  bool get healthLoading => _healthLoading;
+  String? get healthError => _healthError;
   String? get machineFilter => _machineFilter;
   bool get initialized => _initialized;
   bool get loading => _loading;
@@ -171,6 +179,8 @@ class FleetStore extends ChangeNotifier {
     ConnectionConfig? config,
     FleetState? state,
     List<RepoInfo>? repos,
+    HealthData? health,
+    List<ProposalItem>? proposals,
     String? machineFilter,
     String? error,
   }) {
@@ -179,6 +189,8 @@ class FleetStore extends ChangeNotifier {
     }
     if (state != null) _state = state;
     if (repos != null) _repos = repos;
+    if (health != null) _health = health;
+    if (proposals != null) _proposals = proposals;
     _machineFilter = machineFilter;
     _error = error;
     _initialized = true;
@@ -291,6 +303,9 @@ class FleetStore extends ChangeNotifier {
     _bootstrap = null;
     _state = const FleetState();
     _repos = const [];
+    _health = null;
+    _proposals = const [];
+    _healthError = null;
     _machineFilter = null;
     _error = null;
     await _storage.clear();
@@ -579,6 +594,157 @@ class FleetStore extends ChangeNotifier {
       );
     }
     return client.fetchItemDetail(itemId, machineId: machineId);
+  }
+
+  Future<void> clearNotice(String noticeId, {String? machineId}) => _runAction(
+    (c) => c.clearNotice(noticeId, machineId: machineId),
+  );
+
+  Future<int> clearNotices(List<NoticeInfo> notices) async {
+    final client = _client;
+    if (client == null) {
+      throw const HubApiException(
+        statusCode: 0,
+        error: 'not_connected',
+        message: 'Connect to a Fleet Hub first.',
+      );
+    }
+    if (notices.isEmpty) return 0;
+    _actionBusy = true;
+    _error = null;
+    notifyListeners();
+    var cleared = 0;
+    try {
+      for (final n in notices) {
+        try {
+          await client.clearNotice(n.id, machineId: n.machineId);
+          cleared++;
+        } catch (_) {
+          // Best-effort bulk clear; continue clearing remaining notices.
+        }
+      }
+      await refresh(bypassEtag: true, silent: true);
+      return cleared;
+    } finally {
+      _actionBusy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<LinearListResult> fetchLinearList({
+    String filter = 'assigned',
+    String team = '',
+    int limit = 30,
+    bool refresh = false,
+    String? machineId,
+  }) {
+    final client = _client;
+    if (client == null) {
+      return Future.error(
+        const HubApiException(
+          statusCode: 0,
+          error: 'not_connected',
+          message: 'Not connected to Hub',
+        ),
+      );
+    }
+    return client.fetchLinearList(
+      filter: filter,
+      team: team,
+      limit: limit,
+      refresh: refresh,
+      machineId: machineId ?? _machineFilter,
+    );
+  }
+
+  Future<LinearListResult> searchLinearIssues(
+    String query, {
+    int limit = 20,
+    String? machineId,
+  }) {
+    final client = _client;
+    if (client == null) {
+      return Future.error(
+        const HubApiException(
+          statusCode: 0,
+          error: 'not_connected',
+          message: 'Not connected to Hub',
+        ),
+      );
+    }
+    return client.searchLinearIssues(
+      query,
+      limit: limit,
+      machineId: machineId ?? _machineFilter,
+    );
+  }
+
+  Future<LinearIssueDetail> fetchLinearIssue(
+    String id, {
+    bool refresh = false,
+    String? machineId,
+  }) {
+    final client = _client;
+    if (client == null) {
+      return Future.error(
+        const HubApiException(
+          statusCode: 0,
+          error: 'not_connected',
+          message: 'Not connected to Hub',
+        ),
+      );
+    }
+    return client.fetchLinearIssue(
+      id,
+      refresh: refresh,
+      machineId: machineId ?? _machineFilter,
+    );
+  }
+
+  Future<void> refreshHealth({bool silent = false}) async {
+    final client = _client;
+    if (client == null) return;
+    if (!silent) {
+      _healthLoading = true;
+      _healthError = null;
+      notifyListeners();
+    }
+    try {
+      final results = await Future.wait<dynamic>([
+        client.fetchHealth(machineId: _machineFilter),
+        client.fetchProposals(machineId: _machineFilter).catchError(
+          (_) => const <ProposalItem>[],
+        ),
+      ]);
+      _health = results[0] as HealthData;
+      _proposals = results[1] as List<ProposalItem>;
+      _healthError = null;
+    } catch (e) {
+      _healthError = _formatError(e);
+    } finally {
+      _healthLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> decideProposal(
+    String proposalId,
+    String decision, {
+    String? note,
+  }) async {
+    await _runAction(
+      (c) => c.decideProposal(proposalId, decision, note: note),
+    );
+    await refreshHealth(silent: true);
+  }
+
+  Future<void> setMetricField(
+    String lineId,
+    String field,
+    dynamic value,
+  ) async {
+    await _runAction((c) => c.setMetricField(lineId, field, value));
+    await refreshHealth(silent: true);
   }
 
   static String _formatError(Object err) {
