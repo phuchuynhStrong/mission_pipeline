@@ -699,8 +699,11 @@ test('Phase 5 E2E: remote artifact & detail preview via Bridge, strict CSP, forb
     await fsp.mkdir(filesDir, { recursive: true });
     const planPath = path.join(filesDir, 'plan.html');
     const specPath = path.join(filesDir, 'spec.md');
+    const largePath = path.join(filesDir, 'owner-page.html');
+    const largeHtml = '<!doctype html><html><body>' + '<p>Risk gate details</p>\n'.repeat(4000) + '</body></html>';
     await fsp.writeFile(planPath, '<h1>Plan 70</h1>', 'utf8');
     await fsp.writeFile(specPath, '# Spec 70\nDetails here.', 'utf8');
+    await fsp.writeFile(largePath, largeHtml, 'utf8');
 
     const m70 = {
       ...sampleMission('m70', { slug: 'app', ticket: 'WBS-70', title: 'Previewable mission', stage: 'plan' }),
@@ -716,6 +719,11 @@ test('Phase 5 E2E: remote artifact & detail preview via Bridge, strict CSP, forb
     await fsp.writeFile(
       path.join(macHome, 'escalations', 'item-70.json'),
       JSON.stringify({ ...sampleItem('item-70', 'm70', { slug: 'app' }), detail_path: planPath }, null, 2),
+      'utf8',
+    );
+    await fsp.writeFile(
+      path.join(macHome, 'escalations', 'item-70-large.json'),
+      JSON.stringify({ ...sampleItem('item-70-large', 'm70', { slug: 'app' }), detail_path: largePath }, null, 2),
       'utf8',
     );
     await fsp.writeFile(
@@ -763,6 +771,17 @@ test('Phase 5 E2E: remote artifact & detail preview via Bridge, strict CSP, forb
     assert.equal(rDet.status, 200);
     assert.equal(rDet.headers.get('content-security-policy'), DETAIL_CSP);
     assert.equal(await rDet.text(), '<h1>Plan 70</h1>');
+
+    // 3b. Large (>64KB) remote escalation detail preview -> 200 HTML, and commands.json stays compact
+    const rLarge = await fetch(base + '/api/items/item-70-large/detail?t=' + created.token);
+    assert.equal(rLarge.status, 200);
+    assert.equal(rLarge.headers.get('content-security-policy'), DETAIL_CSP);
+    assert.equal(await rLarge.text(), largeHtml);
+    const cmdsRaw = JSON.parse(await fsp.readFile(path.join(hubHome, 'machines', 'mac-p5', '_commands.json'), 'utf8'));
+    const largeCmd = cmdsRaw.find((c) => c.type === 'fetch_file' && c.payload?.id === 'item-70-large');
+    assert.ok(largeCmd);
+    assert.equal(largeCmd.result.content, undefined);
+    assert.equal(largeCmd.result.bytes, Buffer.byteLength(largeHtml, 'utf8'));
 
     // 4. Path outside allowedMissionRoots -> 403 forbidden_path
     const rEvil = await fetch(base + '/api/items/item-evil/detail?t=' + created.token);

@@ -351,5 +351,37 @@ void main() {
       expect(requests, contains('GET /api/epics/app/ep-1/artifact?idx=0&machine=mac-1'));
       expect(requests, contains('POST /api/epics/app/ep-1/autopilot?'));
     });
+
+    test('fetchItemDetail retries once on transient ClientException abort', () async {
+      var attempts = 0;
+      final mock = MockClient((req) async {
+        attempts++;
+        if (attempts == 1) {
+          throw http.ClientException(
+            'Software caused connection abort',
+            req.url,
+          );
+        }
+        return http.Response(
+          '<h1>Owner Page</h1>',
+          200,
+          headers: {'content-type': 'text/html; charset=utf-8'},
+        );
+      });
+
+      final client = HubClient(
+        baseUrl: 'https://hub.example.com',
+        token: 'tok',
+        httpClient: mock,
+      );
+
+      final detail = await client.fetchItemDetail(
+        'item-70',
+        machineId: 'Phucs-MacBook-Pro',
+      );
+      expect(attempts, 2);
+      expect(detail.isHtml, isTrue);
+      expect(detail.content, '<h1>Owner Page</h1>');
+    });
   });
 }

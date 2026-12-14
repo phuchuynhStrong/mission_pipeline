@@ -750,6 +750,18 @@ export function createBridge({
       log('cmd ' + cmd.type + ' (' + cmd.id + '): ' + (ok ? 'ok' : 'failed: ' + error));
     } catch (ackErr) {
       log('cmd ack error (' + cmd.id + '): ' + (ackErr?.message || ackErr));
+      if (ok) {
+        try {
+          await postJson('/api/fleet/commands/' + encodeURIComponent(cmd.id) + '/ack', {
+            machine_id: machineId,
+            ok: false,
+            result: { statusCode: 502 },
+            error: 'ack_failed: ' + String(ackErr?.message || ackErr),
+          });
+        } catch {
+          // best-effort fallback ack
+        }
+      }
     }
   }
 

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HttpException, SocketException;
 
 import 'package:http/http.dart' as http;
 
@@ -59,11 +60,13 @@ class HubClient {
     this.sseReconnectBase = const Duration(seconds: 2),
   }) : baseUrl = _normalizeBaseUrl(baseUrl),
        _http = httpClient ?? http.Client(),
+       _sseHttp = httpClient ?? http.Client(),
        _ownsClient = httpClient == null;
 
   final String baseUrl;
   final String token;
   final http.Client _http;
+  final http.Client _sseHttp;
   final bool _ownsClient;
   final Duration requestTimeout;
   final Duration sseReconnectBase;
@@ -153,9 +156,10 @@ class HubClient {
   }
 
   Future<BootstrapInfo> bootstrap() async {
-    final response = await _http
-        .get(_uri('/api/mobile/bootstrap'), headers: _authHeaders())
-        .timeout(requestTimeout);
+    final response = await _get(
+      _uri('/api/mobile/bootstrap'),
+      headers: _authHeaders(),
+    );
     return BootstrapInfo.fromJson(_decodeJsonResponse(response));
   }
 
@@ -183,9 +187,10 @@ class HubClient {
 
   /// Fetches latest self-hosted Android APK release metadata, or null if none.
   Future<AppReleaseInfo?> fetchLatestRelease() async {
-    final response = await _http
-        .get(_uri('/api/mobile/release'), headers: _authHeaders())
-        .timeout(requestTimeout);
+    final response = await _get(
+      _uri('/api/mobile/release'),
+      headers: _authHeaders(),
+    );
     if (response.statusCode == 404 || response.statusCode == 501) return null;
     final decoded = _decodeJsonResponse(response);
     final raw = decoded['release'];
@@ -206,9 +211,10 @@ class HubClient {
         ? {'machine': machineId}
         : null;
     final etag = bypassEtag ? null : _stateEtags[key];
-    final response = await _http
-        .get(_uri('/api/state', query), headers: _authHeaders(etag: etag))
-        .timeout(requestTimeout);
+    final response = await _get(
+      _uri('/api/state', query),
+      headers: _authHeaders(etag: etag),
+    );
 
     if (response.statusCode == 304) {
       return StateFetchResult(notModified: true, etag: etag);
@@ -240,12 +246,10 @@ class HubClient {
     final query = (machineId != null && machineId.isNotEmpty)
         ? {'machine': machineId}
         : null;
-    final response = await _http
-        .get(
-          _uri('/api/missions/$encodedSlug/$encodedId', query),
-          headers: _authHeaders(),
-        )
-        .timeout(requestTimeout);
+    final response = await _get(
+      _uri('/api/missions/$encodedSlug/$encodedId', query),
+      headers: _authHeaders(),
+    );
     return MissionDetail.fromJson(_decodeJsonResponse(response));
   }
 
@@ -261,12 +265,10 @@ class HubClient {
       'idx': index.toString(),
       if (machineId != null && machineId.isNotEmpty) 'machine': machineId,
     };
-    final response = await _http
-        .get(
-          _uri('/api/missions/$encodedSlug/$encodedId/artifact', query),
-          headers: _authHeaders(),
-        )
-        .timeout(requestTimeout);
+    final response = await _get(
+      _uri('/api/missions/$encodedSlug/$encodedId/artifact', query),
+      headers: _authHeaders(),
+    );
     return _decodeArtifactResponse(response);
   }
 
@@ -280,12 +282,10 @@ class HubClient {
     final query = (machineId != null && machineId.isNotEmpty)
         ? {'machine': machineId}
         : null;
-    final response = await _http
-        .get(
-          _uri('/api/epics/$encodedSlug/$encodedId', query),
-          headers: _authHeaders(),
-        )
-        .timeout(requestTimeout);
+    final response = await _get(
+      _uri('/api/epics/$encodedSlug/$encodedId', query),
+      headers: _authHeaders(),
+    );
     return EpicDetail.fromJson(_decodeJsonResponse(response));
   }
 
@@ -301,12 +301,10 @@ class HubClient {
       'idx': index.toString(),
       if (machineId != null && machineId.isNotEmpty) 'machine': machineId,
     };
-    final response = await _http
-        .get(
-          _uri('/api/epics/$encodedSlug/$encodedId/artifact', query),
-          headers: _authHeaders(),
-        )
-        .timeout(requestTimeout);
+    final response = await _get(
+      _uri('/api/epics/$encodedSlug/$encodedId/artifact', query),
+      headers: _authHeaders(),
+    );
     return _decodeArtifactResponse(response);
   }
 
@@ -332,12 +330,10 @@ class HubClient {
     final query = (machineId != null && machineId.isNotEmpty)
         ? {'machine': machineId}
         : null;
-    final response = await _http
-        .get(
-          _uri('/api/items/$encodedId/detail', query),
-          headers: _authHeaders(),
-        )
-        .timeout(requestTimeout);
+    final response = await _get(
+      _uri('/api/items/$encodedId/detail', query),
+      headers: _authHeaders(),
+    );
     return _decodeArtifactResponse(response);
   }
 
@@ -472,9 +468,7 @@ class HubClient {
   }
 
   Future<List<RepoInfo>> fetchRepos() async {
-    final response = await _http
-        .get(_uri('/api/repos'), headers: _authHeaders())
-        .timeout(requestTimeout);
+    final response = await _get(_uri('/api/repos'), headers: _authHeaders());
     final decoded = _decodeJsonResponse(response);
     final raw = decoded['repos'];
     if (raw is! List) return const [];
@@ -505,9 +499,11 @@ class HubClient {
       if (refresh) 'refresh': '1',
       if (machineId != null && machineId.isNotEmpty) 'machine': machineId,
     };
-    final response = await _http
-        .get(_uri('/api/linear/list', query), headers: _authHeaders())
-        .timeout(const Duration(seconds: 30));
+    final response = await _get(
+      _uri('/api/linear/list', query),
+      headers: _authHeaders(),
+      timeout: const Duration(seconds: 30),
+    );
     return LinearListResult.fromJson(_decodeJsonResponse(response));
   }
 
@@ -521,9 +517,11 @@ class HubClient {
       'limit': limit.toString(),
       if (machineId != null && machineId.isNotEmpty) 'machine': machineId,
     };
-    final response = await _http
-        .get(_uri('/api/linear/search', query), headers: _authHeaders())
-        .timeout(const Duration(seconds: 30));
+    final response = await _get(
+      _uri('/api/linear/search', query),
+      headers: _authHeaders(),
+      timeout: const Duration(seconds: 30),
+    );
     return LinearListResult.fromJson(_decodeJsonResponse(response));
   }
 
@@ -537,12 +535,11 @@ class HubClient {
       if (refresh) 'refresh': '1',
       if (machineId != null && machineId.isNotEmpty) 'machine': machineId,
     };
-    final response = await _http
-        .get(
-          _uri('/api/linear/issue/$encodedId', query.isEmpty ? null : query),
-          headers: _authHeaders(),
-        )
-        .timeout(const Duration(seconds: 30));
+    final response = await _get(
+      _uri('/api/linear/issue/$encodedId', query.isEmpty ? null : query),
+      headers: _authHeaders(),
+      timeout: const Duration(seconds: 30),
+    );
     return LinearIssueDetail.fromJson(_decodeJsonResponse(response));
   }
 
@@ -550,9 +547,10 @@ class HubClient {
     final query = (machineId != null && machineId.isNotEmpty)
         ? {'machine': machineId}
         : null;
-    final response = await _http
-        .get(_uri('/api/health', query), headers: _authHeaders())
-        .timeout(requestTimeout);
+    final response = await _get(
+      _uri('/api/health', query),
+      headers: _authHeaders(),
+    );
     return HealthData.fromJson(_decodeJsonResponse(response));
   }
 
@@ -560,9 +558,10 @@ class HubClient {
     final query = (machineId != null && machineId.isNotEmpty)
         ? {'machine': machineId}
         : null;
-    final response = await _http
-        .get(_uri('/api/proposals', query), headers: _authHeaders())
-        .timeout(requestTimeout);
+    final response = await _get(
+      _uri('/api/proposals', query),
+      headers: _authHeaders(),
+    );
     final decoded = _decodeJsonResponse(response);
     final raw = decoded['proposals'];
     if (raw is! List) return const [];
@@ -614,7 +613,7 @@ class HubClient {
           'Accept': 'text/event-stream',
           'Cache-Control': 'no-cache',
         });
-      final streamed = await _http.send(request).timeout(requestTimeout);
+      final streamed = await _sseHttp.send(request).timeout(requestTimeout);
       if (!_sseActive) return;
       if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
         onStatus?.call(false);
@@ -688,6 +687,29 @@ class HubClient {
     stopEvents();
     if (_ownsClient) {
       _http.close();
+      _sseHttp.close();
+    }
+  }
+
+  /// Idempotent GET with a single retry on transient socket/connection aborts
+  /// (e.g. stale keep-alive sockets after Android backgrounding or VPN/5G switch).
+  Future<http.Response> _get(
+    Uri uri, {
+    Map<String, String>? headers,
+    Duration? timeout,
+  }) async {
+    final limit = timeout ?? requestTimeout;
+    try {
+      return await _http.get(uri, headers: headers).timeout(limit);
+    } on http.ClientException {
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      return await _http.get(uri, headers: headers).timeout(limit);
+    } on SocketException {
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      return await _http.get(uri, headers: headers).timeout(limit);
+    } on HttpException {
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      return await _http.get(uri, headers: headers).timeout(limit);
     }
   }
 

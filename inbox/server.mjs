@@ -46,6 +46,7 @@ const STATIC_ASSETS = {
   '/apple-touch-icon.png': { file: 'apple-touch-icon.png', contentType: 'image/png' },
 };
 const MAX_BODY = 64 * 1024;
+const MAX_ACK_BODY = 4 * 1024 * 1024;
 const MAX_SYNC_BODY = 4 * 1024 * 1024;
 const STUCK_SENDING_MS = 60_000;
 const DEBOUNCE_MS = 300;
@@ -562,7 +563,7 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
         const ackM = /^\/api\/fleet\/commands\/([^/]+)\/ack$/.exec(p);
         if (ackM) {
           const cmdId = decodeURIComponent(ackM[1]);
-          const body = await readBody(req, MAX_BODY);
+          const body = await readBody(req, MAX_ACK_BODY);
           const cmd = await relay.ack(body.machine_id, cmdId, { ok: body.ok === true, result: body.result ?? null, error: body.error ?? null });
           scheduleChange();
           return sendJson(res, 200, { ok: true, command: cmd });
