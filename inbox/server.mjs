@@ -8,8 +8,9 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
-import { getItem, listItems, claimAnswer, recordDelivery, closeItem, appendDiscuss, recordDiscussDelivery } from './lib/items.mjs';
-import { deliver, deliverDiscuss } from './lib/deliver.mjs';
+import { getItem, listItems, claimAnswer, recordDelivery, closeItem, appendDiscuss, recordDiscussDelivery, normalizeAnnotations } from './lib/items.mjs';
+import { deliver, deliverDiscuss, resolveSenderTerminal } from './lib/deliver.mjs';
+import { parseGuidedReview, verifyGuidedReviewCoverage } from './lib/guided_review.mjs';
 import { overview, defaultWorkerList, clearNotice, resumeWatchdog } from './lib/overview.mjs';
 import { missionDetail } from './lib/mission.mjs';
 import { epicDetail } from './lib/epic.mjs';
@@ -40,9 +41,40 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const INDEX_HTML = path.join(HERE, 'public', 'index.html');
 const MAX_BODY = 64 * 1024;
 const MAX_SYNC_BODY = 4 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const MAX_TEXT_ARTIFACT_BYTES = 5 * 1024 * 1024;
 const STUCK_SENDING_MS = 60_000;
 const DEBOUNCE_MS = 300;
 const DEFAULT_PORT = 47380;
+const IMAGE_MIME = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.svg': 'image/svg+xml',
+};
+const IMAGE_CSP = "default-src 'none'; sandbox";
+
+function imageMimeFor(filePath) {
+  const ext = path.extname(String(filePath || '')).toLowerCase();
+  return IMAGE_MIME[ext] || null;
+}
+
+function artifactKindFor(filePath) {
+  const s = String(filePath || '');
+  if (/\.html?$/i.test(s)) return 'html';
+  if (imageMimeFor(s)) return 'image';
+  if (/guided_review\.json$/i.test(s)) return 'guided_review';
+  if (/\.(diff|patch)$/i.test(s)) return 'diff';
+  if (/\.md$/i.test(s)) return 'markdown';
+  if (/\.json$/i.test(s)) return 'json';
+  return 'text';
+}
+
+function sha256Hex(buf) {
+  return crypto.createHash('sha256').update(buf).digest('hex');
+}
 // connect-src 'none' and default-src 'none' stop a detail page from sending the ?t= token out.
 export const DETAIL_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; " +
   "style-src 'unsafe-inline'; img-src data:; connect-src 'none'";
@@ -244,7 +276,7 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
   repoList = defaultRepoList, linearIssue = fetchLinearIssue, linearList = fetchLinearList,
   linearSearch = fetchLinearSearch, terminalFocus = focusTerminal, terminalPeek = peekTerminalScreen,
   worktreeRmRun = defaultWorktreeRmRun, workspacesRoot,
-  senderHandle = process.env.ORCA_TERMINAL_HANDLE, evals = evalsDir(),
+  senderHandle = process.env.ORCA_TERMINAL_HANDLE, autoResolveSender = process.env.INBOX_AUTOSTART === '1', evals = evalsDir(),
   trustProxy = process.env.TRUST_PROXY === '1',
   pushSendFn = null, pushConfig = null,
   rateLimitMaxAttempts = 10, rateLimitWindowMs = 5 * 60 * 1000 } = {}) {
@@ -401,18 +433,37 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
 
   const deliverOpts = deliverRun ? { run: deliverRun } : {};
 
+  async function resolveDeliverOpts() {
+    if (hasSender) return deliverOpts;
+    if (!autoResolveSender) return null;
+    const from = await resolveSenderTerminal({ home, ...(deliverRun ? { run: deliverRun } : {}) });
+    if (!from) return null;
+    return { ...deliverOpts, from };
+  }
+
   async function handleAnswer(id, req, res) {
     const body = await readBody(req);
-    const text = typeof body.text === 'string' ? body.text.trim() : '';
+    const annotations = normalizeAnnotations(body.annotations);
+    const rawText = typeof body.text === 'string' ? body.text.trim() : '';
+    const text = rawText || (annotations.length ? `See ${annotations.length} inline annotation${annotations.length === 1 ? '' : 's'}` : '');
     if (!text) return sendJson(res, 400, { error: 'empty_text' });
-    const claim = await claimAnswer(id, text);
+    const claim = await claimAnswer(id, text, { annotations });
     if (!claim.ok) {
       if (claim.reason === 'not_found') return sendJson(res, 404, { error: 'not_found' });
       return sendJson(res, 409, { reason: 'not_claimable', item: await getItem(id) });
     }
     let result;
-    if (claim.item.route?.kind === 'outside_ask' && !hasSender) {
-      result = { ok: false, message_id: null, error: NO_SENDER_ERROR }; // orca is not called
+    if (claim.item.route?.kind === 'outside_ask') {
+      const effOpts = await resolveDeliverOpts();
+      if (!effOpts) {
+        result = { ok: false, message_id: null, error: NO_SENDER_ERROR }; // orca is not called
+      } else {
+        try {
+          result = await deliver(claim.item, effOpts);
+        } catch (err) {
+          result = { ok: false, message_id: null, error: String(err?.message || err) };
+        }
+      }
     } else {
       try {
         result = await deliver(claim.item, deliverOpts);
@@ -439,19 +490,22 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
 
   async function handleDiscuss(id, req, res) {
     const body = await readBody(req);
-    const text = typeof body.text === 'string' ? body.text.trim() : '';
+    const annotations = normalizeAnnotations(body.annotations);
+    const rawText = typeof body.text === 'string' ? body.text.trim() : '';
+    const text = rawText || (annotations.length ? `See ${annotations.length} inline annotation${annotations.length === 1 ? '' : 's'}` : '');
     if (!text) return sendJson(res, 400, { error: 'empty_text' });
-    const app = await appendDiscuss(id, text);
+    const app = await appendDiscuss(id, text, { annotations });
     if (!app.ok) {
       if (app.reason === 'not_found') return sendJson(res, 404, { error: 'not_found' });
       return sendJson(res, 409, { reason: app.reason, item: app.item || await getItem(id) });
     }
     let result;
-    if (!hasSender) {
+    const effOpts = await resolveDeliverOpts();
+    if (!effOpts) {
       result = { ok: false, message_id: null, error: NO_SENDER_ERROR };
     } else {
       try {
-        result = await deliverDiscuss(app.item, text, deliverOpts);
+        result = await deliverDiscuss(app.item, text, { ...effOpts, annotations });
       } catch (err) {
         result = { ok: false, message_id: null, error: String(err?.message || err) };
       }
@@ -460,32 +514,254 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
     return sendJson(res, 200, { item, message: app.message });
   }
 
-  async function handleDetail(id, res) {
+  async function readSnapshotSafe(item) {
+    const snap = item?.detail_snapshot;
+    if (!snap || typeof snap !== 'object' || typeof snap.file !== 'string' || !snap.file) return null;
+    if (snap.file.includes('/') || snap.file.includes('\\') || snap.file.includes('..')) return null;
+    const escDir = await realOrNull(path.join(home, 'escalations'));
+    if (!escDir) return null;
+    const snapReal = await realOrNull(path.join(escDir, snap.file));
+    if (!snapReal || !isInside(snapReal, escDir)) return null;
+    try {
+      const st = await fsp.stat(snapReal);
+      if (!st.isFile() || st.size > MAX_IMAGE_BYTES) return null;
+      const data = await fsp.readFile(snapReal);
+      return { data, sha256: typeof snap.sha256 === 'string' ? snap.sha256 : sha256Hex(data), captured_at: snap.captured_at ?? null };
+    } catch {
+      return null;
+    }
+  }
+
+  async function readLiveDetail(item) {
+    if (typeof item.detail_path !== 'string' || !item.detail_path) return { error: 'no_detail', status: 404 };
+    const real = await realOrNull(item.detail_path);
+    if (!real) return { error: 'detail_missing', status: 404 };
+    const roots = await allowedRoots(home, item);
+    if (!roots.some((r) => isInside(real, r))) return { error: 'forbidden_path', status: 403 };
+    try {
+      const st = await fsp.stat(real);
+      const isImg = Boolean(imageMimeFor(real));
+      const maxLen = isImg ? MAX_IMAGE_BYTES : MAX_TEXT_ARTIFACT_BYTES;
+      if (!st.isFile() || st.size > maxLen) return { error: 'detail_missing', status: 404 };
+      const data = await fsp.readFile(real);
+      return { ok: true, real, data, sha256: sha256Hex(data) };
+    } catch {
+      return { error: 'detail_missing', status: 404 };
+    }
+  }
+
+  async function handleDetail(id, url, res) {
     const item = await getItem(id);
     if (!item) return sendJson(res, 404, { error: 'not_found' });
     if (typeof item.detail_path !== 'string' || !item.detail_path) return sendJson(res, 404, { error: 'no_detail' });
-    const real = await realOrNull(item.detail_path);
-    if (!real) return sendJson(res, 404, { error: 'detail_missing' });
-    const roots = await allowedRoots(home, item);
-    if (!roots.some((r) => isInside(real, r))) return sendJson(res, 403, { error: 'forbidden_path' });
-    let data;
-    try {
-      const st = await fsp.stat(real);
-      if (!st.isFile()) return sendJson(res, 404, { error: 'detail_missing' });
-      data = await fsp.readFile(real);
-    } catch {
-      return sendJson(res, 404, { error: 'detail_missing' });
+    const wantVersion = url.searchParams.get('version') === 'sent' ? 'sent' : 'current';
+    const wantMeta = url.searchParams.get('meta') === '1';
+
+    const live = await readLiveDetail(item);
+    if (live.error === 'forbidden_path') return sendJson(res, 403, { error: 'forbidden_path' });
+    const snap = await readSnapshotSafe(item);
+
+    const sentSha = item.detail_snapshot?.sha256 || snap?.sha256 || null;
+    const currentSha = live.ok ? live.sha256 : null;
+    const snapshotAvailable = Boolean(snap);
+    const stale = Boolean(sentSha && (!live.ok || (currentSha && currentSha !== sentSha)));
+    const filename = path.basename(item.detail_path);
+    const kind = artifactKindFor(item.detail_path);
+    const imgMime = imageMimeFor(item.detail_path);
+    const isHtml = kind === 'html';
+    const contentType = imgMime || (isHtml ? 'text/html; charset=utf-8' : 'text/plain; charset=utf-8');
+
+    if (wantMeta) {
+      return sendJson(res, 200, {
+        detail_path: item.detail_path,
+        filename,
+        kind,
+        content_type: contentType,
+        stale,
+        snapshot_available: snapshotAvailable,
+        live_exists: Boolean(live.ok),
+        sent_sha256: sentSha,
+        current_sha256: currentSha,
+        captured_at: item.detail_snapshot?.captured_at ?? null,
+        version: wantVersion,
+      });
     }
-    const html = /\.html?$/i.test(real);
-    res.writeHead(200, {
-      'content-type': (html ? 'text/html' : 'text/plain') + '; charset=utf-8',
+
+    let data;
+    if (wantVersion === 'sent') {
+      if (!snap) return sendJson(res, 404, { error: 'no_snapshot' });
+      data = snap.data;
+    } else {
+      if (!live.ok) {
+        return sendJson(res, live.status || 404, { error: live.error || 'detail_missing', snapshot_available: snapshotAvailable });
+      }
+      data = live.data;
+    }
+
+    const headers = {
+      'content-type': contentType,
       'cache-control': 'no-store',
       'x-content-type-options': 'nosniff',
       // Untrusted page content: run it in an opaque origin so its scripts cannot call the API.
-      'content-security-policy': DETAIL_CSP,
+      'content-security-policy': imgMime ? IMAGE_CSP : DETAIL_CSP,
+      'referrer-policy': 'no-referrer',
+      'x-detail-version': wantVersion,
+      'x-detail-stale': stale ? '1' : '0',
+      'x-detail-snapshot-available': snapshotAvailable ? '1' : '0',
+      'x-detail-filename': filename,
+    };
+    if (currentSha) headers['x-detail-current-sha256'] = currentSha;
+    if (sentSha) headers['x-detail-sent-sha256'] = sentSha;
+    if (item.detail_snapshot?.captured_at) headers['x-detail-captured-at'] = String(item.detail_snapshot.captured_at);
+    if (!live.ok) headers['x-detail-live-missing'] = '1';
+
+    res.writeHead(200, headers);
+    res.end(data);
+  }
+
+  async function handleOptionImage(id, url, res) {
+    const item = await getItem(id);
+    if (!item) return sendJson(res, 404, { error: 'not_found' });
+    const idx = Number(url.searchParams.get('idx'));
+    const opts = Array.isArray(item.options) ? item.options : [];
+    if (!Number.isInteger(idx) || idx < 0 || idx >= opts.length) return sendJson(res, 404, { error: 'no_option' });
+    const opt = opts[idx];
+    if (!opt || typeof opt !== 'object' || typeof opt.image_path !== 'string' || !opt.image_path) {
+      return sendJson(res, 404, { error: 'no_option_image' });
+    }
+    const real = await realOrNull(opt.image_path);
+    if (!real) return sendJson(res, 404, { error: 'image_missing' });
+    const roots = await allowedRoots(home, item);
+    if (!roots.some((r) => isInside(real, r))) return sendJson(res, 403, { error: 'forbidden_path' });
+    const mime = imageMimeFor(real);
+    if (!mime) return sendJson(res, 415, { error: 'unsupported_media_type' });
+    let data;
+    try {
+      const st = await fsp.stat(real);
+      if (!st.isFile() || st.size > MAX_IMAGE_BYTES) return sendJson(res, 404, { error: 'image_missing' });
+      data = await fsp.readFile(real);
+    } catch {
+      return sendJson(res, 404, { error: 'image_missing' });
+    }
+    res.writeHead(200, {
+      'content-type': mime,
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': IMAGE_CSP,
       'referrer-policy': 'no-referrer',
     });
     res.end(data);
+  }
+
+  async function resolveDiffForGuidedReview(review, reviewDir, roots) {
+    const candidates = [];
+    if (review.diff_path) {
+      candidates.push(path.isAbsolute(review.diff_path) ? review.diff_path : path.resolve(reviewDir, review.diff_path));
+    } else if (reviewDir) {
+      for (const name of ['changes.diff', 'review.diff', 'precheck-fixes.diff', 'diff.patch']) {
+        candidates.push(path.join(reviewDir, name));
+      }
+      try {
+        const names = (await fsp.readdir(reviewDir)).sort();
+        for (const n of names) {
+          if (/\.(diff|patch)$/i.test(n)) candidates.push(path.join(reviewDir, n));
+        }
+      } catch {
+        // ignore
+      }
+    }
+    const seen = new Set();
+    for (const c of candidates) {
+      if (seen.has(c)) continue;
+      seen.add(c);
+      const real = await realOrNull(c);
+      if (!real) continue;
+      if (!roots.some((r) => isInside(real, r))) {
+        if (review.diff_path && c === (path.isAbsolute(review.diff_path) ? review.diff_path : path.resolve(reviewDir, review.diff_path))) {
+          return { forbidden: true };
+        }
+        continue;
+      }
+      try {
+        const st = await fsp.stat(real);
+        if (!st.isFile() || st.size > MAX_TEXT_ARTIFACT_BYTES) continue;
+        const text = await fsp.readFile(real, 'utf8');
+        return { found: true, diff_path: real, text };
+      } catch {
+        continue;
+      }
+    }
+    return { found: false, diff_path: null, text: '' };
+  }
+
+  async function handleItemGuidedReview(id, url, res) {
+    const item = await getItem(id);
+    if (!item) return sendJson(res, 404, { error: 'not_found' });
+    if (typeof item.detail_path !== 'string' || !item.detail_path) return sendJson(res, 404, { error: 'no_detail' });
+    const wantVersion = url.searchParams.get('version') === 'sent' ? 'sent' : 'current';
+    const roots = await allowedRoots(home, item);
+    let rawText;
+    let reviewDir = path.dirname(item.detail_path);
+    if (wantVersion === 'sent') {
+      const snap = await readSnapshotSafe(item);
+      if (!snap) return sendJson(res, 404, { error: 'no_snapshot' });
+      rawText = snap.data.toString('utf8');
+    } else {
+      const live = await readLiveDetail(item);
+      if (!live.ok) return sendJson(res, live.status || 404, { error: live.error || 'detail_missing' });
+      rawText = live.data.toString('utf8');
+      reviewDir = path.dirname(live.real);
+    }
+    const parsed = parseGuidedReview(rawText);
+    if (!parsed.ok) return sendJson(res, 400, { error: 'invalid_guided_review', message: parsed.error });
+    const diffRes = await resolveDiffForGuidedReview(parsed.review, reviewDir, roots);
+    if (diffRes.forbidden) return sendJson(res, 403, { error: 'forbidden_path' });
+    const coverage = verifyGuidedReviewCoverage(parsed.review, diffRes.text);
+    return sendJson(res, 200, {
+      review: parsed.review,
+      coverage,
+      diff_found: diffRes.found,
+      diff_path: diffRes.diff_path,
+      version: wantVersion,
+    });
+  }
+
+  async function handleMissionGuidedReview(slug, mid, url, res) {
+    const d = await missionDetail(slug, mid, { home, listItems });
+    if (!d) return sendJson(res, 404, { error: 'not_found' });
+    const idxParam = url.searchParams.get('idx');
+    let art;
+    if (idxParam !== null) {
+      const idx = Number(idxParam);
+      if (!Number.isInteger(idx) || idx < 0 || idx >= d.artifacts.length) return sendJson(res, 404, { error: 'no_artifact' });
+      art = d.artifacts[idx];
+    } else {
+      art = d.artifacts.find((a) => a.kind === 'path' && /guided_review\.json$/i.test(String(a.value || '')));
+    }
+    if (!art || art.kind !== 'path') return sendJson(res, 404, { error: 'no_guided_review' });
+    const real = await realOrNull(art.value);
+    if (!real) return sendJson(res, 404, { error: 'artifact_missing' });
+    const roots = await allowedMissionRoots(home, slug, mid);
+    if (!roots.some((r) => isInside(real, r))) return sendJson(res, 403, { error: 'forbidden_path' });
+    let rawText;
+    try {
+      const st = await fsp.stat(real);
+      if (!st.isFile() || st.size > MAX_TEXT_ARTIFACT_BYTES) return sendJson(res, 404, { error: 'artifact_missing' });
+      rawText = await fsp.readFile(real, 'utf8');
+    } catch {
+      return sendJson(res, 404, { error: 'artifact_missing' });
+    }
+    const parsed = parseGuidedReview(rawText);
+    if (!parsed.ok) return sendJson(res, 400, { error: 'invalid_guided_review', message: parsed.error });
+    const diffRes = await resolveDiffForGuidedReview(parsed.review, path.dirname(real), roots);
+    if (diffRes.forbidden) return sendJson(res, 403, { error: 'forbidden_path' });
+    const coverage = verifyGuidedReviewCoverage(parsed.review, diffRes.text);
+    return sendJson(res, 200, {
+      review: parsed.review,
+      coverage,
+      diff_found: diffRes.found,
+      diff_path: diffRes.diff_path,
+    });
   }
 
   function handleEvents(req, res) {
@@ -1274,6 +1550,20 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
       return sendJson(res, 404, { error: 'not_found' });
     }
 
+    const mgr = /^\/api\/missions\/([^/]+)\/([^/]+)\/guided-review$/.exec(p);
+    if (mgr) {
+      if (method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' });
+      if (isHub) return sendJson(res, 501, { error: 'not_supported_in_hub_mode' });
+      let slug, mid;
+      try {
+        slug = decodeURIComponent(mgr[1]);
+        mid = decodeURIComponent(mgr[2]);
+      } catch {
+        return sendJson(res, 404, { error: 'not_found' });
+      }
+      return handleMissionGuidedReview(slug, mid, url, res);
+    }
+
     const ma = /^\/api\/missions\/([^/]+)\/([^/]+)\/artifact$/.exec(p);
     if (ma) {
       if (method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' });
@@ -1302,20 +1592,22 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
       if (!real) return sendJson(res, 404, { error: 'artifact_missing' });
       const roots = await allowedMissionRoots(home, slug, mid);
       if (!roots.some((r) => isInside(real, r))) return sendJson(res, 403, { error: 'forbidden_path' });
+      const imgMime = imageMimeFor(real);
+      const maxLen = imgMime ? MAX_IMAGE_BYTES : MAX_TEXT_ARTIFACT_BYTES;
       let data;
       try {
         const st = await fsp.stat(real);
-        if (!st.isFile() || st.size > 2 * 1024 * 1024) return sendJson(res, 404, { error: 'artifact_missing' });
+        if (!st.isFile() || st.size > maxLen) return sendJson(res, 404, { error: 'artifact_missing' });
         data = await fsp.readFile(real);
       } catch {
         return sendJson(res, 404, { error: 'artifact_missing' });
       }
       const html = /\.html?$/i.test(real);
       res.writeHead(200, {
-        'content-type': (html ? 'text/html' : 'text/plain') + '; charset=utf-8',
+        'content-type': imgMime || ((html ? 'text/html' : 'text/plain') + '; charset=utf-8'),
         'cache-control': 'no-store',
         'x-content-type-options': 'nosniff',
-        'content-security-policy': DETAIL_CSP,
+        'content-security-policy': imgMime ? IMAGE_CSP : DETAIL_CSP,
         'referrer-policy': 'no-referrer',
       });
       return res.end(data);
@@ -1365,20 +1657,22 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
       if (!real) return sendJson(res, 404, { error: 'artifact_missing' });
       const filesRoot = await realOrNull(path.join(home, 'files'));
       if (!filesRoot || !isInside(real, filesRoot)) return sendJson(res, 403, { error: 'forbidden_path' });
+      const imgMime = imageMimeFor(real);
+      const maxLen = imgMime ? MAX_IMAGE_BYTES : MAX_TEXT_ARTIFACT_BYTES;
       let data;
       try {
         const st = await fsp.stat(real);
-        if (!st.isFile() || st.size > 2 * 1024 * 1024) return sendJson(res, 404, { error: 'artifact_missing' });
+        if (!st.isFile() || st.size > maxLen) return sendJson(res, 404, { error: 'artifact_missing' });
         data = await fsp.readFile(real);
       } catch {
         return sendJson(res, 404, { error: 'artifact_missing' });
       }
       const html = /\.html?$/i.test(real);
       res.writeHead(200, {
-        'content-type': (html ? 'text/html' : 'text/plain') + '; charset=utf-8',
+        'content-type': imgMime || ((html ? 'text/html' : 'text/plain') + '; charset=utf-8'),
         'cache-control': 'no-store',
         'x-content-type-options': 'nosniff',
-        'content-security-policy': DETAIL_CSP,
+        'content-security-policy': imgMime ? IMAGE_CSP : DETAIL_CSP,
         'referrer-policy': 'no-referrer',
       });
       return res.end(data);
@@ -1400,7 +1694,7 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
       return d ? sendJson(res, 200, d) : sendJson(res, 404, { error: 'not_found' });
     }
 
-    const m = /^\/api\/items\/([^/]+)\/(answer|close|detail|discuss)$/.exec(p);
+    const m = /^\/api\/items\/([^/]+)\/(answer|close|detail|discuss|option-image|guided-review)$/.exec(p);
     if (m) {
       let id;
       try {
@@ -1413,10 +1707,13 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
         const owner = body.machine_id ? { id: String(body.machine_id) } : await findMachineForItem(home, id, hubOpts);
         if (!owner) return sendJson(res, 404, { error: 'not_found' });
         if (m[2] === 'answer' || m[2] === 'discuss') {
-          const text = typeof body.text === 'string' ? body.text.trim() : '';
+          const annotations = normalizeAnnotations(body.annotations);
+          const rawText = typeof body.text === 'string' ? body.text.trim() : '';
+          const text = rawText || (annotations.length ? `See ${annotations.length} inline annotation${annotations.length === 1 ? '' : 's'}` : '');
           if (!text) return sendJson(res, 400, { error: 'empty_text' });
           const type = m[2] === 'answer' ? 'answer_escalation' : 'discuss_escalation';
-          return dispatchHubCommand(res, { machine_id: owner.id, type, payload: { id, text } });
+          const payload = annotations.length ? { id, text, annotations } : { id, text };
+          return dispatchHubCommand(res, { machine_id: owner.id, type, payload });
         }
         const reason = typeof body.reason === 'string' && body.reason.trim() ? body.reason.trim() : null;
         return dispatchHubCommand(res, { machine_id: owner.id, type: 'close_escalation', payload: { id, reason } });
@@ -1430,7 +1727,9 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
       if (method === 'POST' && m[2] === 'answer') return handleAnswer(id, req, res);
       if (method === 'POST' && m[2] === 'discuss') return handleDiscuss(id, req, res);
       if (method === 'POST' && m[2] === 'close') return handleClose(id, req, res);
-      if (method === 'GET' && m[2] === 'detail') return handleDetail(id, res);
+      if (method === 'GET' && m[2] === 'detail') return handleDetail(id, url, res);
+      if (method === 'GET' && m[2] === 'option-image') return handleOptionImage(id, url, res);
+      if (method === 'GET' && m[2] === 'guided-review') return handleItemGuidedReview(id, url, res);
       return sendJson(res, 405, { error: 'method_not_allowed' });
     }
     if (isHub && method === 'POST') {

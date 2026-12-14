@@ -479,6 +479,45 @@ class DiscussionMessage {
   }
 }
 
+class EscalationOption {
+  const EscalationOption({
+    required this.label,
+    this.imagePath,
+    this.caption,
+  });
+
+  final String label;
+  final String? imagePath;
+  final String? caption;
+
+  bool get hasImage => imagePath != null && imagePath!.isNotEmpty;
+
+  static EscalationOption? tryParse(dynamic raw) {
+    if (raw is String) {
+      final s = raw.trim();
+      return s.isEmpty ? null : EscalationOption(label: s);
+    }
+    if (raw is Map) {
+      final m = _asMap(raw);
+      final label = _asString(m['label']).trim();
+      if (label.isEmpty) return null;
+      return EscalationOption(
+        label: label,
+        imagePath: _asNullableString(m['image_path']),
+        caption: _asNullableString(m['caption']),
+      );
+    }
+    return null;
+  }
+}
+
+List<EscalationOption> _parseEscalationOptions(dynamic raw) {
+  return _asList(raw)
+      .map(EscalationOption.tryParse)
+      .whereType<EscalationOption>()
+      .toList(growable: false);
+}
+
 class EscalationItem {
   const EscalationItem({
     required this.id,
@@ -491,6 +530,7 @@ class EscalationItem {
     this.missionTitle,
     required this.question,
     this.options = const [],
+    this.structuredOptions = const [],
     this.recommendation,
     this.detailPath,
     required this.status,
@@ -513,6 +553,7 @@ class EscalationItem {
   final String? missionTitle;
   final String question;
   final List<String> options;
+  final List<EscalationOption> structuredOptions;
   final String? recommendation;
   final String? detailPath;
   final String status; // open | sending | answered | delivery_failed | closed
@@ -531,6 +572,7 @@ class EscalationItem {
     final json = _asMap(raw);
     final mission = _asMap(json['mission']);
     final answer = _asMap(json['answer']);
+    final parsedOpts = _parseEscalationOptions(json['options']);
     return EscalationItem(
       id: _asString(json['id']),
       created: _asNullableString(json['created']),
@@ -541,7 +583,8 @@ class EscalationItem {
       missionTicket: _asNullableString(mission['ticket']),
       missionTitle: _asNullableString(mission['title']),
       question: _asString(json['question']),
-      options: _asStringList(json['options']),
+      options: parsedOpts.map((o) => o.label).toList(growable: false),
+      structuredOptions: parsedOpts,
       recommendation: _asNullableString(json['recommendation']),
       detailPath: _asNullableString(json['detail_path']),
       status: _asString(json['status'], 'open'),

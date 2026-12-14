@@ -172,11 +172,26 @@ const ARTIFACT_FILES = [
   ['greptile-review.md', 'greptile review'],
   ['greptile-review-fixes.html', 'greptile fixes'],
   ['precheck-fixes.diff', 'precheck fixes'],
+  ['guided_review.json', 'guided review'],
+  ['changes.diff', 'changes diff'],
+  ['review.diff', 'review diff'],
   ['pr-body.md', 'PR body'],
 ];
 
 function isHtmlPath(p) {
   return /\.html?$/i.test(String(p || ''));
+}
+
+function isImagePath(p) {
+  return /\.(png|jpe?g|webp|gif|svg)$/i.test(String(p || ''));
+}
+
+function formatOf(p) {
+  const s = String(p || '');
+  if (isHtmlPath(s)) return 'html';
+  if (isImagePath(s)) return 'image';
+  if (/guided_review\.json$/i.test(s)) return 'guided_review';
+  return 'text';
 }
 
 async function artifactsOf(m, filesDir) {
@@ -190,7 +205,7 @@ async function artifactsOf(m, filesDir) {
       kind,
       value,
       previewable,
-      format: previewable ? (isHtmlPath(value) ? 'html' : 'text') : null,
+      format: previewable ? formatOf(value) : null,
     });
   };
   const st = m.stages && typeof m.stages === 'object' ? m.stages : {};

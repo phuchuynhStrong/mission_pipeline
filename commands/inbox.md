@@ -4,9 +4,16 @@ argument-hint: "(no arguments; set INBOX_PORT to use another port)"
 ---
 
 Start the factory inbox server by hand, in its own Orca terminal. It must run there, not as a
-background shell: answers to the coordinator go out with `orca orchestration send`, which takes
-the sender from the terminal's `ORCA_TERMINAL_HANDLE`. Without it every such answer fails. The
-coordinator's reply goes to that terminal's mailbox; nothing is typed into the terminal.
+background shell, for interactive use: answers to the coordinator go out with `orca orchestration send`,
+which takes the sender from the terminal's `ORCA_TERMINAL_HANDLE`. The coordinator's reply goes to that
+terminal's mailbox; nothing is typed into the terminal.
+
+> **Auto-start note:** On the first `scripts/state.py escalate` write, if no local inbox server is
+> reachable on `127.0.0.1:<INBOX_PORT or 47380>`, `state.py` automatically starts `inbox/server.mjs`
+> in the background (detached, logging to `<PIPELINE_HOME>/inbox-server.log`, using
+> `resolveSenderTerminal` fallback for headless delivery). Set `INBOX_NO_AUTOSTART=1` to disable
+> auto-start (and temporary `PIPELINE_HOME` directories used by tests are skipped automatically).
+> Running `/inbox` still ensures a dedicated Orca terminal when you prefer one.
 
 1. Look for a server that already runs:
 
