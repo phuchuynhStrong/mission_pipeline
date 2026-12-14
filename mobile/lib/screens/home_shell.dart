@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../services/push_service.dart';
 import '../state/fleet_store.dart';
 import '../theme/fleet_theme.dart';
 import '../widgets/linear_primitives.dart';
@@ -8,6 +9,7 @@ import 'fleet_screen.dart';
 import 'health_screen.dart';
 import 'inbox_screen.dart';
 import 'linear_screen.dart';
+import 'mission_detail_screen.dart';
 import 'missions_screen.dart';
 
 /// Bespoke Linear/Raycast adaptive shell — ultra-clean monochrome sidebar on
@@ -28,12 +30,69 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    widget.store.addListener(_onStoreChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _handlePendingNotificationTap();
+    });
   }
 
   @override
   void dispose() {
+    widget.store.removeListener(_onStoreChanged);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  void _onStoreChanged() {
+    if (!mounted) return;
+    if (widget.store.pendingNotificationTap != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _handlePendingNotificationTap();
+      });
+    }
+  }
+
+  void _handlePendingNotificationTap() {
+    final target = widget.store.consumePendingNotificationTap();
+    if (target == null) return;
+    _routeToNotification(target);
+  }
+
+  void _routeToNotification(PushNotificationTarget target) {
+    switch (target.kind) {
+      case 'escalation':
+        _selectTab(0);
+        return;
+      case 'machine_offline':
+      case 'watchdog_paused':
+        _selectTab(4);
+        return;
+      case 'mission_done':
+      case 'mission_failed':
+        _selectTab(1);
+        final missionId = target.missionId;
+        if (missionId != null && missionId.isNotEmpty) {
+          for (final m in widget.store.state.missions) {
+            final slugOk = target.slug == null ||
+                target.slug!.isEmpty ||
+                m.repoSlug == target.slug;
+            if (m.id == missionId && slugOk) {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => MissionDetailScreen(
+                    store: widget.store,
+                    summary: m,
+                  ),
+                ),
+              );
+              break;
+            }
+          }
+        }
+        return;
+      default:
+        _selectTab(0);
+    }
   }
 
   @override

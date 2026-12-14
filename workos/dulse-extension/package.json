@@ -1,0 +1,102 @@
+{
+  "$schema": "https://www.raycast.com/schemas/extension.json",
+  "name": "factory-workos",
+  "title": "Factory WorkOS",
+  "description": "Omarchy-style WorkOS controls for Factory Mission Control and Orca",
+  "icon": "factory-icon.png",
+  "author": "phuchuynhStrong",
+  "license": "MIT",
+  "categories": [
+    "Developer Tools",
+    "Productivity"
+  ],
+  "platforms": [
+    "macOS"
+  ],
+  "commands": [
+    {
+      "name": "open-factory",
+      "title": "Open Factory",
+      "description": "Open or focus Factory Mission Control in a standalone chromeless app window.",
+      "mode": "no-view"
+    },
+    {
+      "name": "focus-orca",
+      "title": "Focus Orca",
+      "description": "Switch immediately to Orca for Omarchy-style workspace toggling.",
+      "mode": "no-view"
+    },
+    {
+      "name": "factory-inbox",
+      "title": "Factory Inbox & Missions",
+      "description": "Browse waiting escalations and active missions; jump straight to Factory or Orca terminals.",
+      "mode": "view"
+    },
+    {
+      "name": "factory-doctor",
+      "title": "Factory WorkOS Doctor",
+      "description": "Inspect coordinator, watchdog, Orca, inbox, bridge, and Dulse health.",
+      "mode": "view"
+    },
+    {
+      "name": "factory-menubar",
+      "title": "Factory Menu Bar",
+      "description": "Show pending stops and active missions in the macOS menu bar.",
+      "mode": "menu-bar",
+      "interval": "30s"
+    }
+  ],
+  "preferences": [
+    {
+      "name": "pluginRoot",
+      "title": "Mission Pipeline Path",
+      "description": "Path to your mission_pipeline checkout or plugin folder",
+      "type": "textfield",
+      "required": false,
+      "default": "~/orca/mission_pipeline"
+    },
+    {
+      "name": "openMode",
+      "title": "Open Mode",
+      "description": "How Open Factory launches the dashboard",
+      "type": "dropdown",
+      "required": false,
+      "default": "auto",
+      "data": [
+        { "title": "Auto (Chromeless App if Chromium installed)", "value": "auto" },
+        { "title": "Chromeless App Window (--app)", "value": "app" },
+        { "title": "Orca Embedded Browser", "value": "orca" },
+        { "title": "Default Browser", "value": "browser" }
+      ]
+    },
+    {
+      "name": "useHub",
+      "title": "Use Cloud Fleet Hub",
+      "description": "Open the central Cloud Fleet Hub instead of localhost",
+      "type": "checkbox",
+      "label": "Open Cloud Fleet Hub by default",
+      "required": false,
+      "default": false
+    },
+    {
+      "name": "orcaPath",
+      "title": "Orca CLI Path",
+      "description": "Absolute path to the Orca CLI binary",
+      "type": "textfield",
+      "required": false,
+      "default": "/Applications/Orca.app/Contents/Resources/bin/orca"
+    }
+  ],
+  "dependencies": {
+    "@raycast/api": "1.104.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.13.10",
+    "@types/react": "19.0.10",
+    "typescript": "^5.8.2"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"test/**/*.test.mjs\""
+  }
+}

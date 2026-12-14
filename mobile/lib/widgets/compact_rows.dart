@@ -320,6 +320,164 @@ class CompactMissionRow extends StatelessWidget {
   }
 }
 
+/// High-density 2-line interactive epic row with merged progress bar,
+/// waits/status indicators, and responsive truncation for narrow phones.
+class CompactEpicRow extends StatelessWidget {
+  const CompactEpicRow({
+    super.key,
+    required this.epic,
+    required this.onTap,
+    this.wide = false,
+  });
+
+  final EpicSummary epic;
+  final VoidCallback onTap;
+  final bool wide;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = FleetPalette.of(context);
+    final updatedAge = formatIsoAge(epic.updated);
+    final statusColor = stageStatusColor(
+      epic.stage ?? epic.status,
+      epic.status,
+      palette: p,
+    );
+    final total = epic.totalChildren;
+    final hasProgress = total > 0;
+
+    final metaParts = <String>[
+      epic.repoSlug,
+      if (hasProgress) '${epic.merged}/$total merged',
+      if (epic.waits > 0) '${epic.waits} waits',
+      if (epic.autopilot) 'Auto',
+      if (epic.machineName != null) epic.machineName!,
+    ];
+
+    final statusLabel = epic.status ?? epic.stage;
+
+    return InkWell(
+      key: Key('epic_card_${epic.id}'),
+      onTap: onTap,
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: wide ? 16 : 13,
+          vertical: 10,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Line 1: layers icon + ticket/id + title + status + age + chevron
+            Row(
+              children: [
+                Icon(
+                  Icons.layers_rounded,
+                  size: 14,
+                  color: statusColor,
+                ),
+                const SizedBox(width: 7),
+                Text(
+                  epic.ticket ?? epic.id,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontFamily: FleetTheme.monoFont,
+                    fontWeight: FontWeight.w500,
+                    color: p.textSecondary,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    epic.displayTitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w500,
+                      letterSpacing: -0.15,
+                      color: p.textPrimary,
+                    ),
+                  ),
+                ),
+                if (statusLabel != null && statusLabel.isNotEmpty) ...[
+                  const SizedBox(width: 8),
+                  Text(
+                    statusLabel,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w500,
+                      color: epic.waits > 0 ? p.signalAmber : p.textTertiary,
+                    ),
+                  ),
+                ],
+                if (updatedAge != null) ...[
+                  const SizedBox(width: 8),
+                  Text(
+                    updatedAge,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: p.textTertiary,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+                const SizedBox(width: 4),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 15,
+                  color: p.textTertiary,
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            // Line 2: whisper-thin merged progress bar + responsive metadata
+            Row(
+              children: [
+                const SizedBox(width: 21),
+                if (hasProgress) ...[
+                  Expanded(
+                    flex: wide ? 4 : 3,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: SizedBox(
+                        height: 3,
+                        child: LinearProgressIndicator(
+                          value: epic.progressRatio,
+                          backgroundColor: p.border,
+                          valueColor: AlwaysStoppedAnimation<Color>(
+                            epic.merged >= total
+                                ? p.signalGreen
+                                : p.signalViolet,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                ],
+                Expanded(
+                  flex: wide ? 7 : 6,
+                  child: Text(
+                    metaParts.join(' · '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: hasProgress ? TextAlign.right : TextAlign.left,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: p.textTertiary,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Compact escalation triage item:
 /// - Collapsed by default: metadata + 2-line question + 1-tap recommended
 ///   approve button + "Options" toggle.

@@ -292,6 +292,10 @@ docs, specs, plans, tests, scripts or CI files), do nothing else and finish with
   set DEV Complete).
 Both methods are read-only on {worktree_path}: never fix app code. Write a fix you would suggest only
 in the report (the notes or not-covered part), never in a file of {worktree_path}.
+Web browser driving: prefer the Playwright MCP tools when available. When you must run a Playwright
+script (for example with a saved login or storageState), write one static script file containing the
+exact steps and run it directly. Never start a local HTTP/socket driver server or any helper that
+executes dynamic code (`eval`, `new Function`, `new AsyncFunction`, or code sent over a port/stdin).
 Nobody answers questions in this terminal:
 - a failed case gets the class `unclassified` (do not ask for one);
 - skip every step that asks to push or open a pull request (a-tester, WB_AI_DevCheck or app); commit

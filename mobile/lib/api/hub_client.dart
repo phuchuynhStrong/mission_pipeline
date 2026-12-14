@@ -159,6 +159,28 @@ class HubClient {
     return BootstrapInfo.fromJson(_decodeJsonResponse(response));
   }
 
+  /// Updates the authenticated paired device record on the Hub (e.g. FCM token).
+  Future<void> updateDevice({
+    String? pushToken,
+    String? name,
+    Map<String, dynamic>? prefs,
+  }) async {
+    final body = <String, dynamic>{
+      'push_token': ?pushToken,
+      if (name != null && name.trim().isNotEmpty) 'name': name.trim(),
+      'prefs': ?prefs,
+    };
+    if (body.isEmpty) return;
+    final response = await _http
+        .post(
+          _uri('/api/mobile/devices/me'),
+          headers: _authHeaders(jsonBody: true),
+          body: jsonEncode(body),
+        )
+        .timeout(requestTimeout);
+    _decodeJsonResponse(response);
+  }
+
   /// Fetches latest self-hosted Android APK release metadata, or null if none.
   Future<AppReleaseInfo?> fetchLatestRelease() async {
     final response = await _http
@@ -246,6 +268,60 @@ class HubClient {
         )
         .timeout(requestTimeout);
     return _decodeArtifactResponse(response);
+  }
+
+  Future<EpicDetail> fetchEpicDetail(
+    String slug,
+    String epicId, {
+    String? machineId,
+  }) async {
+    final encodedSlug = Uri.encodeComponent(slug);
+    final encodedId = Uri.encodeComponent(epicId);
+    final query = (machineId != null && machineId.isNotEmpty)
+        ? {'machine': machineId}
+        : null;
+    final response = await _http
+        .get(
+          _uri('/api/epics/$encodedSlug/$encodedId', query),
+          headers: _authHeaders(),
+        )
+        .timeout(requestTimeout);
+    return EpicDetail.fromJson(_decodeJsonResponse(response));
+  }
+
+  Future<ArtifactContent> fetchEpicArtifact(
+    String slug,
+    String epicId,
+    int index, {
+    String? machineId,
+  }) async {
+    final encodedSlug = Uri.encodeComponent(slug);
+    final encodedId = Uri.encodeComponent(epicId);
+    final query = <String, String>{
+      'idx': index.toString(),
+      if (machineId != null && machineId.isNotEmpty) 'machine': machineId,
+    };
+    final response = await _http
+        .get(
+          _uri('/api/epics/$encodedSlug/$encodedId/artifact', query),
+          headers: _authHeaders(),
+        )
+        .timeout(requestTimeout);
+    return _decodeArtifactResponse(response);
+  }
+
+  Future<Map<String, dynamic>> setEpicAutopilot(
+    String slug,
+    String epicId, {
+    required bool autopilot,
+    String? machineId,
+  }) async {
+    final encodedSlug = Uri.encodeComponent(slug);
+    final encodedId = Uri.encodeComponent(epicId);
+    return _postJson('/api/epics/$encodedSlug/$encodedId/autopilot', {
+      'autopilot': autopilot,
+      if (machineId != null && machineId.isNotEmpty) 'machine_id': machineId,
+    });
   }
 
   Future<ArtifactContent> fetchItemDetail(

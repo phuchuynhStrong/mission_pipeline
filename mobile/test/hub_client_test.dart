@@ -279,5 +279,77 @@ void main() {
       expect(requests.any((r) => r.startsWith('GET /api/proposals?')), isTrue);
       expect(requests.any((r) => r.startsWith('POST /api/proposals/p1/decide?')), isTrue);
     });
+
+    test('Epic detail, artifact, and autopilot endpoints send expected requests', () async {
+      final requests = <String>[];
+      Map<String, dynamic>? lastBody;
+      final mock = MockClient((req) async {
+        requests.add('${req.method} ${req.url.path}?${req.url.query}');
+        if (req.body.isNotEmpty) {
+          lastBody = jsonDecode(req.body) as Map<String, dynamic>;
+        }
+        if (req.url.path == '/api/epics/app/ep-1') {
+          return http.Response(
+            jsonEncode({
+              'epic': {
+                'repo_slug': 'app',
+                'id': 'ep-1',
+                'ticket': 'EPIC-1',
+                'title': 'Auth Epic',
+                'status': 'building',
+                'merged': 1,
+                'waits': 0,
+                'children': [
+                  {'id': 'm1', 'ticket': 'WBS-1', 'stage': 'done', 'merged': true},
+                ],
+              },
+              'events': const [],
+              'order': {'ready': true, 'waits': const []},
+              'waves': {'m1': 1},
+              'artifacts': [
+                {
+                  'label': 'order page',
+                  'kind': 'path',
+                  'value': '/files/app/ep-1/order.html',
+                  'previewable': true,
+                  'format': 'html',
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/api/epics/app/ep-1/artifact') {
+          return http.Response(
+            '<h1>Order</h1>',
+            200,
+            headers: {'content-type': 'text/html; charset=utf-8'},
+          );
+        }
+        return http.Response(jsonEncode({'ok': true, 'autopilot': true}), 200);
+      });
+
+      final client = HubClient(
+        baseUrl: 'https://hub.example.com',
+        token: 'tok',
+        httpClient: mock,
+      );
+
+      final detail = await client.fetchEpicDetail('app', 'ep-1', machineId: 'mac-1');
+      expect(detail.epic.displayTitle, 'Auth Epic');
+      expect(detail.waves['m1'], 1);
+
+      final artifact = await client.fetchEpicArtifact('app', 'ep-1', 0, machineId: 'mac-1');
+      expect(artifact.isHtml, isTrue);
+      expect(artifact.content, '<h1>Order</h1>');
+
+      await client.setEpicAutopilot('app', 'ep-1', autopilot: true, machineId: 'mac-1');
+      expect(lastBody?['autopilot'], isTrue);
+      expect(lastBody?['machine_id'], 'mac-1');
+
+      expect(requests, contains('GET /api/epics/app/ep-1?machine=mac-1'));
+      expect(requests, contains('GET /api/epics/app/ep-1/artifact?idx=0&machine=mac-1'));
+      expect(requests, contains('POST /api/epics/app/ep-1/autopilot?'));
+    });
   });
 }

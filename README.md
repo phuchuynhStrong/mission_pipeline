@@ -177,6 +177,22 @@ persistent coordinator (`~/orca/pipeline-coordinator`) and Orca runtime independ
    - **Fleet Queue & Opt-In Auto-Dispatch:** Queue missions (`Fleet Queue` option in Launch modal)
      and optionally toggle **Auto-dispatch** (`least_loaded`, `round_robin`, or `prefer_machine`).
 
+## WorkOS (CLI, Standalone App, Dulse & Menu Bar)
+
+Use the composable Omarchy-style WorkOS setup around Orca without maintaining a separate desktop app:
+
+```bash
+./bin/factory install-cli     # symlink `factory` into ~/.local/bin
+factory setup                 # bootstrap coordinator workspace, settings, watchdog, and /inbox
+factory doctor                # unified health check (coordinator, Orca, inbox, bridge, Dulse)
+factory open                  # launch Factory in a chromeless standalone window (--app)
+factory install-dulse         # install the Factory WorkOS extension into Dulse (hotkeys + menu bar)
+```
+
+Factory also serves `/manifest.webmanifest` + app icons and updates the macOS Dock badge via
+`navigator.setAppBadge`. See `workos/README.md` for Dulse hotkeys, SwiftBar menu bar setup,
+and AeroSpace/Hammerspoon snippets.
+
 ## Layout
 
 ```
@@ -189,6 +205,8 @@ commands/inbox.md              /inbox: start the factory inbox page
 commands/fleet-bridge.md       /fleet-bridge: connect this Mac to a central Fleet Hub
 commands/factory-weekly.md     /factory-weekly: weekly summary by hand, writes proposals for Improve
 inbox/                         factory inbox server (local + --mode hub), bridge.mjs, Dockerfile, page and tests
+bin/factory                    WorkOS CLI wrapper (`scripts/workos.py`: setup, update, doctor, status, open, install-dulse)
+workos/                        Dulse extension (hotkeys + menu bar), SwiftBar plugin, WM hotkey snippets, and guide
 hooks/                         /pboard pane (register.tsx, hooks.json, test)
 scripts/state.py               mission state: new / set / done / abort / show / list / epic
 types/index.d.ts               Mission state types shared by the hook and the test
