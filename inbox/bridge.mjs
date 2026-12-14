@@ -19,6 +19,7 @@ import { createSchedule, launchBody, sendOutsideAsk, defaultRepoList } from './l
 import { missionDetail } from './lib/mission.mjs';
 import { epicDetail } from './lib/epic.mjs';
 import { fetchLinearIssue, fetchLinearList, fetchLinearSearch } from './lib/linear.mjs';
+import { parseGuidedReview, verifyGuidedReviewCoverage } from './lib/guided_review.mjs';
 
 const DEFAULT_HEARTBEAT_MS = 15_000;
 const DEFAULT_DEBOUNCE_MS = 500;
@@ -26,6 +27,93 @@ const STREAM_RECONNECT_MS = 2_000;
 const MAX_FETCH_FILE_BYTES = 2 * 1024 * 1024;
 const TERMINAL = new Set(['done', 'aborted']);
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const IMAGE_MIME = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.svg': 'image/svg+xml',
+};
+
+function imageMimeFor(filePath) {
+  const ext = path.extname(String(filePath || '')).toLowerCase();
+  return IMAGE_MIME[ext] || null;
+}
+
+function artifactKindFor(filePath) {
+  const s = String(filePath || '');
+  if (/\.html?$/i.test(s)) return 'html';
+  if (imageMimeFor(s)) return 'image';
+  if (/guided_review\.json$/i.test(s)) return 'guided_review';
+  if (/\.(diff|patch)$/i.test(s)) return 'diff';
+  if (/\.md$/i.test(s)) return 'markdown';
+  if (/\.json$/i.test(s)) return 'json';
+  return 'text';
+}
+
+function sha256Hex(buf) {
+  return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
+async function readSnapshotSafe(home, item) {
+  const snap = item?.detail_snapshot;
+  if (!snap || typeof snap !== 'object' || typeof snap.file !== 'string' || !snap.file) return null;
+  if (snap.file.includes('/') || snap.file.includes('\\') || snap.file.includes('..')) return null;
+  const escDir = await realOrNull(path.join(home, 'escalations'));
+  if (!escDir) return null;
+  const snapReal = await realOrNull(path.join(escDir, snap.file));
+  if (!snapReal || !isInside(snapReal, escDir)) return null;
+  try {
+    const st = await fsp.stat(snapReal);
+    if (!st.isFile() || st.size > MAX_FETCH_FILE_BYTES) return null;
+    const data = await fsp.readFile(snapReal);
+    return { data, sha256: typeof snap.sha256 === 'string' ? snap.sha256 : sha256Hex(data), captured_at: snap.captured_at ?? null };
+  } catch {
+    return null;
+  }
+}
+
+async function resolveDiffForGuidedReview(review, reviewDir, roots) {
+  const candidates = [];
+  if (review.diff_path) {
+    candidates.push(path.isAbsolute(review.diff_path) ? review.diff_path : path.resolve(reviewDir, review.diff_path));
+  } else if (reviewDir) {
+    for (const name of ['changes.diff', 'review.diff', 'precheck-fixes.diff', 'diff.patch']) {
+      candidates.push(path.join(reviewDir, name));
+    }
+    try {
+      const names = (await fsp.readdir(reviewDir)).sort();
+      for (const n of names) {
+        if (/\.(diff|patch)$/i.test(n)) candidates.push(path.join(reviewDir, n));
+      }
+    } catch {
+      // ignore
+    }
+  }
+  const seen = new Set();
+  for (const c of candidates) {
+    if (seen.has(c)) continue;
+    seen.add(c);
+    const real = await realOrNull(c);
+    if (!real) continue;
+    if (!roots.some((r) => isInside(real, r))) {
+      if (review.diff_path && c === (path.isAbsolute(review.diff_path) ? review.diff_path : path.resolve(reviewDir, review.diff_path))) {
+        return { forbidden: true };
+      }
+      continue;
+    }
+    try {
+      const st = await fsp.stat(real);
+      if (!st.isFile() || st.size > MAX_FETCH_FILE_BYTES) continue;
+      const text = await fsp.readFile(real, 'utf8');
+      return { found: true, diff_path: real, text };
+    } catch {
+      continue;
+    }
+  }
+  return { found: false, diff_path: null, text: '' };
+}
 
 function isInside(child, parent) {
   const rel = path.relative(parent, child);
@@ -506,7 +594,7 @@ export function createBridge({
     try {
       const p = cmd.payload || {};
       if (cmd.type === 'answer_escalation') {
-        const claim = await claimAnswer(p.id, p.text);
+        const claim = await claimAnswer(p.id, p.text, { annotations: p.annotations });
         if (!claim.ok) {
           error = claim.reason;
           result = { statusCode: claim.reason === 'not_found' ? 404 : 409, reason: claim.reason, item: await getItem(p.id) };
@@ -518,13 +606,13 @@ export function createBridge({
           result = { item };
         }
       } else if (cmd.type === 'discuss_escalation') {
-        const app = await appendDiscuss(p.id, p.text);
+        const app = await appendDiscuss(p.id, p.text, { annotations: p.annotations });
         if (!app.ok) {
           error = app.reason;
           result = { statusCode: app.reason === 'not_found' ? 404 : 409, reason: app.reason, item: app.item || await getItem(p.id) };
         } else {
           const dOpts = await getDeliverOpts();
-          const del = await deliverDiscuss(app.item, p.text, dOpts);
+          const del = await deliverDiscuss(app.item, p.text, { ...dOpts, annotations: p.annotations });
           const sender = dOpts.from || (process.env.ORCA_TERMINAL_HANDLE || '').trim() || null;
           const item = await recordDiscussDelivery(p.id, app.message.id, { ...del, sender_handle: sender });
           await syncDelta(['escalations/' + p.id + '.json']).catch(() => {});
@@ -719,13 +807,176 @@ export function createBridge({
         let missingCode = 'artifact_missing';
 
         if (kind === 'item_detail') {
-          missingCode = 'detail_missing';
           const item = await getItem(p.id);
           if (!item) { error = 'not_found'; result = { statusCode: 404 }; }
           else if (typeof item.detail_path !== 'string' || !item.detail_path) { error = 'no_detail'; result = { statusCode: 404 }; }
           else {
-            targetPath = item.detail_path;
-            roots = await allowedMissionRoots(resolvedHome, item.mission?.repo_slug, item.mission?.id);
+            const wantVersion = p.version === 'sent' ? 'sent' : 'current';
+            const wantMeta = p.meta === true;
+            const itemRoots = await allowedMissionRoots(resolvedHome, item.mission?.repo_slug, item.mission?.id);
+            const real = await realOrNull(item.detail_path);
+            let live = { ok: false, error: 'detail_missing', status: 404 };
+            if (real) {
+              if (!itemRoots.some((r) => isInside(real, r))) {
+                live = { ok: false, error: 'forbidden_path', status: 403 };
+              } else {
+                try {
+                  const st = await fsp.stat(real);
+                  if (st.isFile() && st.size <= MAX_FETCH_FILE_BYTES) {
+                    const data = await fsp.readFile(real);
+                    live = { ok: true, real, data, sha256: sha256Hex(data) };
+                  }
+                } catch {
+                  // missing
+                }
+              }
+            }
+            if (live.error === 'forbidden_path') {
+              error = 'forbidden_path';
+              result = { statusCode: 403 };
+            } else {
+              const snap = await readSnapshotSafe(resolvedHome, item);
+              const sentSha = item.detail_snapshot?.sha256 || snap?.sha256 || null;
+              const currentSha = live.ok ? live.sha256 : null;
+              const snapshotAvailable = Boolean(snap);
+              const stale = Boolean(sentSha && (!live.ok || (currentSha && currentSha !== sentSha)));
+              const filename = path.basename(item.detail_path);
+              const artKind = artifactKindFor(item.detail_path);
+              const imgMime = imageMimeFor(item.detail_path);
+              const isHtml = artKind === 'html';
+              const contentType = imgMime || (isHtml ? 'text/html; charset=utf-8' : 'text/plain; charset=utf-8');
+
+              if (wantMeta) {
+                ok = true;
+                result = {
+                  meta: {
+                    detail_path: item.detail_path,
+                    filename,
+                    kind: artKind,
+                    content_type: contentType,
+                    stale,
+                    snapshot_available: snapshotAvailable,
+                    live_exists: Boolean(live.ok),
+                    sent_sha256: sentSha,
+                    current_sha256: currentSha,
+                    captured_at: item.detail_snapshot?.captured_at ?? null,
+                    version: wantVersion,
+                  },
+                };
+              } else {
+                let data = null;
+                if (wantVersion === 'sent') {
+                  if (!snap) { error = 'no_snapshot'; result = { statusCode: 404 }; }
+                  else data = snap.data;
+                } else {
+                  if (!live.ok) { error = live.error || 'detail_missing'; result = { statusCode: live.status || 404, snapshot_available: snapshotAvailable }; }
+                  else data = live.data;
+                }
+                if (!error && data) {
+                  const headers = {
+                    'x-detail-version': wantVersion,
+                    'x-detail-stale': stale ? '1' : '0',
+                    'x-detail-snapshot-available': snapshotAvailable ? '1' : '0',
+                    'x-detail-filename': filename,
+                  };
+                  if (currentSha) headers['x-detail-current-sha256'] = currentSha;
+                  if (sentSha) headers['x-detail-sent-sha256'] = sentSha;
+                  if (item.detail_snapshot?.captured_at) headers['x-detail-captured-at'] = String(item.detail_snapshot.captured_at);
+                  if (!live.ok) headers['x-detail-live-missing'] = '1';
+                  ok = true;
+                  result = imgMime
+                    ? { content: data.toString('base64'), encoding: 'base64', content_type: imgMime, html: false, filename, headers }
+                    : { content: data.toString('utf8'), content_type: contentType, html: isHtml, filename, headers };
+                }
+              }
+            }
+          }
+        } else if (kind === 'item_option_image') {
+          const item = await getItem(p.id);
+          if (!item) { error = 'not_found'; result = { statusCode: 404 }; }
+          else {
+            const idx = Number(p.idx);
+            const opts = Array.isArray(item.options) ? item.options : [];
+            const opt = Number.isInteger(idx) && idx >= 0 && idx < opts.length ? opts[idx] : null;
+            if (!opt) { error = 'no_option'; result = { statusCode: 404 }; }
+            else if (typeof opt !== 'object' || typeof opt.image_path !== 'string' || !opt.image_path) {
+              error = 'no_option_image'; result = { statusCode: 404 };
+            } else {
+              const real = await realOrNull(opt.image_path);
+              const itemRoots = await allowedMissionRoots(resolvedHome, item.mission?.repo_slug, item.mission?.id);
+              if (!real) { error = 'image_missing'; result = { statusCode: 404 }; }
+              else if (!itemRoots.some((r) => isInside(real, r))) { error = 'forbidden_path'; result = { statusCode: 403 }; }
+              else {
+                const mime = imageMimeFor(real);
+                if (!mime) { error = 'unsupported_media_type'; result = { statusCode: 415 }; }
+                else {
+                  try {
+                    const st = await fsp.stat(real);
+                    if (!st.isFile() || st.size > MAX_FETCH_FILE_BYTES) {
+                      error = 'image_missing'; result = { statusCode: 404 };
+                    } else {
+                      const data = await fsp.readFile(real);
+                      ok = true;
+                      result = { content: data.toString('base64'), encoding: 'base64', content_type: mime, html: false, filename: path.basename(real) };
+                    }
+                  } catch {
+                    error = 'image_missing'; result = { statusCode: 404 };
+                  }
+                }
+              }
+            }
+          }
+        } else if (kind === 'item_guided_review') {
+          const item = await getItem(p.id);
+          if (!item) { error = 'not_found'; result = { statusCode: 404 }; }
+          else if (typeof item.detail_path !== 'string' || !item.detail_path) { error = 'no_detail'; result = { statusCode: 404 }; }
+          else {
+            const wantVersion = p.version === 'sent' ? 'sent' : 'current';
+            const itemRoots = await allowedMissionRoots(resolvedHome, item.mission?.repo_slug, item.mission?.id);
+            let rawText = null;
+            let reviewDir = path.dirname(item.detail_path);
+            if (wantVersion === 'sent') {
+              const snap = await readSnapshotSafe(resolvedHome, item);
+              if (!snap) { error = 'no_snapshot'; result = { statusCode: 404 }; }
+              else rawText = snap.data.toString('utf8');
+            } else {
+              const real = await realOrNull(item.detail_path);
+              if (!real) { error = 'detail_missing'; result = { statusCode: 404 }; }
+              else if (!itemRoots.some((r) => isInside(real, r))) { error = 'forbidden_path'; result = { statusCode: 403 }; }
+              else {
+                try {
+                  const st = await fsp.stat(real);
+                  if (!st.isFile() || st.size > MAX_FETCH_FILE_BYTES) { error = 'detail_missing'; result = { statusCode: 404 }; }
+                  else {
+                    rawText = await fsp.readFile(real, 'utf8');
+                    reviewDir = path.dirname(real);
+                  }
+                } catch {
+                  error = 'detail_missing'; result = { statusCode: 404 };
+                }
+              }
+            }
+            if (!error && rawText != null) {
+              const parsed = parseGuidedReview(rawText);
+              if (!parsed.ok) { error = 'invalid_guided_review'; result = { statusCode: 400 }; }
+              else {
+                const diffRes = await resolveDiffForGuidedReview(parsed.review, reviewDir, itemRoots);
+                if (diffRes.forbidden) { error = 'forbidden_path'; result = { statusCode: 403 }; }
+                else {
+                  const coverage = verifyGuidedReviewCoverage(parsed.review, diffRes.text);
+                  ok = true;
+                  result = {
+                    json: {
+                      review: parsed.review,
+                      coverage,
+                      diff_found: diffRes.found,
+                      diff_path: diffRes.diff_path,
+                      version: wantVersion,
+                    },
+                  };
+                }
+              }
+            }
           }
         } else if (kind === 'mission_artifact') {
           const d = await missionDetail(p.slug, p.id, { home: resolvedHome, listItems: (o) => listItems({ ...o, home: resolvedHome }) });

@@ -428,4 +428,6 @@ test('6. index.html includes split review modal, stale banner, version toggle, l
     assert.ok(html.includes(`id="${id}"`), `expected #${id} in index.html`);
   }
   assert.doesNotMatch(html, /sandbox="[^"]*allow-same-origin/);
+  // renderReviewRight must filter nullish children before native replaceChildren() so literal "null" text nodes never appear.
+  assert.match(html, /host\.replaceChildren\(\.\.\.\[[\s\S]*?\]\.filter\(Boolean\)\)/);
 });
