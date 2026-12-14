@@ -1129,7 +1129,8 @@ button.m-qchip:hover { border-color: var(--border-bright); transform: translateY
 }
 
 /* Health & Improve */
-.strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); gap: 12px; padding: 6px 20px 16px; }
+.strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(205px, 1fr)); gap: 12px; padding: 6px 20px 16px; }
+.fleet-box[hidden], #mobile-app-btn[hidden] { display: none !important; }
 .metric {
   border: 1px solid var(--border); border-radius: var(--r2);
   background: var(--surface); padding: 13px 14px; min-width: 0; box-shadow: var(--shadow-sm);
@@ -1142,8 +1143,9 @@ button.m-qchip:hover { border-color: var(--border-bright); transform: translateY
 .metric svg polyline { fill: none; stroke: var(--accent-hi); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .metric svg polygon { fill: var(--accent-dim); }
 
-.hgrid { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.45fr); gap: 18px; padding: 0 20px 24px; }
-@media (max-width: 1080px) { .hgrid { grid-template-columns: minmax(0, 1fr); } }
+.hgrid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; padding: 0 20px 4px; }
+@media (max-width: 980px) { .hgrid { grid-template-columns: minmax(0, 1fr); } }
+.merge-panel { margin: 0 20px 24px; }
 .panel {
   border: 1px solid var(--border); border-radius: var(--r2);
   background: var(--surface); padding: 14px 16px; margin-bottom: 16px;
@@ -1152,25 +1154,55 @@ button.m-qchip:hover { border-color: var(--border-bright); transform: translateY
 .gb-row { display: grid; grid-template-columns: 96px minmax(0, 1fr) 34px; gap: 10px; align-items: center; margin-bottom: 8px; font-size: 12.5px; }
 .gb-bar { height: 8px; background: var(--bg-subtle); border-radius: 999px; overflow: hidden; }
 .gb-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--warn)); border-radius: 999px; }
+.gb-rec { display: flex; align-items: baseline; gap: 6px; margin: 5px 0; font-size: 12.5px; line-height: 1.45; }
+.gb-rec .gb-txt { color: var(--text-sec); overflow-wrap: anywhere; }
 .ev2 { display: grid; grid-template-columns: minmax(0, 1fr) 120px 52px; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
 .ev2:last-child { border-bottom: 0; }
 .ev2 b { font-size: 15px; text-align: right; font-variant-numeric: tabular-nums; color: var(--ok); }
-.ev2 svg polyline { fill: none; stroke: var(--ok); stroke-width: 1.8; }
-.lines td, .lines th { white-space: nowrap; padding: 6px 7px; }
+.ev2 svg polyline { fill: none; stroke: var(--ok); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.ev2 svg polygon { fill: var(--ok-dim); }
+.lines { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.lines td, .lines th { white-space: nowrap; padding: 6px 6px; font-size: 12.5px; }
+.lines th:first-child, .lines td:first-child { position: sticky; left: 0; background: var(--surface); z-index: 1; }
+.lines tbody tr:hover td:first-child { background: var(--surface-hover); }
 .lines td input.qa-esc { width: 56px; font: 12px var(--mono); background: var(--bg); color: var(--text); border: 1px solid var(--border-bright); border-radius: var(--r1); padding: 2px 5px; }
 .pc-cell { display: inline-flex; align-items: center; gap: 5px; }
 .pc-cell small { color: var(--text-dim); font: 11px var(--mono); }
 
 /* Precheck A/B panel */
 .pab { margin: 0 20px 16px; }
-.pab-head { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.pab-head { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; justify-content: space-between; margin-bottom: 12px; }
 .pab-head .label { margin: 0; }
 .pab-fl { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
 .pab-fl .filters { padding: 0; }
 .pab-fl .fl-name { font: 600 10.5px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--text-dim); margin-right: 2px; }
+.pab-banner {
+  display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center;
+  padding: 9px 12px; margin-bottom: 12px; border-radius: var(--r1);
+  background: var(--bg-subtle); border: 1px solid var(--border); font-size: 12.5px; color: var(--text-sec);
+}
+.pab-banner strong { color: var(--text); font-weight: 600; }
 .pab-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
 @media (max-width: 760px) { .pab-cards { grid-template-columns: minmax(0, 1fr); } }
-.pab-cards .metric .mv { font-size: 22px; }
+.pab-card {
+  border: 1px solid var(--border); border-radius: var(--r2);
+  background: var(--bg); padding: 13px 15px; min-width: 0;
+}
+.pab-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.pab-card-runs { font: 500 12px var(--mono); color: var(--text-dim); }
+.pab-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 8px 0 4px; }
+@media (max-width: 560px) { .pab-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.pab-kpi { min-width: 0; }
+.pab-kpi b { display: block; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.pab-kpi b.lead { color: var(--ok); }
+.pab-kpi span { display: block; font: 600 10px var(--mono); letter-spacing: .05em; text-transform: uppercase; color: var(--text-dim); margin-top: 1px; }
+.pab-phases { display: flex; height: 6px; border-radius: 999px; overflow: hidden; background: var(--bg-subtle); margin-top: 10px; gap: 1px; }
+.pab-phases i { display: block; height: 100%; min-width: 3px; }
+.pab-phases .ph-setup { background: #6366f1; }
+.pab-phases .ph-unit { background: #0ea5e9; }
+.pab-phases .ph-walk { background: #f59e0b; }
+.pab-phases .ph-report { background: #10b981; }
+.pab-phase-lbl { margin-top: 5px; font: 11px var(--mono); color: var(--text-dim); }
 .pab table td.num, .pab table th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .pab table td.lead { color: var(--ok); font-weight: 700; }
 .pab table td small { display: block; color: var(--text-dim); font: 11px var(--mono); font-weight: 400; }
@@ -1731,13 +1763,13 @@ body.modal-open { overflow: hidden; }
     <div id="pab"></div>
   </section>
   <div class="hgrid">
+    <div class="panel"><p class="label">Gate blocks (last 30d)</p><div id="gblocks"></div></div>
     <div>
-      <div class="panel"><p class="label">Gate blocks (last 30d)</p><div id="gblocks"></div></div>
       <div class="panel"><p class="label">Failures and disagreements</p><div id="fails"></div></div>
       <div class="panel"><p class="label">Eval scores</p><div id="evals"></div></div>
     </div>
-    <div class="panel"><p class="label">Merge log · newest first · your fields are editable</p><div id="loglines"></div></div>
   </div>
+  <div class="panel merge-panel"><p class="label">Merge log · newest first · your fields are editable</p><div id="loglines"></div></div>
 </section>
 
 <section class="view" id="v-improve" aria-labelledby="h-improve" hidden>
@@ -3778,15 +3810,72 @@ body.modal-open { overflow: hidden; }
     if (!ab || !ab.by_filter) { $("pab").replaceChildren(h("p", { class: "empty" }, "No precheck A/B data from the server.")); return; }
     const ms = ab.by_filter[pabSurface + "|" + pabKind] || {};
     const A = ms[PAB_METHODS[0]] || { runs: 0 }, B = ms[PAB_METHODS[1]] || { runs: 0 };
-    if (!A.runs && !B.runs) {
-      $("pab").replaceChildren(h("p", { class: "empty" }, (ab.rows || []).length
-        ? "No precheck runs match this filter."
-        : "No precheck runs with a method yet. Lines get one after state.py precheck-pick and precheck-metrics."));
-      return;
-    }
     const pct = (v) => (v == null ? "—" : v + "%");
     const n = (v) => (v == null ? "—" : String(v));
     const phases = (m) => { const p = m.median_phase_sec || {}; return "setup " + secText(p.setup_build) + " · unit " + secText(p.unit_tdd) + " · walk " + secText(p.e2e_walk) + " · report " + secText(p.report); };
+    const phaseBar = (m) => {
+      const p = m.median_phase_sec || {};
+      const parts = [["ph-setup", "Setup", p.setup_build], ["ph-unit", "Unit", p.unit_tdd], ["ph-walk", "Walk", p.e2e_walk], ["ph-report", "Report", p.report]]
+        .filter((x) => typeof x[2] === "number" && x[2] > 0);
+      const tot = parts.reduce((s, x) => s + x[2], 0);
+      if (!tot) return null;
+      return [
+        h("div", { class: "pab-phases", title: phases(m) }, ...parts.map(([cls, lbl, v]) =>
+          h("i", { class: cls, style: "width:" + Math.max(4, Math.round((v / tot) * 100)) + "%", title: lbl + ": " + secText(v) }))),
+        h("div", { class: "pab-phase-lbl" }, phases(m)),
+      ];
+    };
+    const lead = (a, b, better, side) => {
+      if (better == null || typeof a !== "number" || typeof b !== "number" || a === b || !A.runs || !B.runs) return "";
+      const aWins = better === "hi" ? a > b : a < b;
+      return (side === 0 ? aWins : !aWins) ? " lead" : "";
+    };
+    const card = (name, m, side) => {
+      const other = side === 0 ? B : A;
+      const aTime = side === 0 ? m.median_duration_sec : other.median_duration_sec;
+      const bTime = side === 0 ? other.median_duration_sec : m.median_duration_sec;
+      const aBph = side === 0 ? m.bugs_per_hour : other.bugs_per_hour;
+      const bBph = side === 0 ? other.bugs_per_hour : m.bugs_per_hour;
+      const aCov = side === 0 ? m.median_coverage_pct : other.median_coverage_pct;
+      const bCov = side === 0 ? other.median_coverage_pct : m.median_coverage_pct;
+      const aEsc = side === 0 ? m.qa_escapes : other.qa_escapes;
+      const bEsc = side === 0 ? other.qa_escapes : m.qa_escapes;
+      const pb = phaseBar(m);
+      return h("div", { class: "pab-card" },
+        h("div", { class: "pab-card-top" },
+          h("span", { class: "chip " + (name === "wb-ai-check" ? "auto" : "acc") }, name),
+          h("span", { class: "pab-card-runs" }, m.runs + (m.runs === 1 ? " run" : " runs"))),
+        h("div", { class: "pab-kpis" },
+          h("div", { class: "pab-kpi" }, h("b", { class: lead(aTime, bTime, "lo", side).trim() }, secText(m.median_duration_sec)), h("span", {}, "Median time")),
+          h("div", { class: "pab-kpi" }, h("b", { class: lead(aBph, bBph, "hi", side).trim() }, n(m.bugs_per_hour)), h("span", {}, "Bugs / hr")),
+          h("div", { class: "pab-kpi" }, h("b", { class: lead(aCov, bCov, "hi", side).trim() }, pct(m.median_coverage_pct)), h("span", {}, "Coverage")),
+          h("div", { class: "pab-kpi" }, h("b", { class: lead(aEsc, bEsc, "lo", side).trim() }, n(m.qa_escapes)), h("span", {}, "QA escapes"))),
+        ...(pb || []));
+    };
+    if (!A.runs && !B.runs) {
+      const hasAny = (ab.rows || []).length > 0;
+      $("pab").replaceChildren(
+        h("div", { class: "pab-banner" },
+          h("strong", {}, hasAny ? "No runs match this filter." : "Round-robin ready:"),
+          hasAny ? "Try switching Surface or Kind to All." : "Upcoming missions automatically alternate between autogate and wb-ai-check to compare speed vs. coverage."),
+        h("div", { class: "pab-cards" }, card(PAB_METHODS[0], A, 0), card(PAB_METHODS[1], B, 1)));
+      return;
+    }
+    const summaryBits = [];
+    if (A.runs && B.runs) {
+      if (typeof A.median_duration_sec === "number" && typeof B.median_duration_sec === "number" && A.median_duration_sec !== B.median_duration_sec) {
+        const w = A.median_duration_sec < B.median_duration_sec ? [PAB_METHODS[0], A.median_duration_sec] : [PAB_METHODS[1], B.median_duration_sec];
+        summaryBits.push(h("span", {}, "Fastest: ", h("strong", {}, w[0]), " (" + secText(w[1]) + ")"));
+      }
+      if (typeof A.bugs_per_hour === "number" && typeof B.bugs_per_hour === "number" && A.bugs_per_hour !== B.bugs_per_hour) {
+        const w = A.bugs_per_hour > B.bugs_per_hour ? [PAB_METHODS[0], A.bugs_per_hour] : [PAB_METHODS[1], B.bugs_per_hour];
+        summaryBits.push(h("span", {}, "Best bugs/hr: ", h("strong", {}, w[0]), " (" + w[1] + ")"));
+      }
+      if (typeof A.median_coverage_pct === "number" && typeof B.median_coverage_pct === "number" && A.median_coverage_pct !== B.median_coverage_pct) {
+        const w = A.median_coverage_pct > B.median_coverage_pct ? [PAB_METHODS[0], A.median_coverage_pct] : [PAB_METHODS[1], B.median_coverage_pct];
+        summaryBits.push(h("span", {}, "Highest coverage: ", h("strong", {}, w[0]), " (" + w[1] + "%)"));
+      }
+    }
     // [label, value text A, value text B, number A, number B, better: "hi" | "lo" | null, sub-line A, sub-line B]
     const R = [
       ["Runs", n(A.runs), n(B.runs), null, null, null],
@@ -3801,17 +3890,9 @@ body.modal-open { overflow: hidden; }
       ["GREEN / RED / BLOCKED", pct(A.green_rate) + " / " + pct(A.red_rate) + " / " + pct(A.blocked_rate), pct(B.green_rate) + " / " + pct(B.red_rate) + " / " + pct(B.blocked_rate), null, null, null],
       ["Human interrupts", pct(A.human_interrupt_rate), pct(B.human_interrupt_rate), A.human_interrupt_rate, B.human_interrupt_rate, "lo"],
     ];
-    const lead = (a, b, better, side) => {
-      if (better == null || typeof a !== "number" || typeof b !== "number" || a === b || !A.runs || !B.runs) return "";
-      const aWins = better === "hi" ? a > b : a < b;
-      return (side === 0 ? aWins : !aWins) ? " lead" : "";
-    };
-    const card = (name, m) => h("div", { class: "metric" },
-      h("div", { class: "ml" }, h("span", { class: "chip " + (name === "wb-ai-check" ? "auto" : "acc") }, name)),
-      h("div", { class: "mv" }, m.bugs_per_hour == null ? "—" : String(m.bugs_per_hour), h("small", {}, "bugs / h")),
-      h("div", { class: "md" }, m.runs + (m.runs === 1 ? " run" : " runs") + " · median " + secText(m.median_duration_sec) + " · coverage " + pct(m.median_coverage_pct) + " · QA escapes " + n(m.qa_escapes)));
     $("pab").replaceChildren(
-      h("div", { class: "pab-cards" }, card(PAB_METHODS[0], A), card(PAB_METHODS[1], B)),
+      ...(summaryBits.length ? [h("div", { class: "pab-banner" }, ...summaryBits)] : []),
+      h("div", { class: "pab-cards" }, card(PAB_METHODS[0], A, 0), card(PAB_METHODS[1], B, 1)),
       h("div", { class: "tw" }, h("table", {},
         h("thead", {}, h("tr", {}, h("th", {}, "Metric"), ...PAB_METHODS.map((m) => h("th", { class: "num" }, m)))),
         h("tbody", {}, R.map((r) => h("tr", {},
@@ -3845,10 +3926,12 @@ body.modal-open { overflow: hidden; }
         h("span", { class: "chip warn" }, str(g.gate)),
         h("div", { class: "gb-bar" }, h("i", { style: "width:" + Math.round((g.count / maxG) * 100) + "%" })),
         h("b", { class: "num", style: "text-align:right" }, String(g.count))));
-      const rec = (gb.recent || []).slice(0, 5).map((r) => h("p", { class: "ev", style: "margin:4px 0" },
-        h("span", { class: "chip", style: "margin-right:6px" }, str(r.gate)),
-        r.slug && r.id ? h("a", { href: mhref({ repo_slug: r.slug, id: r.id }), style: "margin-right:6px;font-weight:600" }, str(r.ticket || r.id)) : null,
-        str(r.line)));
+      const cleanLine = (s) => str(s).replace(/\/Users\/[^\s,;)]+\/([^/\s,;)]+)/g, "$1");
+      const rec = (gb.recent || []).slice(0, 5).map((r) => h("div", { class: "gb-rec" },
+        h("span", { class: "chip", style: "flex-shrink:0" }, str(r.gate)),
+        h("span", { class: "gb-txt", title: str(r.line) },
+          r.slug && r.id ? h("a", { href: mhref({ repo_slug: r.slug, id: r.id }), style: "margin-right:6px;font-weight:600" }, str(r.ticket || r.id)) : null,
+          cleanLine(r.line))));
       $("gblocks").replaceChildren(...bars, h("div", { style: "margin-top:10px;padding-top:8px;border-top:1px solid var(--border)" }, rec));
     }
 
@@ -3868,7 +3951,7 @@ body.modal-open { overflow: hidden; }
     const mt = (l) => { const v = Date.parse(l.merged_at || l.at); return Number.isFinite(v) ? v : 0; };
     const lines = [...(hdata.lines || [])].sort((a, b) => mt(b) - mt(a));
     $("loglines").replaceChildren(lines.length
-      ? h("div", { class: "tw lines" }, h("table", {}, h("thead", {}, h("tr", {}, ["Mission", "Merged", "Open→merge", "Fixes", "Greptile", "Precheck", "QA escapes", "Page", "Agent risk", "Your risk", "Validate", "Reverted"].map((c) => h("th", {}, c)))),
+      ? h("div", { class: "tw lines" }, h("table", {}, h("thead", {}, h("tr", {}, ["Mission", "Merged", "Cycle", "Fixes", "Greptile", "Precheck", "Escapes", "Page", "Agent", "Yours", "Validate", "Reverted"].map((c) => h("th", {}, c)))),
           h("tbody", {}, lines.map((l) => {
             let rv;
             if (revertOpen.has(l.id)) {
