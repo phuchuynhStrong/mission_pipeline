@@ -34,6 +34,7 @@ export const ALLOWED_COMMAND_TYPES = [
   'answer_escalation', 'discuss_escalation', 'close_escalation',
   'dispatch_mission', 'set_autopilot', 'retry_mission',
   'resume_watchdog', 'clear_notice', 'import_mission', 'set_drain', 'fetch_file',
+  'linear_query',
 ];
 
 export function isValidMachineId(id) {

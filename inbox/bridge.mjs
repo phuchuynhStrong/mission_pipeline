@@ -17,6 +17,7 @@ import { deliver, deliverDiscuss } from './lib/deliver.mjs';
 import { createSchedule, launchBody, sendOutsideAsk, defaultRepoList } from './lib/schedules.mjs';
 import { missionDetail } from './lib/mission.mjs';
 import { epicDetail } from './lib/epic.mjs';
+import { fetchLinearIssue, fetchLinearList, fetchLinearSearch } from './lib/linear.mjs';
 
 const DEFAULT_HEARTBEAT_MS = 15_000;
 const DEFAULT_DEBOUNCE_MS = 500;
@@ -212,6 +213,7 @@ export function createBridge({
   repoList = defaultRepoList,
   workerList = defaultWorkerList,
   deliverRun = null,
+  linearRun = null,
   gitFetchRun = defaultGitFetch,
   checkpointRun = defaultCheckpointRun,
   fetchImpl = globalThis.fetch,
@@ -225,6 +227,7 @@ export function createBridge({
   const baseUrl = String(hubUrl).replace(/\/+$/, '');
   const resolvedHome = path.resolve(home);
   const deliverOpts = deliverRun ? { run: deliverRun } : {};
+  const linearOpts = linearRun ? { run: linearRun } : {};
   let needsFullSync = true;
   let statusHint = 'online';
   let lastRunIds = [];
@@ -667,6 +670,49 @@ export function createBridge({
               error = missingCode;
               result = { statusCode: 404 };
             }
+          }
+        }
+      } else if (cmd.type === 'linear_query') {
+        const op = String(p.op || '');
+        try {
+          if (op === 'list') {
+            result = await fetchLinearList({
+              filter: p.filter || 'assigned',
+              team: p.team || '',
+              limit: p.limit,
+              refresh: p.refresh === true,
+              ...linearOpts,
+            });
+            ok = true;
+          } else if (op === 'search') {
+            result = await fetchLinearSearch(p.query || '', {
+              limit: p.limit,
+              ...linearOpts,
+            });
+            ok = true;
+          } else if (op === 'issue') {
+            result = await fetchLinearIssue(p.id || '', {
+              refresh: p.refresh === true,
+              ...linearOpts,
+            });
+            ok = true;
+          } else {
+            error = 'bad_linear_op';
+            result = { statusCode: 400 };
+          }
+        } catch (linErr) {
+          if (linErr?.code === 'BAD_ID') {
+            error = 'invalid_linear_id';
+            result = { statusCode: 400 };
+          } else if (linErr?.code === 'BAD_QUERY') {
+            error = 'query_required';
+            result = { statusCode: 400 };
+          } else if (linErr?.code === 'NOT_FOUND') {
+            error = 'not_found';
+            result = { statusCode: 404 };
+          } else {
+            error = String(linErr?.message || linErr);
+            result = { statusCode: 502 };
           }
         }
       } else {

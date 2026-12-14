@@ -344,6 +344,42 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
     }
   }
 
+  async function relayHubLinear(res, payload, { machineId = null, timeoutMs = 25_000 } = {}) {
+    let targetId = typeof machineId === 'string' && machineId.trim() ? machineId.trim() : null;
+    if (!targetId) {
+      const machines = await listMachines(home, hubOpts);
+      const reachable = machines
+        .filter((m) => m.status === 'online' || m.status === 'draining')
+        .sort((a, b) => {
+          if (a.status !== b.status) return a.status === 'online' ? -1 : 1;
+          return (a.last_seen_age_sec ?? Infinity) - (b.last_seen_age_sec ?? Infinity);
+        });
+      if (!reachable.length) {
+        return sendJson(res, 503, { error: 'no_online_machine', message: 'No online Mac bridge available to query Linear' });
+      }
+      targetId = reachable[0].id;
+    }
+    try {
+      const { settled, command } = await relay.enqueueAndWait({
+        machine_id: targetId,
+        type: 'linear_query',
+        allowDraining: true,
+        payload,
+      }, { timeoutMs });
+      if (!settled) return sendJson(res, 504, { error: 'bridge_timeout' });
+      if (command.status === 'succeeded' && command.result && typeof command.result === 'object') {
+        return sendJson(res, 200, command.result);
+      }
+      const code = command.result?.statusCode || 502;
+      return sendJson(res, code, { error: command.error || 'linear_query_failed' });
+    } catch (err) {
+      if (err?.code === 'NOT_FOUND') return sendJson(res, 404, { error: String(err.message) });
+      if (err?.code === 'BAD_VALUE') return sendJson(res, 400, { error: String(err.message) });
+      if (err?.code === 'MACHINE_OFFLINE') return sendJson(res, 409, { error: 'machine_offline', message: String(err.message) });
+      throw err;
+    }
+  }
+
   // --- SSE: debounced change fan-out to connected dashboards.
   const clients = new Set();
   let debounce = null;
@@ -839,6 +875,9 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
         const team = url.searchParams.get('team') || '';
         const limit = Number(url.searchParams.get('limit') || 30);
         const refresh = url.searchParams.get('refresh') === '1';
+        if (isHub) {
+          return relayHubLinear(res, { op: 'list', filter, team, limit, refresh }, { machineId: url.searchParams.get('machine') || null });
+        }
         return sendJson(res, 200, await linearList({ filter, team, limit, refresh }));
       } catch (err) {
         return sendJson(res, 502, { error: String(err?.message || err) });
@@ -849,6 +888,9 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
       if (!q) return sendJson(res, 400, { error: 'query_required' });
       try {
         const limit = Number(url.searchParams.get('limit') || 20);
+        if (isHub) {
+          return relayHubLinear(res, { op: 'search', query: q, limit }, { machineId: url.searchParams.get('machine') || null });
+        }
         return sendJson(res, 200, await linearSearch(q, { limit }));
       } catch (err) {
         return sendJson(res, 502, { error: String(err?.message || err) });
@@ -865,6 +907,9 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
       }
       try {
         const refresh = url.searchParams.get('refresh') === '1';
+        if (isHub) {
+          return relayHubLinear(res, { op: 'issue', id: lid, refresh }, { machineId: url.searchParams.get('machine') || null });
+        }
         return sendJson(res, 200, await linearIssue(lid, { refresh }));
       } catch (err) {
         if (err?.code === 'BAD_ID') return sendJson(res, 400, { error: 'invalid_linear_id' });

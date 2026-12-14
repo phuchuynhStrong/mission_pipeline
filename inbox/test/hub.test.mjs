@@ -11,6 +11,7 @@ import {
 } from '../lib/hub.mjs';
 import { createServer, DETAIL_CSP } from '../server.mjs';
 import { createBridge, sanitizeMachineId, loadBridgeConfig } from '../bridge.mjs';
+import { resetLinearCache } from '../lib/linear.mjs';
 
 async function mkTmp(prefix) {
   return fsp.mkdtemp(path.join(os.tmpdir(), prefix));
@@ -771,6 +772,109 @@ test('Phase 5 E2E: remote artifact & detail preview via Bridge, strict CSP, forb
     if (bridge) bridge.stop();
     if (srv) await new Promise((r) => srv.close(r));
     await fsp.rm(outsideFile, { force: true });
+    await fsp.rm(hubHome, { recursive: true, force: true });
+    await fsp.rm(macHome, { recursive: true, force: true });
+  }
+});
+
+test('Hub Linear relay: 503 when no Mac online, relays list/search/issue via online or draining Mac Bridge', async () => {
+  resetLinearCache();
+  const hubHome = await mkTmp('hub-lin-');
+  const macHome = await mkTmp('mac-lin-');
+  let srv;
+  let bridge;
+
+  try {
+    const created = await createServer({ home: hubHome, mode: 'hub', offlineAfterMs: 60_000 });
+    srv = created.server;
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    const { port } = srv.address();
+    const base = 'http://127.0.0.1:' + port;
+    const hdr = { 'x-inbox-token': created.token };
+
+    // 1. No online Mac -> 503 no_online_machine
+    const noMac = await fetch(base + '/api/linear/list', { headers: hdr });
+    assert.equal(noMac.status, 503);
+    assert.equal((await noMac.json()).error, 'no_online_machine');
+
+    // Empty search query -> 400 immediately without needing a Mac
+    const emptyQ = await fetch(base + '/api/linear/search?q=', { headers: hdr });
+    assert.equal(emptyQ.status, 400);
+
+    // 2. Connect a Mac Bridge with a fake linearRun
+    const seenArgs = [];
+    const fakeLinearRun = async (args) => {
+      seenArgs.push(args);
+      if (args[1] === 'list') {
+        return { issues: [{ identifier: 'WBS-101', title: 'List ticket' }], truncated: false };
+      }
+      if (args[1] === 'search') {
+        return { issues: [{ identifier: 'WBS-202', title: 'Found: ' + args[2] }] };
+      }
+      if (args[1] === 'issue') {
+        if (args[2] === 'WBS-404') return {};
+        return {
+          issue: { id: 'u-1', identifier: args[2], title: 'Relayed ' + args[2] },
+          comments: [{ id: 'c1', body: 'hello' }],
+          children: [],
+          attachments: [],
+          relations: [],
+        };
+      }
+      throw new Error('unexpected args: ' + args.join(' '));
+    };
+
+    bridge = createBridge({
+      hubUrl: base, bridgeToken: created.bridgeToken,
+      machineId: 'mac-lin', machineName: 'Linear Mac', home: macHome,
+      workerList: async () => [], linearRun: fakeLinearRun, heartbeatMs: 60_000,
+    });
+    await bridge.start();
+    await new Promise((r) => setTimeout(r, 80));
+
+    // 3. /api/linear/list relays through bridge
+    const listRes = await fetch(base + '/api/linear/list?filter=open&team=WBS&limit=10', { headers: hdr });
+    assert.equal(listRes.status, 200);
+    const listBody = await listRes.json();
+    assert.equal(listBody.issues.length, 1);
+    assert.equal(listBody.issues[0].identifier, 'WBS-101');
+
+    // 4. /api/linear/search relays through bridge
+    const searchRes = await fetch(base + '/api/linear/search?q=fleet&limit=5', { headers: hdr });
+    assert.equal(searchRes.status, 200);
+    const searchBody = await searchRes.json();
+    assert.equal(searchBody.issues[0].title, 'Found: fleet');
+
+    // 5. /api/linear/issue/:id relays through bridge + maps 400/404 errors
+    const issRes = await fetch(base + '/api/linear/issue/WBS-303', { headers: hdr });
+    assert.equal(issRes.status, 200);
+    const issBody = await issRes.json();
+    assert.equal(issBody.issue.title, 'Relayed WBS-303');
+    assert.equal(issBody.comments.length, 1);
+
+    const badRes = await fetch(base + '/api/linear/issue/not_valid!!', { headers: hdr });
+    assert.equal(badRes.status, 400);
+    assert.equal((await badRes.json()).error, 'invalid_linear_id');
+
+    const missRes = await fetch(base + '/api/linear/issue/WBS-404', { headers: hdr });
+    assert.equal(missRes.status, 404);
+    assert.equal((await missRes.json()).error, 'not_found');
+
+    // 6. Draining Mac still serves read-only Linear queries
+    const drainRes = await fetch(base + '/api/fleet/machines/mac-lin/drain', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...hdr },
+      body: JSON.stringify({ draining: true }),
+    });
+    assert.equal(drainRes.status, 200);
+
+    const drainedIss = await fetch(base + '/api/linear/issue/WBS-303?refresh=1', { headers: hdr });
+    assert.equal(drainedIss.status, 200);
+    assert.equal((await drainedIss.json()).issue.identifier, 'WBS-303');
+    assert.ok(seenArgs.length >= 4);
+  } finally {
+    if (bridge) bridge.stop();
+    if (srv) await new Promise((r) => srv.close(r));
     await fsp.rm(hubHome, { recursive: true, force: true });
     await fsp.rm(macHome, { recursive: true, force: true });
   }
