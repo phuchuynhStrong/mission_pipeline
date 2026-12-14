@@ -112,6 +112,15 @@ body {
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 }
 button, input, select, textarea { font: inherit; color: inherit; }
+select {
+  appearance: none; -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238892a6' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 12px 12px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 a { color: var(--accent-hi); text-decoration: none; }
 a:hover { text-decoration: underline; }
@@ -466,15 +475,18 @@ textarea:focus { border-color: var(--accent); outline: none; }
   padding: 4px 20px 10px;
 }
 .search-in {
-  flex: 1; min-width: 200px; max-width: 340px;
+  flex: 1; min-width: 200px; max-width: 340px; height: 34px; box-sizing: border-box;
   border: 1px solid var(--border-bright); border-radius: var(--r1);
-  background: var(--surface); color: var(--text); padding: 6px 10px; font-size: 13px;
+  background: var(--surface); color: var(--text); padding: 0 11px; font-size: 13px;
 }
 .search-in:focus { border-color: var(--accent); outline: none; }
 .repo-sel {
+  height: 34px; box-sizing: border-box;
   border: 1px solid var(--border-bright); border-radius: var(--r1);
-  background: var(--surface); color: var(--text); padding: 6px 10px; font-size: 13px;
+  background-color: var(--surface); color: var(--text);
+  padding: 0 32px 0 11px; font-size: 13px; line-height: 32px;
 }
+.repo-sel:focus { border-color: var(--accent); outline: none; }
 .filters { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 20px 10px; }
 .filters button {
   border: 1px solid transparent; background: transparent; border-radius: 7px;
@@ -986,10 +998,10 @@ button.m-qchip:hover { border-color: var(--border-bright); transform: translateY
   border-bottom: 1px solid var(--border); padding-bottom: 9px;
 }
 .m-tab {
-  display: inline-flex; align-items: center; gap: 6px;
+  display: inline-flex; align-items: center; gap: 5px;
   border: 1px solid transparent; background: transparent; border-radius: 8px;
-  padding: 6px 12px; font-size: 13px; font-weight: 500; color: var(--text-dim);
-  cursor: pointer; transition: all .12s;
+  padding: 5px 9px; font-size: 12.5px; font-weight: 500; color: var(--text-dim);
+  cursor: pointer; transition: all .12s; white-space: nowrap;
 }
 .m-tab svg { width: 14px; height: 14px; opacity: .75; }
 .m-tab:hover { color: var(--text); background: var(--surface-hover); }
@@ -1229,7 +1241,7 @@ button.m-qchip:hover { border-color: var(--border-bright); transform: translateY
 .pab table td.num, .pab table th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .pab table td.lead { color: var(--ok); font-weight: 700; }
 .pab table td small { display: block; color: var(--text-dim); font: 11px var(--mono); font-weight: 400; }
-.lines td select { font: inherit; font-size: 12px; background: var(--bg); color: var(--text); border: 1px solid var(--border-bright); border-radius: var(--r1); padding: 2px 5px; }
+.lines td select { font: inherit; font-size: 12px; background-color: var(--bg); color: var(--text); border: 1px solid var(--border-bright); border-radius: var(--r1); padding: 2px 24px 2px 7px; background-position: right 7px center; background-size: 10px 10px; }
 
 .apb { margin: 4px 20px 14px; border: 1px solid var(--border); border-radius: var(--r2); background: var(--surface); padding: 14px 16px; max-width: 920px; box-shadow: var(--shadow-sm); }
 .apb .big { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -1267,15 +1279,18 @@ button.m-qchip:hover { border-color: var(--border-bright); transform: translateY
 .field { display: flex; flex-direction: column; gap: 5px; font-size: 13px; }
 .field label { color: var(--text-dim); font-size: 12px; font-weight: 500; }
 .field input[type="text"], .field input[type="datetime-local"], .field select, .field textarea {
-  font: inherit; background: var(--bg); color: var(--text);
-  border: 1px solid var(--border-bright); border-radius: var(--r1); padding: 7px 10px;
+  font: inherit; background-color: var(--bg); color: var(--text);
+  border: 1px solid var(--border-bright); border-radius: var(--r1); padding: 7px 11px; box-sizing: border-box;
 }
+.field input[type="text"], .field input[type="datetime-local"], .field select { height: 34px; }
+.field select { padding: 0 32px 0 11px; line-height: 32px; }
 .field input:focus, .field select:focus, .field textarea:focus { border-color: var(--accent); outline: none; }
 .row2 { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .row2 > .field { flex: 1; min-width: 160px; }
 .chk { display: inline-flex; gap: 7px; align-items: center; font-size: 13px; cursor: pointer; }
-.seg-ctrl { display: inline-flex; border: 1px solid var(--border-bright); border-radius: var(--r1); overflow: hidden; background: var(--bg); }
-.seg-ctrl button { border: 0; background: transparent; padding: 5px 11px; font-size: 12.5px; color: var(--text-dim); cursor: pointer; }
+.seg-ctrl { display: flex; width: 100%; border: 1px solid var(--border-bright); border-radius: var(--r1); overflow: hidden; background: var(--bg); }
+.seg-ctrl button { flex: 1; border: 0; border-right: 1px solid var(--border); background: transparent; padding: 6px 11px; font-size: 12.5px; color: var(--text-dim); cursor: pointer; text-align: center; }
+.seg-ctrl button:last-child { border-right: 0; }
 .seg-ctrl button.on { background: var(--accent); color: var(--on-accent); font-weight: 600; }
 .preset-row { display: flex; gap: 6px; flex-wrap: wrap; }
 .mfoot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
@@ -1816,7 +1831,7 @@ body.modal-open { overflow: hidden; }
   <p class="banner" id="lin-err" hidden></p>
   <div class="lin-tools">
     <div class="filters" id="lin-filters" role="tablist" style="margin:0"></div>
-    <input class="search-in" id="lin-search" type="search" placeholder="Filter or search Linear (press Enter to query Linear)…" aria-label="Search Linear tickets" style="flex:1;min-width:220px">
+    <input class="search-in" id="lin-search" type="search" placeholder="Search Linear (Enter to query)…" aria-label="Search Linear tickets" style="flex:1;min-width:220px">
     <input class="search-in" id="lin-jump" type="text" placeholder="Open key (e.g. WBS-15469)…" aria-label="Open Linear ticket by key" style="width:200px">
   </div>
   <div class="lin-list" id="lin-list"></div>
