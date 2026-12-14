@@ -14,6 +14,7 @@ import { isValidMachineId, isValidSyncRelPath } from './lib/hub.mjs';
 import { defaultWorkerList, clearNotice, resumeWatchdog } from './lib/overview.mjs';
 import { getItem, listItems, claimAnswer, recordDelivery, closeItem, appendDiscuss, recordDiscussDelivery } from './lib/items.mjs';
 import { deliver, deliverDiscuss, resolveSenderTerminal } from './lib/deliver.mjs';
+import { createDiscussReplyPoller, DEFAULT_DISCUSS_POLL_MS } from './lib/discuss_replies.mjs';
 import { createSchedule, launchBody, sendOutsideAsk, defaultRepoList } from './lib/schedules.mjs';
 import { missionDetail } from './lib/mission.mjs';
 import { epicDetail } from './lib/epic.mjs';
@@ -200,6 +201,85 @@ async function collectWorkers(runIds, workerList) {
   return out;
 }
 
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === 'EPERM';
+  }
+}
+
+/**
+ * Acquire a per-machine PID lock file (`bridge-<machineId>.lock`) under `home`.
+ * Refuses to start (throws code `BRIDGE_ALREADY_RUNNING`) when another live bridge
+ * owns the lock, and reclaims stale locks left by dead PIDs.
+ */
+export async function acquireBridgeLock(home, machineId) {
+  await fsp.mkdir(home, { recursive: true });
+  const lockFile = path.join(home, 'bridge-' + machineId + '.lock');
+  const instanceId = crypto.randomBytes(6).toString('hex');
+  const payload = JSON.stringify({
+    pid: process.pid,
+    instance_id: instanceId,
+    machine_id: machineId,
+    started_at: new Date().toISOString(),
+  }) + '\n';
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const fh = await fsp.open(lockFile, 'wx');
+      await fh.writeFile(payload, 'utf8');
+      await fh.close();
+      let released = false;
+      return function release() {
+        if (released) return;
+        released = true;
+        try {
+          const cur = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
+          if (cur && cur.instance_id === instanceId) {
+            fs.unlinkSync(lockFile);
+          }
+        } catch {
+          // already gone or unreadable
+        }
+      };
+    } catch (err) {
+      if (err.code !== 'EEXIST') throw err;
+    }
+
+    let existing = null;
+    try {
+      existing = JSON.parse(await fsp.readFile(lockFile, 'utf8'));
+    } catch (readErr) {
+      if (readErr.code === 'ENOENT') continue;
+    }
+
+    if (existing && isPidAlive(existing.pid)) {
+      const busy = new Error(`Bridge for machine "${machineId}" is already running (pid ${existing.pid})`);
+      busy.code = 'BRIDGE_ALREADY_RUNNING';
+      busy.pid = existing.pid;
+      busy.lockFile = lockFile;
+      throw busy;
+    }
+
+    const moved = lockFile + '.stale-' + process.pid + '-' + crypto.randomBytes(4).toString('hex');
+    try {
+      await fsp.rename(lockFile, moved);
+    } catch (renErr) {
+      if (renErr.code === 'ENOENT') continue;
+      throw renErr;
+    }
+    await fsp.rm(moved, { force: true });
+  }
+
+  const busy = new Error(`Bridge for machine "${machineId}" lock contention (${lockFile})`);
+  busy.code = 'BRIDGE_ALREADY_RUNNING';
+  busy.lockFile = lockFile;
+  throw busy;
+}
+
 export function createBridge({
   hubUrl,
   bridgeToken,
@@ -208,17 +288,20 @@ export function createBridge({
   home = defaultHome(),
   heartbeatMs = Number(process.env.BRIDGE_HEARTBEAT_MS || DEFAULT_HEARTBEAT_MS),
   debounceMs = Number(process.env.BRIDGE_DEBOUNCE_MS || DEFAULT_DEBOUNCE_MS),
+  discussPollMs = Number(process.env.DISCUSS_REPLY_POLL_MS || DEFAULT_DISCUSS_POLL_MS),
   maxMissions = process.env.BRIDGE_MAX_MISSIONS ? Number(process.env.BRIDGE_MAX_MISSIONS) : null,
   repos = null,
   repoList = defaultRepoList,
   workerList = defaultWorkerList,
   deliverRun = null,
+  discussReplyRun = null,
   resolveSender = null,
   linearRun = null,
   gitFetchRun = defaultGitFetch,
   checkpointRun = defaultCheckpointRun,
   fetchImpl = globalThis.fetch,
   enableCommandStream = true,
+  singleInstance = true,
   log = () => {},
 } = {}) {
   if (!hubUrl) throw new Error('hubUrl is required');
@@ -253,8 +336,21 @@ export function createBridge({
   let debounceTimer = null;
   let streamAbort = null;
   let streamReconnectTimer = null;
+  let releaseLock = null;
   const pendingPaths = new Set();
   const seenCommands = new Set();
+
+  const replyRun = discussReplyRun || (deliverRun ? null : undefined);
+  const discussPoller = replyRun === null ? null : createDiscussReplyPoller({
+    home: resolvedHome,
+    senderHandle: (process.env.ORCA_TERMINAL_HANDLE || '').trim() || null,
+    ...(replyRun ? { run: replyRun } : {}),
+    intervalMs: discussPollMs,
+    onUpdated: async (updatedIds) => {
+      await syncDelta(updatedIds.map((id) => 'escalations/' + id + '.json')).catch(() => {});
+    },
+    log,
+  });
 
   async function refreshRepos() {
     if (Array.isArray(repos)) return cachedRepos;
@@ -427,8 +523,10 @@ export function createBridge({
           error = app.reason;
           result = { statusCode: app.reason === 'not_found' ? 404 : 409, reason: app.reason, item: app.item || await getItem(p.id) };
         } else {
-          const del = await deliverDiscuss(app.item, p.text, await getDeliverOpts());
-          const item = await recordDiscussDelivery(p.id, app.message.id, del);
+          const dOpts = await getDeliverOpts();
+          const del = await deliverDiscuss(app.item, p.text, dOpts);
+          const sender = dOpts.from || (process.env.ORCA_TERMINAL_HANDLE || '').trim() || null;
+          const item = await recordDiscussDelivery(p.id, app.message.id, { ...del, sender_handle: sender });
           await syncDelta(['escalations/' + p.id + '.json']).catch(() => {});
           ok = true;
           result = { item, message: app.message };
@@ -849,6 +947,9 @@ export function createBridge({
 
   async function start() {
     await fsp.mkdir(resolvedHome, { recursive: true });
+    if (singleInstance) {
+      releaseLock = await acquireBridgeLock(resolvedHome, machineId);
+    }
     try {
       await syncFull();
     } catch (err) {
@@ -867,6 +968,7 @@ export function createBridge({
     watcher.on('error', () => {});
 
     startCommandStream();
+    if (discussPoller) discussPoller.start();
 
     hbTimer = setInterval(() => {
       if (stopped) return;
@@ -884,9 +986,12 @@ export function createBridge({
     if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null; }
     if (streamReconnectTimer) { clearTimeout(streamReconnectTimer); streamReconnectTimer = null; }
     if (streamAbort) { streamAbort.abort(); streamAbort = null; }
+    if (discussPoller) discussPoller.stop();
+    if (releaseLock) { releaseLock(); releaseLock = null; }
   }
 
-  return { start, stop, syncFull, syncDelta, heartbeat, executeCommand, machineId };
+  const pollDiscussReplies = () => (discussPoller ? discussPoller.pollOnce() : Promise.resolve({ checked: 0, updatedIds: [], appended: 0 }));
+  return { start, stop, syncFull, syncDelta, heartbeat, executeCommand, pollDiscussReplies, machineId };
 }
 
 function parseCliArgs(argv) {
@@ -926,7 +1031,15 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (!process.env.ORCA_TERMINAL_HANDLE || !process.env.ORCA_TERMINAL_HANDLE.trim()) {
     console.log('Running headless (no ORCA_TERMINAL_HANDLE); will auto-select a live Orca terminal for --from.');
   }
-  await bridge.start();
+  try {
+    await bridge.start();
+  } catch (err) {
+    if (err?.code === 'BRIDGE_ALREADY_RUNNING') {
+      console.error(err.message);
+      process.exit(1);
+    }
+    throw err;
+  }
   process.on('SIGINT', () => { bridge.stop(); process.exit(0); });
   process.on('SIGTERM', () => { bridge.stop(); process.exit(0); });
 }
