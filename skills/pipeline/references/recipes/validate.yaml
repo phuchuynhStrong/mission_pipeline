@@ -1,0 +1,31 @@
+version: 1
+meta:
+  title: Validate Questions — Replace with Ticket ID
+  description: Missing requirements that need a decision before design starts.
+theme:
+  preset: swiss-clean
+blocks:
+  - type: hero
+    eyebrow: Validation · Replace with Ticket ID
+    title: Replace with concise summary of what is unclear
+    description: Answer the missing questions below to unblock design.
+  - type: callout
+    id: recommendation
+    tone: info
+    title: Recommendation
+    text: Replace with your recommended option and the single strongest reason.
+  - type: section
+    id: question-1
+    title: "Q1: Replace with missing question title"
+    blocks:
+      - type: key-value
+        title: What the codebase shows
+        items:
+          - { key: Evidence, value: "Replace with path:line citation from readings" }
+          - { key: Gap, value: "Replace with what the ticket leaves unspecified" }
+      - type: table
+        title: Possible answers
+        columns: [Option, User-visible effect, Trade-off]
+        rows:
+          - ["Option A (Recommended)", "Replace with visible behavior", "Replace with trade-off"]
+          - ["Option B", "Replace with visible behavior", "Replace with trade-off"]

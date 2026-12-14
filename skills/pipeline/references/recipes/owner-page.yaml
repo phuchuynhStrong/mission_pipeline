@@ -1,0 +1,34 @@
+version: 1
+meta:
+  title: PR Owner Handoff — Replace with PR Number
+  description: Risk assessment, diff summary, verification results, and merge readiness.
+theme:
+  preset: swiss-clean
+blocks:
+  - type: hero
+    eyebrow: Risk Gate · Replace with Ticket ID · PR #0
+    title: Replace with PR title
+    description: Plain-language summary of what changed and what to verify before merge.
+  - type: kpi
+    id: summary-kpis
+    title: Merge Readiness
+    items:
+      - { label: Risk Level, value: Medium, caption: Higher of size and content rule }
+      - { label: Files Changed, value: "4", caption: Core logic and unit tests }
+      - { label: Verification, value: Pass, caption: Analyzer and unit tests green }
+  - type: diff-summary
+    id: diff-summary
+    title: Changed Files
+    items:
+      - { path: lib/feature/example.dart, status: modified, additions: 42, deletions: 12 }
+      - { path: test/feature/example_test.dart, status: added, additions: 65, deletions: 0 }
+  - type: risk-matrix
+    id: risk-matrix
+    title: Risk Breakdown
+    items:
+      - { area: Replace with touched surface, impact: medium, likelihood: low, note: Covered by unit tests and precheck }
+  - type: callout
+    id: top-risk
+    tone: warning
+    title: Top Risk to Check
+    text: Replace with the single highest risk and how to spot a regression.

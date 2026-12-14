@@ -70,7 +70,12 @@ Words: ASD-STE100 (short sentences, one idea each, active voice, no "likely" or 
    those lines, so Phuc can fill the QA escapes box on the Health screen. Do not propose to drop a method
    from this step; the A/B test runs until Phuc ends it.
 
-6. Report to the user in a short list: the window and the number of merges; each group (station,
+6. (Optional visual report) Write a Page Spec starting from the `weekly-report` recipe into the
+   weekly folder from step 4 (`weekly-report.spec.yaml`) and compile it to `weekly-report.html`
+   via `python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/render.py compile` so it can be viewed in the
+   Factory Inbox reader.
+
+7. Report to the user in a short list: the window and the number of merges; each group (station,
    cause, count); the gate blocks per gate; the precheck A/B table (step 5); each proposal id and title;
    and which lines should become eval cases (each disagreement and each revert). Do not create eval cases; Phuc does that by hand. End with
    "Open the Improve screen to approve or reject."

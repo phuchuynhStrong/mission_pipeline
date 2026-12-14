@@ -1,0 +1,58 @@
+version: 1
+meta:
+  title: Implementation Plan — Replace with Ticket ID
+  description: Scoped task breakdown, interfaces, acceptance traceability, and verification plan.
+theme:
+  preset: swiss-clean
+blocks:
+  - type: hero
+    eyebrow: Implementation Plan · Replace with Ticket ID
+    title: Replace with mission title
+    description: Replace with one-sentence summary of the change and base branch.
+  - type: key-value
+    id: plan-meta
+    title: Plan Metadata
+    items:
+      - { key: Ticket, value: Replace with TICKET or none }
+      - { key: Date, value: YYYY-MM-DD }
+      - { key: Base branch, value: main }
+      - { key: Spec, value: ./spec.md }
+      - { key: Tier, value: "tier: single-app" }
+  - type: file-tree
+    id: file-map
+    title: File Map
+    items:
+      - { path: lib/feature/example.dart, status: modified, note: Replace with change summary }
+      - { path: test/feature/example_test.dart, status: added, note: Unit tests for AC-1 }
+  - type: steps
+    id: tasks
+    title: Ordered Tasks
+    items:
+      - title: "T1: Replace with task title (parallel-safe: yes)"
+        text: "Files: lib/feature/example.dart. Satisfies: AC-1. Change: replace with concise change. Verify: flutter analyze && flutter test test/feature/example_test.dart."
+  - type: table
+    id: ac-traceability
+    title: AC-to-Task Traceability
+    columns: [AC, Task, Unit test]
+    rows:
+      - [AC-1, T1, test/feature/example_test.dart]
+  - type: code
+    id: case-tasks
+    title: Verification Case Mapping
+    language: text
+    text: |
+      <!-- case-tasks:start -->
+      VC-01: T1
+      <!-- case-tasks:end -->
+      tier: single-app
+  - type: callout
+    id: review-focus
+    tone: warning
+    title: Review Focus
+    text: Replace with unspecified inputs, mode combinations, or UI layout invariants likely to break.
+  - type: checklist
+    id: spec-coverage
+    title: Spec Coverage Check
+    items:
+      - { text: Every AC-N mapped to a task and unit test, done: true }
+      - { text: Parallel-safety verified across touched files, done: true }

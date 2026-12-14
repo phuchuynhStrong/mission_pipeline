@@ -27,6 +27,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 import coordinator_setup as cs  # noqa: E402
+import render as ak_render  # noqa: E402
 
 DEFAULT_INBOX_PORT = 47380
 DULSE_APP = "/Applications/Dulse.app"
@@ -253,8 +254,9 @@ def collect_status(pipeline_home=None, port=None, http_probe=_http_probe, now_ut
 
 def diagnose_workos(plugin_root=None, workspace=None, plist_path=None, pipeline_home=None,
                     port=None, dulse_app=DULSE_APP, dulse_ext_dir=DEFAULT_DULSE_EXT_DIR,
-                    run_cmd=subprocess.run, http_probe=_http_probe, now_utc=None):
-    """Combined WorkOS doctor across coordinator, Orca, inbox, bridge, and Dulse."""
+                    run_cmd=subprocess.run, http_probe=_http_probe, now_utc=None,
+                    render_diagnose=None):
+    """Combined WorkOS doctor across coordinator, Orca, inbox, bridge, Dulse, and ak-render."""
     root = os.path.abspath(os.path.expanduser(plugin_root or default_plugin_root())).rstrip("/")
     home = os.path.abspath(os.path.expanduser(pipeline_home or cs.default_pipeline_home()))
     p = port or default_inbox_port()
@@ -305,6 +307,15 @@ def diagnose_workos(plugin_root=None, workspace=None, plist_path=None, pipeline_
             checks.append({"name": "dulse", "status": "warn", "message": "Dulse installed, but factory-workos extension not installed (run `factory install-dulse`)"})
     else:
         checks.append({"name": "dulse", "status": "ok", "message": "Dulse.app not present (optional)"})
+
+    # ak-render artifact compiler check
+    r_diag = (render_diagnose or ak_render.diagnose)()
+    checks.append({
+        "name": "ak-render",
+        "status": r_diag["status"],
+        "message": r_diag["message"],
+        "mode": r_diag.get("ak_render_mode"),
+    })
 
     if terms_err and not orca_err:
         checks.append({"name": "terminals", "status": "warn", "message": f"could not list Orca terminals: {terms_err}"})

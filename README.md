@@ -193,13 +193,35 @@ Factory also serves `/manifest.webmanifest` + app icons and updates the macOS Do
 `navigator.setAppBadge`. See `workos/README.md` for Dulse hotkeys, SwiftBar menu bar setup,
 and AeroSpace/Hammerspoon snippets.
 
+## HTML Artifacts (`ak-render`)
+
+Factory workers compile all HTML artifacts (`validate.html`, `plan.html`, `order.html`,
+`review-*-fixes.html`, `greptile-review-fixes.html`, `owner-page.html`, `qa-handoff.html`, and
+`weekly-report.html`) from declarative YAML Page Specs using
+[`@bestagentkits/render`](https://github.com/bestagentkits/ak-render) (`ak-render`) through
+`scripts/render.py`:
+
+```bash
+npm install -g @bestagentkits/render                 # optional global install for offline instant builds (falls back to npx)
+python3 -I <root>/scripts/render.py doctor           # check Node >= 20.11 and ak-render availability
+python3 -I <root>/scripts/render.py recipes          # list Factory and built-in starter recipes
+python3 -I <root>/scripts/render.py recipe plan --out plan.spec.yaml
+python3 -I <root>/scripts/render.py compile plan.spec.yaml --out plan.html --public
+```
+
+- Every compiled page keeps its sibling `<stem>.spec.yaml` next to `<stem>.html` so `advisor`,
+  `discuss`, `gates.py`, and `mission_ops.py confirm-count` can inspect structured data without
+  parsing raw HTML.
+- `inbox/server.mjs` allows `font-src data:` in `DETAIL_CSP` while keeping `sandbox allow-scripts`
+  and `connect-src 'none'` locked down.
+
 ## Layout
 
 ```
 .claude-plugin/plugin.json     plugin manifest (userConfig.root = state folder)
 .claude-plugin/marketplace.json
 skills/pipeline/SKILL.md       the coordinator skill
-skills/pipeline/references/    Orca command list, worker role specs
+skills/pipeline/references/    Orca command list, worker role specs, and ak-render Factory recipes (`recipes/*.yaml`)
 commands/pipeplan.md           /pipeplan: the pipeline in plan mode
 commands/inbox.md              /inbox: start the factory inbox page
 commands/fleet-bridge.md       /fleet-bridge: connect this Mac to a central Fleet Hub
@@ -209,6 +231,7 @@ bin/factory                    WorkOS CLI wrapper (`scripts/workos.py`: setup, u
 workos/                        Dulse extension (hotkeys + menu bar), SwiftBar plugin, WM hotkey snippets, and guide
 hooks/                         /pboard pane (register.tsx, hooks.json, test)
 scripts/state.py               mission state: new / set / done / abort / show / list / epic
+scripts/render.py              ak-render wrapper: compile / validate / recipes / catalog / describe / doctor / install
 types/index.d.ts               Mission state types shared by the hook and the test
 ```
 

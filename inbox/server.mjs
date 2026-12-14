@@ -87,7 +87,7 @@ function sha256Hex(buf) {
 }
 // connect-src 'none' and default-src 'none' stop a detail page from sending the ?t= token out.
 export const DETAIL_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; " +
-  "style-src 'unsafe-inline'; img-src data:; connect-src 'none'";
+  "style-src 'unsafe-inline'; font-src data:; img-src data:; connect-src 'none'";
 // "orca orchestration send" needs a sender terminal (no_active_sender_terminal otherwise).
 export const NO_SENDER_ERROR = 'not running in an Orca terminal (ORCA_TERMINAL_HANDLE is not set): ' +
   'start it with /inbox so it runs in its own Orca terminal; answers to the coordinator will fail';

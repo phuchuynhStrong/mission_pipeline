@@ -34,7 +34,7 @@ ORCA = [
 GH = ["gh pr create", "gh pr list", "gh pr view"]
 # Binding (SKILL.md step 1) reads its own handle to compare it with the saved coordinator terminal
 SHELL = ["echo $ORCA_TERMINAL_HANDLE"]
-SCRIPTS = ["state.py", "coord.py", "mission_ops.py"]
+SCRIPTS = ["state.py", "coord.py", "mission_ops.py", "render.py"]
 DENY = ["orca terminal send", "orca automations", "orca agent", "gh api",
         "git push --force", "git push -f"]
 
