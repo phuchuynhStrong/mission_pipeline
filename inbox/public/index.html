@@ -1366,12 +1366,16 @@ body.modal-open { overflow: hidden; }
 .toast.err { border-color: var(--err); color: var(--err); }
 
 /* Linear ticket viewer & triage view */
-.lin-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
-.lin-list { display: flex; flex-direction: column; gap: 6px; }
+.lin-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 4px 20px 12px; }
+.lin-tools .filters { padding: 0; margin-right: 4px; }
+.lin-tools #lin-search { flex: 1; min-width: 220px; max-width: none; }
+.lin-tools #lin-jump { flex: 0 0 210px; min-width: 180px; max-width: 210px; }
+.lin-list { display: flex; flex-direction: column; gap: 6px; padding: 0 20px 24px; }
 .lin-row {
   display: grid; grid-template-columns: 14px 96px minmax(0, 1fr) auto; gap: 10px; align-items: center;
-  padding: 10px 12px; border-radius: var(--radius); background: var(--surface);
+  padding: 11px 14px; border-radius: var(--r2); background: var(--surface);
   border: 1px solid var(--border); cursor: pointer; transition: border-color .12s, background .12s;
+  box-shadow: var(--shadow-sm);
 }
 .lin-row:hover { border-color: var(--border-bright); background: var(--surface-elevated); }
 .lin-dot { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto; background: var(--text-dim); }
@@ -1562,7 +1566,7 @@ body.modal-open { overflow: hidden; }
 /* Phase 2 QoL: digest, quick-reply chips, terminal peek, kb selection, notifications */
 .digest-bar {
   display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
-  padding: 10px 14px; margin-bottom: 14px; border-radius: var(--radius);
+  padding: 10px 14px; margin: 0 20px 14px; border-radius: var(--r2);
   background: linear-gradient(90deg, var(--accent-dim, rgba(99,102,241,.12)), var(--surface));
   border: 1px solid var(--border-bright); font-size: 13px;
 }
@@ -1830,9 +1834,9 @@ body.modal-open { overflow: hidden; }
   </header>
   <p class="banner" id="lin-err" hidden></p>
   <div class="lin-tools">
-    <div class="filters" id="lin-filters" role="tablist" style="margin:0"></div>
-    <input class="search-in" id="lin-search" type="search" placeholder="Search Linear (Enter to query)…" aria-label="Search Linear tickets" style="flex:1;min-width:220px">
-    <input class="search-in" id="lin-jump" type="text" placeholder="Open key (e.g. WBS-15469)…" aria-label="Open Linear ticket by key" style="width:200px">
+    <div class="filters" id="lin-filters" role="tablist"></div>
+    <input class="search-in" id="lin-search" type="search" placeholder="Search Linear (Enter to query)…" aria-label="Search Linear tickets">
+    <input class="search-in" id="lin-jump" type="text" placeholder="Open key (e.g. WBS-15469)…" aria-label="Open Linear ticket by key">
   </div>
   <div class="lin-list" id="lin-list"></div>
 </section>
