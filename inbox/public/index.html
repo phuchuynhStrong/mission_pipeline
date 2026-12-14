@@ -4,7 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%236366f1'><rect x='2' y='2' width='20' height='20' rx='6'/><path d='M7 15l3-6 3 4 2-3 2 5H7z' fill='white'/></svg>">
+<meta name="theme-color" content="#f6f7fa" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#090b10" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Factory">
+<link rel="manifest" id="pwa-manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
 <title>Factory Mission Control</title>
 <style>
 :root {
@@ -2341,6 +2348,14 @@ body.modal-open { overflow: hidden; }
 
   const token = new URLSearchParams(location.search).get("t") || "";
   const $ = (id) => document.getElementById(id);
+  const manifestEl = $("pwa-manifest");
+  if (manifestEl && token) manifestEl.setAttribute("href", "/manifest.webmanifest?t=" + encodeURIComponent(token));
+  function updateAppBadge(count) {
+    try {
+      if (count > 0 && typeof navigator.setAppBadge === "function") navigator.setAppBadge(count).catch(() => {});
+      else if (count <= 0 && typeof navigator.clearAppBadge === "function") navigator.clearAppBadge().catch(() => {});
+    } catch { /* ignore unsupported badge API */ }
+  }
   const SVG = "http://www.w3.org/2000/svg";
 
   function h(tag, attrs, ...kids) {
@@ -3473,6 +3488,7 @@ body.modal-open { overflow: hidden; }
     const nr = pdata ? (pdata.proposals || []).filter((p) => p.status === "needs_review").length : 0;
     $("n-improve-c").textContent = nr ? String(nr) : "";
     document.title = (needYou ? "(" + needYou + ") " : "") + "Factory Mission Control";
+    updateAppBadge(needYou);
 
     if (r.view === "inbox") {
       renderDigest(missions, items, notices);

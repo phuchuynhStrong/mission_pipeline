@@ -398,6 +398,50 @@ class MissionSummary {
   }
 }
 
+class EpicChild {
+  const EpicChild({
+    required this.id,
+    this.ticket,
+    this.title,
+    this.stage,
+    this.merged = false,
+    this.waitsFor = const [],
+    this.waiting = false,
+    this.terminal = false,
+  });
+
+  final String id;
+  final String? ticket;
+  final String? title;
+  final String? stage;
+  final bool merged;
+  final List<String> waitsFor;
+  final bool waiting;
+  final bool terminal;
+
+  String get displayTitle {
+    if (title != null && title!.isNotEmpty) return title!;
+    if (ticket != null && ticket!.isNotEmpty) return ticket!;
+    return id;
+  }
+
+  String get displayKey => (ticket != null && ticket!.isNotEmpty) ? ticket! : id;
+
+  factory EpicChild.fromJson(dynamic raw) {
+    final json = _asMap(raw);
+    return EpicChild(
+      id: _asString(json['id']),
+      ticket: _asNullableString(json['ticket']),
+      title: _asNullableString(json['title']),
+      stage: _asNullableString(json['stage']),
+      merged: _asBool(json['merged']),
+      waitsFor: _asStringList(json['waits_for']),
+      waiting: _asBool(json['waiting']),
+      terminal: _asBool(json['terminal']),
+    );
+  }
+}
+
 class EpicSummary {
   const EpicSummary({
     required this.repoSlug,
@@ -408,10 +452,14 @@ class EpicSummary {
     this.status,
     this.updated,
     this.terminal = false,
+    this.autopilot = false,
     this.machineId,
     this.machineName,
     this.machineStatus,
     this.missionsCount = 0,
+    this.children = const [],
+    this.merged = 0,
+    this.waits = 0,
   });
 
   final String repoSlug;
@@ -422,10 +470,14 @@ class EpicSummary {
   final String? status;
   final String? updated;
   final bool terminal;
+  final bool autopilot;
   final String? machineId;
   final String? machineName;
   final String? machineStatus;
   final int missionsCount;
+  final List<EpicChild> children;
+  final int merged;
+  final int waits;
 
   String get displayTitle {
     if (title != null && title!.isNotEmpty) return title!;
@@ -433,9 +485,34 @@ class EpicSummary {
     return id;
   }
 
+  int get totalChildren =>
+      children.isNotEmpty ? children.length : missionsCount;
+
+  double get progressRatio =>
+      totalChildren > 0 ? (merged / totalChildren).clamp(0.0, 1.0) : 0.0;
+
   factory EpicSummary.fromJson(dynamic raw) {
     final json = _asMap(raw);
+    final rawChildren = _asList(json['children']);
+    final children = rawChildren
+        .whereType<Map>()
+        .map(EpicChild.fromJson)
+        .where((c) => c.id.isNotEmpty)
+        .toList(growable: false);
     final missions = _asList(json['missions']);
+    final count = children.isNotEmpty
+        ? children.length
+        : missions.isNotEmpty
+            ? missions.length
+            : _asInt(json['missions_count'], 0);
+    final mergedCount = json['merged'] != null
+        ? _asInt(json['merged'], 0)
+        : children.where((c) => c.merged).length;
+    final waitsCount = json['waits'] != null
+        ? _asInt(json['waits'], 0)
+        : children
+            .where((c) => c.stage == 'queue' && c.waitsFor.isNotEmpty)
+            .length;
     return EpicSummary(
       repoSlug: _asString(json['repo_slug']),
       id: _asString(json['id']),
@@ -445,12 +522,105 @@ class EpicSummary {
       status: _asNullableString(json['status']),
       updated: _asNullableString(json['updated']),
       terminal: _asBool(json['terminal']),
+      autopilot: _asBool(json['autopilot']),
       machineId: _asNullableString(json['machine_id']),
       machineName: _asNullableString(json['machine_name']),
       machineStatus: _asNullableString(json['machine_status']),
-      missionsCount: missions.isNotEmpty
-          ? missions.length
-          : _asInt(json['missions_count'], 0),
+      missionsCount: count,
+      children: children,
+      merged: mergedCount,
+      waits: waitsCount,
+    );
+  }
+}
+
+class EpicWaitEdge {
+  const EpicWaitEdge({
+    required this.from,
+    required this.to,
+    this.why = '',
+  });
+
+  final String from;
+  final String to;
+  final String why;
+
+  factory EpicWaitEdge.fromJson(dynamic raw) {
+    final json = _asMap(raw);
+    return EpicWaitEdge(
+      from: _asString(json['from']),
+      to: _asString(json['to']),
+      why: _asString(json['why']),
+    );
+  }
+}
+
+class EpicOrder {
+  const EpicOrder({
+    this.ready = false,
+    this.waits = const [],
+  });
+
+  final bool ready;
+  final List<EpicWaitEdge> waits;
+
+  factory EpicOrder.fromJson(dynamic raw) {
+    final json = _asMap(raw);
+    return EpicOrder(
+      ready: _asBool(json['ready']),
+      waits: _asList(json['waits'])
+          .map(EpicWaitEdge.fromJson)
+          .where((w) => w.from.isNotEmpty && w.to.isNotEmpty)
+          .toList(growable: false),
+    );
+  }
+}
+
+class EpicDetail {
+  const EpicDetail({
+    required this.epic,
+    this.events = const [],
+    this.order = const EpicOrder(),
+    this.waves = const {},
+    this.artifacts = const [],
+    this.machineId,
+    this.machineName,
+    this.machineStatus,
+  });
+
+  final EpicSummary epic;
+  final List<MissionEvent> events;
+  final EpicOrder order;
+  final Map<String, int> waves;
+  final List<ArtifactRef> artifacts;
+  final String? machineId;
+  final String? machineName;
+  final String? machineStatus;
+
+  factory EpicDetail.fromJson(Map<String, dynamic> json) {
+    final rawArtifacts = _asList(json['artifacts']);
+    final artifacts = <ArtifactRef>[];
+    for (var i = 0; i < rawArtifacts.length; i++) {
+      artifacts.add(ArtifactRef.fromJson(rawArtifacts[i], index: i));
+    }
+    final rawWaves = _asMap(json['waves']);
+    final waves = <String, int>{};
+    for (final entry in rawWaves.entries) {
+      waves[entry.key] = _asInt(entry.value, 1);
+    }
+    final epic = EpicSummary.fromJson(json['epic']);
+    return EpicDetail(
+      epic: epic,
+      events: _asList(json['events'])
+          .map(MissionEvent.fromJson)
+          .toList(growable: false),
+      order: EpicOrder.fromJson(json['order']),
+      waves: waves,
+      artifacts: artifacts,
+      machineId: _asNullableString(json['machine_id']) ?? epic.machineId,
+      machineName: _asNullableString(json['machine_name']) ?? epic.machineName,
+      machineStatus:
+          _asNullableString(json['machine_status']) ?? epic.machineStatus,
     );
   }
 }

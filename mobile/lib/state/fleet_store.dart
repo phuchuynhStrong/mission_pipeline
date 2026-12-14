@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../api/hub_client.dart';
 import '../models/fleet_models.dart';
 import '../services/ota_updater.dart';
+import '../services/push_service.dart';
 
 abstract class ConnectionStorage {
   Future<ConnectionConfig?> load();
@@ -81,11 +82,14 @@ class FleetStore extends ChangeNotifier {
     HubClientFactory? clientFactory,
     PairExchangeFn? pairExchangeFn,
     OtaUpdater? otaUpdater,
+    PushService? pushService,
     this.enableSse = true,
   }) : _storage = storage ?? SharedPreferencesConnectionStorage(),
        _clientFactory = clientFactory ?? _defaultClientFactory,
        _pairExchangeFn = pairExchangeFn ?? _defaultPairExchange,
-       _otaUpdater = otaUpdater ?? MethodChannelOtaUpdater();
+       _otaUpdater = otaUpdater ?? MethodChannelOtaUpdater(),
+       _pushService = pushService ?? FirebasePushService(),
+       _ownsPushService = pushService == null;
 
   static HubClient _defaultClientFactory(String baseUrl, String token) =>
       HubClient(baseUrl: baseUrl, token: token);
@@ -106,10 +110,16 @@ class FleetStore extends ChangeNotifier {
   final HubClientFactory _clientFactory;
   final PairExchangeFn _pairExchangeFn;
   final OtaUpdater _otaUpdater;
+  final PushService _pushService;
+  final bool _ownsPushService;
   final bool enableSse;
 
   HubClient? _client;
   StreamSubscription<String>? _sseSub;
+  StreamSubscription<String>? _pushTokenSub;
+  StreamSubscription<PushNotificationTarget>? _pushTapSub;
+  String? _lastSyncedPushToken;
+  PushNotificationTarget? _pendingNotificationTap;
   DateTime? _lastUpdateCheckAt;
   int? _dismissedUpdateBuild;
 
@@ -153,6 +163,14 @@ class FleetStore extends ChangeNotifier {
   bool get updateBusy => _updateBusy;
   int? get updateProgress => _updateProgress;
   String? get updateMessage => _updateMessage;
+  PushNotificationTarget? get pendingNotificationTap =>
+      _pendingNotificationTap;
+
+  PushNotificationTarget? consumePendingNotificationTap() {
+    final target = _pendingNotificationTap;
+    _pendingNotificationTap = null;
+    return target;
+  }
 
   void setThemeMode(ThemeMode mode) {
     if (_themeMode == mode) return;
@@ -171,12 +189,14 @@ class FleetStore extends ChangeNotifier {
     _loading = true;
     notifyListeners();
     try {
+      await _initPush();
       final saved = await _storage.load();
       if (saved != null) {
         _attachConfig(saved);
         await refresh(bypassEtag: true, silent: true);
         unawaited(refreshRepos());
         unawaited(checkForUpdate());
+        unawaited(syncPushToken());
         _startSse();
       }
     } catch (e) {
@@ -265,6 +285,7 @@ class FleetStore extends ChangeNotifier {
       await refresh(bypassEtag: true, silent: true);
       unawaited(refreshRepos());
       unawaited(checkForUpdate(force: true));
+      unawaited(syncPushToken(force: true));
       _startSse();
     } catch (e) {
       _error = _formatError(e);
@@ -333,6 +354,8 @@ class FleetStore extends ChangeNotifier {
     _updateMessage = null;
     _dismissedUpdateBuild = null;
     _lastUpdateCheckAt = null;
+    _lastSyncedPushToken = null;
+    _pendingNotificationTap = null;
     await _storage.clear();
     notifyListeners();
   }
@@ -380,6 +403,46 @@ class FleetStore extends ChangeNotifier {
     _startSse();
     unawaited(refresh(silent: true));
     unawaited(checkForUpdate());
+    unawaited(syncPushToken());
+  }
+
+  Future<void> _initPush() async {
+    try {
+      await _pushService.initialize();
+      _pushTokenSub ??= _pushService.onTokenRefresh.listen((token) {
+        unawaited(syncPushToken(explicitToken: token, force: true));
+      });
+      _pushTapSub ??= _pushService.onNotificationTap.listen((target) {
+        _pendingNotificationTap = target;
+        if (isConnected) {
+          unawaited(refresh(silent: true));
+        }
+        notifyListeners();
+      });
+    } catch (_) {
+      // Never block app startup if push initialization fails.
+    }
+  }
+
+  /// Registers or refreshes the device's FCM token on the Hub (paired mode only).
+  Future<void> syncPushToken({
+    String? explicitToken,
+    bool force = false,
+  }) async {
+    final client = _client;
+    final cfg = _config;
+    if (client == null || cfg == null || cfg.authMode != AuthMode.paired) {
+      return;
+    }
+    try {
+      final token = explicitToken ?? await _pushService.getToken();
+      if (token == null || token.isEmpty) return;
+      if (!force && token == _lastSyncedPushToken) return;
+      await client.updateDevice(pushToken: token);
+      _lastSyncedPushToken = token;
+    } catch (_) {
+      // Non-fatal; will retry on next resume or token refresh.
+    }
   }
 
   /// Checks Hub `/api/mobile/release` and compares build numbers against the
@@ -695,6 +758,62 @@ class FleetStore extends ChangeNotifier {
     );
   }
 
+  Future<EpicDetail> fetchEpicDetail(
+    String slug,
+    String epicId, {
+    String? machineId,
+  }) {
+    final client = _client;
+    if (client == null) {
+      return Future.error(
+        const HubApiException(
+          statusCode: 0,
+          error: 'not_connected',
+          message: 'Not connected to Hub',
+        ),
+      );
+    }
+    return client.fetchEpicDetail(slug, epicId, machineId: machineId);
+  }
+
+  Future<ArtifactContent> fetchEpicArtifact(
+    String slug,
+    String epicId,
+    int index, {
+    String? machineId,
+  }) {
+    final client = _client;
+    if (client == null) {
+      return Future.error(
+        const HubApiException(
+          statusCode: 0,
+          error: 'not_connected',
+          message: 'Not connected to Hub',
+        ),
+      );
+    }
+    return client.fetchEpicArtifact(
+      slug,
+      epicId,
+      index,
+      machineId: machineId,
+    );
+  }
+
+  Future<void> setEpicAutopilot(
+    String slug,
+    String epicId, {
+    required bool autopilot,
+    String? machineId,
+  }) => _runAction(
+    (c) => c.setEpicAutopilot(
+      slug,
+      epicId,
+      autopilot: autopilot,
+      machineId: machineId,
+    ),
+  );
+
   Future<ArtifactContent> fetchItemDetail(
     String itemId, {
     String? machineId,
@@ -874,6 +993,11 @@ class FleetStore extends ChangeNotifier {
 
   @override
   void dispose() {
+    _pushTokenSub?.cancel();
+    _pushTapSub?.cancel();
+    if (_ownsPushService) {
+      _pushService.dispose();
+    }
     _disposeClient();
     super.dispose();
   }

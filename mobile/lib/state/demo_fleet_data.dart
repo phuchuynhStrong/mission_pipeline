@@ -154,8 +154,45 @@ class DemoFleetHub {
           'id': 'e-cloud-hub',
           'ticket': 'EPIC-42',
           'title': 'Cloud Fleet Hub & Companion Mobile App',
+          'status': 'building',
           'stage': 'build',
-          'missions': ['m-auth-15469', 'm-ui-polish', 'm-sse-etag'],
+          'updated': minAgo(6),
+          'terminal': false,
+          'autopilot': true,
+          'merged': 1,
+          'waits': 1,
+          'children': [
+            {
+              'id': 'm-sse-etag',
+              'ticket': 'WBS-15442',
+              'title': 'SSE state push with ETag 304 caching',
+              'stage': 'done',
+              'merged': true,
+              'waits_for': [],
+              'waiting': false,
+              'terminal': true,
+            },
+            {
+              'id': 'm-auth-15469',
+              'ticket': 'WBS-15469',
+              'title': 'Per-device OAuth token rotation & revocation middleware',
+              'stage': 'review',
+              'merged': false,
+              'waits_for': ['m-sse-etag'],
+              'waiting': true,
+              'terminal': false,
+            },
+            {
+              'id': 'm-ui-polish',
+              'ticket': 'FLT-204',
+              'title': 'Companion mobile responsive epic viewer',
+              'stage': 'queue',
+              'merged': false,
+              'waits_for': ['m-auth-15469'],
+              'waiting': false,
+              'terminal': false,
+            },
+          ],
           'machine_id': 'mac-studio-01',
           'machine_name': 'Mac Studio M3 Ultra',
           'machine_status': 'online',
@@ -682,6 +719,81 @@ class DemoFleetHub {
             'repos': [
               {'name': 'mission_pipeline', 'path': '/Users/phuc/repos/mission_pipeline'},
               {'name': 'fleet-mobile', 'path': '/Users/phuc/repos/fleet-mobile'},
+            ],
+          }),
+          200,
+          headers: jsonHeaders,
+        );
+      }
+      if (path.startsWith('/api/epics/') && path.endsWith('/autopilot')) {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        final epics = stateJson['epics'] as List?;
+        if (epics != null) {
+          for (final raw in epics) {
+            if (raw is Map) {
+              raw['autopilot'] = body['autopilot'] == true;
+            }
+          }
+        }
+        return http.Response(
+          jsonEncode({'ok': true, 'autopilot': body['autopilot'] == true}),
+          200,
+          headers: jsonHeaders,
+        );
+      }
+      if (path.startsWith('/api/epics/') && path.endsWith('/artifact')) {
+        final idx = req.url.queryParameters['idx'];
+        if (idx == '0') {
+          return http.Response(
+            '<html><body style="font-family:-apple-system,sans-serif;padding:16px"><h2>Epic Build Order</h2><p>Wave 1: WBS-15442 → Wave 2: WBS-15469 → Wave 3: FLT-204</p></body></html>',
+            200,
+            headers: {'content-type': 'text/html; charset=utf-8'},
+          );
+        }
+        return http.Response(
+          '{"m-auth-15469":{"waits_for":["m-sse-etag"],"why":"Needs ETag state sync"},"m-ui-polish":{"waits_for":["m-auth-15469"],"why":"Uses device auth token"}}',
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      if (path.startsWith('/api/epics/')) {
+        final epics = (stateJson['epics'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
+        final epic = epics.isNotEmpty ? epics.first : <String, dynamic>{};
+        return http.Response(
+          jsonEncode({
+            'epic': epic,
+            'events': [
+              {'at': '16:10', 'text': 'Epic EPIC-42 created with 3 child missions'},
+              {'at': '16:28', 'text': 'Build order resolved into 3 waves'},
+              {'at': '16:52', 'text': 'WBS-15442 merged (1/3 merged)'},
+            ],
+            'order': {
+              'ready': true,
+              'waits': [
+                {'from': 'm-auth-15469', 'to': 'm-sse-etag', 'why': 'Needs ETag state sync'},
+                {'from': 'm-ui-polish', 'to': 'm-auth-15469', 'why': 'Uses device auth token'},
+              ],
+            },
+            'waves': {
+              'm-sse-etag': 1,
+              'm-auth-15469': 2,
+              'm-ui-polish': 3,
+            },
+            'artifacts': [
+              {
+                'label': 'order page',
+                'kind': 'path',
+                'value': '/files/mission_pipeline/e-cloud-hub/order.html',
+                'previewable': true,
+                'format': 'html',
+              },
+              {
+                'label': 'order data',
+                'kind': 'path',
+                'value': '/files/mission_pipeline/e-cloud-hub/order.json',
+                'previewable': true,
+                'format': 'text',
+              },
             ],
           }),
           200,

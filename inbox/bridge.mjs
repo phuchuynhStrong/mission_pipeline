@@ -147,7 +147,7 @@ export async function collectSnapshot(home) {
     }
     for (const e of entries) {
       if (e.name.startsWith('.') || e.name.endsWith('.lock') || e.name.includes('.tmp-')) continue;
-      if (e.name === 'inbox-token' || e.name === 'bridge-token' || e.name === 'bridge-config.json') continue;
+      if (e.name === 'inbox-token' || e.name === 'bridge-token' || e.name === 'bridge-config.json' || e.name === 'ota-config.json') continue;
       const rel = prefix ? prefix + '/' + e.name : e.name;
       const full = path.join(dir, e.name);
       if (e.isDirectory()) {

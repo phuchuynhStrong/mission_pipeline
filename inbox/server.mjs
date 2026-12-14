@@ -38,13 +38,21 @@ import { isPushConfigured, dispatchFleetNotifications } from './lib/push.mjs';
 import { createRateLimiter } from './lib/ratelimit.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const INDEX_HTML = path.join(HERE, 'public', 'index.html');
+const PUBLIC_DIR = path.join(HERE, 'public');
+const INDEX_HTML = path.join(PUBLIC_DIR, 'index.html');
+const STATIC_ASSETS = {
+  '/icon.svg': { file: 'icon.svg', contentType: 'image/svg+xml; charset=utf-8' },
+  '/icon-192.png': { file: 'icon-192.png', contentType: 'image/png' },
+  '/icon-512.png': { file: 'icon-512.png', contentType: 'image/png' },
+  '/apple-touch-icon.png': { file: 'apple-touch-icon.png', contentType: 'image/png' },
+};
 const MAX_BODY = 64 * 1024;
 const MAX_SYNC_BODY = 4 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_TEXT_ARTIFACT_BYTES = 5 * 1024 * 1024;
 const STUCK_SENDING_MS = 60_000;
 const DEBOUNCE_MS = 300;
+const DEFAULT_SSE_KEEPALIVE_MS = 25_000;
 const DEFAULT_PORT = 47380;
 const IMAGE_MIME = {
   '.png': 'image/png',
@@ -279,7 +287,8 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
   senderHandle = process.env.ORCA_TERMINAL_HANDLE, autoResolveSender = process.env.INBOX_AUTOSTART === '1', evals = evalsDir(),
   trustProxy = process.env.TRUST_PROXY === '1',
   pushSendFn = null, pushConfig = null,
-  rateLimitMaxAttempts = 10, rateLimitWindowMs = 5 * 60 * 1000 } = {}) {
+  rateLimitMaxAttempts = 10, rateLimitWindowMs = 5 * 60 * 1000,
+  sseKeepaliveMs = DEFAULT_SSE_KEEPALIVE_MS } = {}) {
   const isHub = mode === 'hub';
   const hasSender = !isHub && typeof senderHandle === 'string' && senderHandle.trim() !== '';
   home = path.resolve(home);
@@ -415,6 +424,14 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
 
   // --- SSE: debounced change fan-out to connected dashboards.
   const clients = new Set();
+  const sseStreams = new Set();
+  const sseKeepaliveTimer = sseKeepaliveMs > 0 ? setInterval(() => {
+    for (const res of sseStreams) {
+      if (res.writableEnded || res.destroyed) { sseStreams.delete(res); continue; }
+      try { res.write(': ping\n\n'); } catch { sseStreams.delete(res); }
+    }
+  }, sseKeepaliveMs) : null;
+  if (sseKeepaliveTimer && typeof sseKeepaliveTimer.unref === 'function') sseKeepaliveTimer.unref();
   let debounce = null;
   const fire = () => {
     debounce = null;
@@ -769,10 +786,15 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
       'content-type': 'text/event-stream; charset=utf-8',
       'cache-control': 'no-store',
       connection: 'keep-alive',
+      'x-accel-buffering': 'no',
     });
     res.write(': connected\n\n');
     clients.add(res);
-    req.on('close', () => clients.delete(res));
+    sseStreams.add(res);
+    req.on('close', () => {
+      clients.delete(res);
+      sseStreams.delete(res);
+    });
   }
 
   async function route(req, res) {
@@ -801,10 +823,15 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
             'content-type': 'text/event-stream; charset=utf-8',
             'cache-control': 'no-store',
             connection: 'keep-alive',
+            'x-accel-buffering': 'no',
           });
           res.write(': connected\n\n');
+          sseStreams.add(res);
           const detach = relay.attachStream(mid, res);
-          req.on('close', detach);
+          req.on('close', () => {
+            sseStreams.delete(res);
+            detach();
+          });
           return;
         }
         if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
@@ -838,6 +865,48 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
         if (err?.code === 'NOT_FOUND') return sendJson(res, 404, { error: String(err.message) });
         throw err;
       }
+    }
+
+    if (method === 'GET' && p === '/manifest.webmanifest') {
+      const qTok = url.searchParams.get('t');
+      const hasValidTok = Boolean(qTok && tokenEquals(qTok, token));
+      const manifest = {
+        name: 'Factory Mission Control',
+        short_name: 'Factory',
+        description: 'Mission Pipeline control plane for Orca',
+        start_url: hasValidTok ? `/?t=${encodeURIComponent(qTok)}` : '/',
+        scope: '/',
+        display: 'standalone',
+        background_color: '#090b10',
+        theme_color: '#4f46e5',
+        icons: [
+          { src: '/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any maskable' },
+          { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
+          { src: '/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
+        ],
+      };
+      res.writeHead(200, {
+        'content-type': 'application/manifest+json; charset=utf-8',
+        'cache-control': hasValidTok ? 'no-store' : 'public, max-age=3600',
+        'referrer-policy': 'no-referrer',
+      });
+      return res.end(JSON.stringify(manifest, null, 2));
+    }
+
+    if (method === 'GET' && Object.prototype.hasOwnProperty.call(STATIC_ASSETS, p)) {
+      const asset = STATIC_ASSETS[p];
+      let bytes;
+      try {
+        bytes = await fsp.readFile(path.join(PUBLIC_DIR, asset.file));
+      } catch {
+        return sendJson(res, 404, { error: 'not_found' });
+      }
+      res.writeHead(200, {
+        'content-type': asset.contentType,
+        'cache-control': 'public, max-age=86400',
+        'referrer-policy': 'no-referrer',
+      });
+      return res.end(bytes);
     }
 
     if (method === 'GET' && p === '/') {
@@ -1748,13 +1817,16 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
     if (watcher) watcher.close();
     if (debounce) clearTimeout(debounce);
     if (pushInterval) clearInterval(pushInterval);
+    if (sseKeepaliveTimer) clearInterval(sseKeepaliveTimer);
   });
   const origClose = server.close.bind(server);
   server.close = (cb) => {
     for (const res of clients) res.end();
     clients.clear();
+    sseStreams.clear();
     if (relay) relay.closeAll();
     if (pushInterval) clearInterval(pushInterval);
+    if (sseKeepaliveTimer) clearInterval(sseKeepaliveTimer);
     return origClose(cb);
   };
 

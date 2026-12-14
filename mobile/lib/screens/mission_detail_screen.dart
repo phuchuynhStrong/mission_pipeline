@@ -9,6 +9,7 @@ import '../widgets/lane_timeline.dart';
 import '../widgets/linear_primitives.dart';
 import '../widgets/status_badges.dart';
 import 'artifact_viewer_screen.dart';
+import 'epic_detail_screen.dart';
 
 /// Linear-style Mission Detail view — calm typographic hero, whisper-thin
 /// stage progress, CustomPainter lane timeline above the fold, Artifacts,
@@ -111,6 +112,31 @@ class _MissionDetailScreenState extends State<MissionDetailScreen> {
         );
       }
     }
+  }
+
+  void _openParentEpic(MissionSummary mission) {
+    final epicId = mission.epic;
+    if (epicId == null || epicId.isEmpty) return;
+    final matching = widget.store.state.epics.where(
+      (e) => e.repoSlug == mission.repoSlug && e.id == epicId,
+    );
+    final summary = matching.isNotEmpty
+        ? matching.first
+        : EpicSummary(
+            repoSlug: mission.repoSlug,
+            id: epicId,
+            machineId: mission.machineId,
+            machineName: mission.machineName,
+            machineStatus: mission.machineStatus,
+          );
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => EpicDetailScreen(
+          store: widget.store,
+          summary: summary,
+        ),
+      ),
+    );
   }
 
   void _openArtifact(MissionSummary mission, ArtifactRef artifact) {
@@ -555,6 +581,31 @@ class _MissionDetailScreenState extends State<MissionDetailScreen> {
                                   ),
                                 ),
                               ],
+                            ),
+                          if (mission.epic != null && mission.epic!.isNotEmpty)
+                            GestureDetector(
+                              key: const Key('mission_parent_epic_link'),
+                              onTap: () => _openParentEpic(mission),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.layers_rounded,
+                                    size: 13,
+                                    color: p.signalViolet,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    'Epic ${mission.epic}',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontFamily: FleetTheme.monoFont,
+                                      fontWeight: FontWeight.w500,
+                                      color: p.signalViolet,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                         ],
                       ),

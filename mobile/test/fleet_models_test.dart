@@ -396,4 +396,81 @@ void main() {
       expect(item.structuredOptions[1].hasImage, isTrue);
     });
   });
+
+  group('EpicDetail.fromJson', () {
+    test('parses children, merged progress, waves, order waits, and artifacts', () {
+      final detail = EpicDetail.fromJson({
+        'epic': {
+          'repo_slug': 'mission_pipeline',
+          'id': 'ep-1',
+          'ticket': 'EPIC-42',
+          'title': 'Cloud Fleet Hub',
+          'status': 'building',
+          'merged': 1,
+          'waits': 1,
+          'autopilot': true,
+          'terminal': false,
+          'children': [
+            {
+              'id': 'm1',
+              'ticket': 'WBS-101',
+              'title': 'Base sync',
+              'stage': 'done',
+              'merged': true,
+              'waits_for': [],
+              'waiting': false,
+              'terminal': true,
+            },
+            {
+              'id': 'm2',
+              'ticket': 'WBS-102',
+              'title': 'Auth layer',
+              'stage': 'queue',
+              'merged': false,
+              'waits_for': ['m1'],
+              'waiting': false,
+              'terminal': false,
+            },
+          ],
+          'machine_id': 'mac-1',
+          'machine_name': 'Mac Studio',
+        },
+        'events': [
+          {'at': '16:10', 'text': 'Epic created'},
+        ],
+        'order': {
+          'ready': true,
+          'waits': [
+            {'from': 'm2', 'to': 'm1', 'why': 'Needs base sync'},
+          ],
+        },
+        'waves': {'m1': 1, 'm2': 2},
+        'artifacts': [
+          {
+            'label': 'order page',
+            'kind': 'path',
+            'value': '/files/mission_pipeline/ep-1/order.html',
+            'previewable': true,
+            'format': 'html',
+          },
+        ],
+      });
+
+      expect(detail.epic.id, 'ep-1');
+      expect(detail.epic.ticket, 'EPIC-42');
+      expect(detail.epic.totalChildren, 2);
+      expect(detail.epic.merged, 1);
+      expect(detail.epic.waits, 1);
+      expect(detail.epic.autopilot, isTrue);
+      expect(detail.epic.progressRatio, 0.5);
+      expect(detail.epic.children, hasLength(2));
+      expect(detail.epic.children.last.waitsFor, ['m1']);
+      expect(detail.order.ready, isTrue);
+      expect(detail.order.waits.single.why, 'Needs base sync');
+      expect(detail.waves['m1'], 1);
+      expect(detail.waves['m2'], 2);
+      expect(detail.artifacts.single.isHtml, isTrue);
+      expect(detail.events.single.text, 'Epic created');
+    });
+  });
 }
