@@ -13,6 +13,9 @@ const STUCK_SENDING_MS = 60_000; // a "sending" item older than this is closable
 const LOCK_WAIT_MS = 2_000;
 const LOCK_POLL_MS = 20;
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
+export const MAX_SNAPSHOT_BYTES = 5 * 1024 * 1024;
+const MAX_ANNOTATIONS = 200;
+const MAX_ANNOTATION_TEXT = 4000;
 
 function pipelineHome() {
   return process.env.PIPELINE_HOME || path.join(os.homedir(), '.claude', 'pipeline');
@@ -62,6 +65,102 @@ async function writeAtomic(file, obj) {
     await fsp.rm(tmp, { force: true });
     throw err;
   }
+}
+
+async function writeAtomicBytes(file, buf) {
+  const dir = path.dirname(file);
+  await fsp.mkdir(dir, { recursive: true });
+  const tmp = file + '.tmp-' + process.pid + '-' + crypto.randomBytes(4).toString('hex');
+  try {
+    await fsp.writeFile(tmp, buf, { flag: 'wx' });
+    await fsp.rename(tmp, file);
+  } catch (err) {
+    await fsp.rm(tmp, { force: true });
+    throw err;
+  }
+}
+
+async function captureDetailSnapshot(id, detailPath, capturedAt) {
+  if (typeof detailPath !== 'string' || !detailPath.trim()) return null;
+  try {
+    const st = await fsp.stat(detailPath);
+    if (!st.isFile() || st.size > MAX_SNAPSHOT_BYTES) return null;
+    const data = await fsp.readFile(detailPath);
+    if (data.length > MAX_SNAPSHOT_BYTES) return null;
+    const sha256 = crypto.createHash('sha256').update(data).digest('hex');
+    const file = id + '.snapshot';
+    await writeAtomicBytes(path.join(itemsDir(), file), data);
+    return { sha256, size: data.length, file, captured_at: capturedAt };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Normalize escalation options: preserves plain strings and structured objects
+ * `{ label, image_path?, caption? }` for 100% backwards compatibility with string[].
+ */
+export function normalizeOptions(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const entry of raw) {
+    if (typeof entry === 'string') {
+      out.push(entry);
+    } else if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+      const label = typeof entry.label === 'string' ? entry.label.trim() : '';
+      if (!label) continue;
+      const opt = { label };
+      if (typeof entry.image_path === 'string' && entry.image_path.trim()) {
+        opt.image_path = entry.image_path.trim();
+      }
+      if (typeof entry.caption === 'string' && entry.caption.trim()) {
+        opt.caption = entry.caption.trim();
+      }
+      out.push(opt);
+    } else if (entry !== null && entry !== undefined) {
+      out.push(String(entry));
+    }
+  }
+  return out;
+}
+
+/**
+ * Normalize draft annotations attached to an answer or discuss message.
+ * Supports line-anchored comments and screenshot image_pin comments.
+ */
+export function normalizeAnnotations(raw) {
+  if (!Array.isArray(raw) || raw.length === 0) return [];
+  const out = [];
+  for (const a of raw) {
+    if (out.length >= MAX_ANNOTATIONS) break;
+    if (!a || typeof a !== 'object' || Array.isArray(a)) continue;
+    const comment = typeof a.comment === 'string' ? a.comment.trim().slice(0, MAX_ANNOTATION_TEXT) : '';
+    if (!comment) continue;
+    const kind = a.kind === 'image_pin' ? 'image_pin' : 'line';
+    const file = typeof a.file === 'string' && a.file.trim() ? a.file.trim().slice(0, 500) : null;
+    const version = a.version === 'sent' ? 'sent' : a.version === 'current' ? 'current' : null;
+    if (kind === 'image_pin') {
+      const x = Number(a.x_pct);
+      const y = Number(a.y_pct);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      const x_pct = Math.round(Math.min(100, Math.max(0, x)) * 10) / 10;
+      const y_pct = Math.round(Math.min(100, Math.max(0, y)) * 10) / 10;
+      const pin = Number.isInteger(a.pin) && a.pin > 0 ? a.pin : out.filter((i) => i.kind === 'image_pin').length + 1;
+      const entry = { kind: 'image_pin', file, x_pct, y_pct, pin, comment };
+      if (version) entry.version = version;
+      out.push(entry);
+    } else {
+      const ls = Number(a.line_start);
+      const le = a.line_end !== undefined && a.line_end !== null ? Number(a.line_end) : ls;
+      const line_start = Number.isInteger(ls) && ls > 0 ? ls : null;
+      const line_end = Number.isInteger(le) && le > 0 ? (line_start && le < line_start ? line_start : le) : line_start;
+      const quote = typeof a.quote === 'string' && a.quote.trim() ? a.quote.trim().slice(0, 1000) : null;
+      const entry = { kind: 'line', file, line_start, line_end, quote, comment };
+      if (version) entry.version = version;
+      out.push(entry);
+    }
+  }
+  return out;
 }
 
 async function readItem(id, dir = itemsDir()) {
@@ -173,6 +272,9 @@ export async function createItem(fields = {}) {
   const at = isoNow(now);
   for (;;) {
     const id = compactStamp(now) + '-' + safePart(m.id) + '-' + fields.station + '-' + crypto.randomBytes(2).toString('hex');
+    if (fs.existsSync(itemPath(id))) continue; // 4-hex clash in the same second: pick again
+    const detail_path = fields.detail_path ?? null;
+    const detail_snapshot = detail_path ? await captureDetailSnapshot(id, detail_path, at) : null;
     const item = {
       id,
       created: at,
@@ -180,16 +282,16 @@ export async function createItem(fields = {}) {
       station: fields.station,
       mission: { repo_slug: m.repo_slug, id: m.id, ticket: m.ticket ?? null, title: m.title ?? '' },
       question: fields.question,
-      options: Array.isArray(fields.options) ? fields.options.map(String) : [],
+      options: normalizeOptions(fields.options),
       recommendation: fields.recommendation ?? null,
-      detail_path: fields.detail_path ?? null,
+      detail_path,
       route,
       status: 'open',
       answer: null,
       delivery: null,
       closed_reason: null,
     };
-    if (fs.existsSync(itemPath(id))) continue; // 4-hex clash in the same second: pick again
+    if (detail_snapshot) item.detail_snapshot = detail_snapshot;
     await writeAtomic(itemPath(id), item);
     return item;
   }
@@ -224,15 +326,16 @@ export async function getItem(id) {
   return readItem(id);
 }
 
-export async function claimAnswer(id, text) {
+export async function claimAnswer(id, text, { annotations } = {}) {
   if (!validId(id) || !fs.existsSync(itemPath(id))) return { ok: false, reason: 'not_found' };
+  const normAnn = normalizeAnnotations(annotations);
   const res = await withLock(id, async () => {
     const item = await readItem(id);
     if (!item) return { ok: false, reason: 'not_found' };
     if (!CLAIMABLE.has(item.status)) return { ok: false, reason: 'not_claimable' };
     const at = isoNow();
     item.status = 'sending';
-    item.answer = { text: String(text), at };
+    item.answer = normAnn.length ? { text: String(text), at, annotations: normAnn } : { text: String(text), at };
     item.updated = at;
     await writeAtomic(itemPath(id), item);
     return { ok: true, item };
@@ -265,14 +368,16 @@ export async function recordDelivery(id, { ok, message_id = null, error = null }
 }
 
 /** Append a user follow-up message to an open item's thread without closing the stop. */
-export async function appendDiscuss(id, text) {
+export async function appendDiscuss(id, text, { annotations } = {}) {
   if (!validId(id) || !fs.existsSync(itemPath(id))) return { ok: false, reason: 'not_found' };
+  const normAnn = normalizeAnnotations(annotations);
   const res = await withLock(id, async () => {
     const item = await readItem(id);
     if (!item) return { ok: false, reason: 'not_found' };
     if (!CLAIMABLE.has(item.status)) return { ok: false, reason: 'not_discussable', item };
     const at = isoNow();
     const msg = { id: 'msg-' + crypto.randomBytes(3).toString('hex'), role: 'user', text: String(text), at, status: 'sending', error: null };
+    if (normAnn.length) msg.annotations = normAnn;
     if (!Array.isArray(item.thread)) item.thread = [];
     item.thread.push(msg);
     item.discussing = true;

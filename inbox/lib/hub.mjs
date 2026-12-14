@@ -602,6 +602,7 @@ export async function findMachineForNotice(hubHome, noticeId, { now = Date.now, 
 export function createCommandRelay(hubHome, { now = Date.now, offlineAfterMs = DEFAULT_OFFLINE_AFTER_MS } = {}) {
   const streams = new Map(); // machineId -> Set<http.ServerResponse>
   const waiters = new Map(); // commandId -> { resolve, timer }
+  const ephemeralResults = new Map(); // commandId -> { result, timer } for large fetch_file payloads
   const locks = new Map(); // machineId -> Promise chain
 
   function withMachineLock(machineId, fn) {
@@ -707,17 +708,34 @@ export function createCommandRelay(hubHome, { now = Date.now, offlineAfterMs = D
       if (!c) return null;
       c.status = ok ? 'succeeded' : 'failed';
       c.completed_at = new Date(now()).toISOString();
-      c.result = result;
+      // Keep commands.json compact: don't persist multi-MB fetch_file bodies on disk;
+      // the full result is handed directly to the in-memory waiter (or ephemeral cache).
+      if (c.type === 'fetch_file' && ok && result && typeof result.content === 'string') {
+        c.result = {
+          html: result.html === true,
+          filename: result.filename ?? null,
+          bytes: Buffer.byteLength(result.content, 'utf8'),
+        };
+      } else {
+        c.result = result;
+      }
       c.error = ok ? null : (typeof error === 'string' && error ? error : 'command failed');
       await writeCommands(machineId, cmds);
       return c;
     });
     if (!updated) throw Object.assign(new Error('command not found'), { code: 'NOT_FOUND' });
+    const fullCommand = updated.type === 'fetch_file' && ok && result && typeof result.content === 'string'
+      ? { ...updated, result }
+      : updated;
     const w = waiters.get(commandId);
     if (w) {
       clearTimeout(w.timer);
       waiters.delete(commandId);
-      w.resolve({ settled: true, command: updated });
+      w.resolve({ settled: true, command: fullCommand });
+    } else if (fullCommand !== updated) {
+      const timer = setTimeout(() => { ephemeralResults.delete(commandId); }, 60_000);
+      if (typeof timer.unref === 'function') timer.unref();
+      ephemeralResults.set(commandId, { result, timer });
     }
     return updated;
   }
@@ -740,6 +758,12 @@ export function createCommandRelay(hubHome, { now = Date.now, offlineAfterMs = D
     // Check if already completed synchronously (unlikely, but safe)
     const existing = (await readCommands(cmd.machine_id)).find((x) => x.id === cmd.id);
     if (existing && (existing.status === 'succeeded' || existing.status === 'failed')) {
+      const eph = ephemeralResults.get(cmd.id);
+      if (eph) {
+        clearTimeout(eph.timer);
+        ephemeralResults.delete(cmd.id);
+        return { settled: true, command: { ...existing, result: eph.result } };
+      }
       return { settled: true, command: existing };
     }
     const res = await waitFor(cmd.id, timeoutMs);
@@ -785,6 +809,10 @@ export function createCommandRelay(hubHome, { now = Date.now, offlineAfterMs = D
       w.resolve({ settled: false, command: null });
     }
     waiters.clear();
+    for (const eph of ephemeralResults.values()) {
+      clearTimeout(eph.timer);
+    }
+    ephemeralResults.clear();
   }
 
   return { enqueue, enqueueAndWait, claimPending, ack, attachStream, listCommands, closeAll };

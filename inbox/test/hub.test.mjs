@@ -699,8 +699,11 @@ test('Phase 5 E2E: remote artifact & detail preview via Bridge, strict CSP, forb
     await fsp.mkdir(filesDir, { recursive: true });
     const planPath = path.join(filesDir, 'plan.html');
     const specPath = path.join(filesDir, 'spec.md');
+    const largePath = path.join(filesDir, 'owner-page.html');
+    const largeHtml = '<!doctype html><html><body>' + '<p>Risk gate details</p>\n'.repeat(4000) + '</body></html>';
     await fsp.writeFile(planPath, '<h1>Plan 70</h1>', 'utf8');
     await fsp.writeFile(specPath, '# Spec 70\nDetails here.', 'utf8');
+    await fsp.writeFile(largePath, largeHtml, 'utf8');
 
     const m70 = {
       ...sampleMission('m70', { slug: 'app', ticket: 'WBS-70', title: 'Previewable mission', stage: 'plan' }),
@@ -716,6 +719,11 @@ test('Phase 5 E2E: remote artifact & detail preview via Bridge, strict CSP, forb
     await fsp.writeFile(
       path.join(macHome, 'escalations', 'item-70.json'),
       JSON.stringify({ ...sampleItem('item-70', 'm70', { slug: 'app' }), detail_path: planPath }, null, 2),
+      'utf8',
+    );
+    await fsp.writeFile(
+      path.join(macHome, 'escalations', 'item-70-large.json'),
+      JSON.stringify({ ...sampleItem('item-70-large', 'm70', { slug: 'app' }), detail_path: largePath }, null, 2),
       'utf8',
     );
     await fsp.writeFile(
@@ -763,6 +771,17 @@ test('Phase 5 E2E: remote artifact & detail preview via Bridge, strict CSP, forb
     assert.equal(rDet.status, 200);
     assert.equal(rDet.headers.get('content-security-policy'), DETAIL_CSP);
     assert.equal(await rDet.text(), '<h1>Plan 70</h1>');
+
+    // 3b. Large (>64KB) remote escalation detail preview -> 200 HTML, and commands.json stays compact
+    const rLarge = await fetch(base + '/api/items/item-70-large/detail?t=' + created.token);
+    assert.equal(rLarge.status, 200);
+    assert.equal(rLarge.headers.get('content-security-policy'), DETAIL_CSP);
+    assert.equal(await rLarge.text(), largeHtml);
+    const cmdsRaw = JSON.parse(await fsp.readFile(path.join(hubHome, 'machines', 'mac-p5', '_commands.json'), 'utf8'));
+    const largeCmd = cmdsRaw.find((c) => c.type === 'fetch_file' && c.payload?.id === 'item-70-large');
+    assert.ok(largeCmd);
+    assert.equal(largeCmd.result.content, undefined);
+    assert.equal(largeCmd.result.bytes, Buffer.byteLength(largeHtml, 'utf8'));
 
     // 4. Path outside allowedMissionRoots -> 403 forbidden_path
     const rEvil = await fetch(base + '/api/items/item-evil/detail?t=' + created.token);
@@ -877,5 +896,43 @@ test('Hub Linear relay: 503 when no Mac online, relays list/search/issue via onl
     if (srv) await new Promise((r) => srv.close(r));
     await fsp.rm(hubHome, { recursive: true, force: true });
     await fsp.rm(macHome, { recursive: true, force: true });
+  }
+});
+
+test('Hub SSE command stream and dashboard events send keepalive pings', async () => {
+  const hubHome = await mkTmp('hub-ping-');
+  let srv = null;
+  try {
+    const created = await createServer({
+      home: hubHome, mode: 'hub', hubToken: 'htok-ping', bridgeToken: 'btok-ping',
+      sseKeepaliveMs: 25,
+    });
+    srv = created.server;
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+
+    const ac = new AbortController();
+    const res = await fetch(base + '/api/fleet/commands/stream?machine_id=mac-ping', {
+      headers: { authorization: 'Bearer ' + created.bridgeToken, accept: 'text/event-stream' },
+      signal: ac.signal,
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('x-accel-buffering'), 'no');
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let seen = '';
+    const deadline = Date.now() + 2000;
+    while (!seen.includes(': ping\n\n') && Date.now() < deadline) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      seen += decoder.decode(value, { stream: true });
+    }
+    ac.abort();
+    assert.match(seen, /: connected\n\n/);
+    assert.match(seen, /: ping\n\n/);
+  } finally {
+    if (srv) await new Promise((r) => srv.close(r));
+    await fsp.rm(hubHome, { recursive: true, force: true });
   }
 });

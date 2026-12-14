@@ -57,7 +57,7 @@ else kept as a string. `key+=value` appends to a list; `dispatches+=` and
 `attention` is the board's switch button: set `attention.terminal=<handle>
 attention.reason="<one line>"` when a mission waits on the user; `attention=null` clears it.
 """
-import fcntl, json, os, sys, argparse, datetime, tempfile, secrets, time
+import fcntl, json, os, sys, argparse, datetime, tempfile, secrets, time, hashlib, socket, subprocess, shutil
 
 ROOT = os.environ.get("PIPELINE_HOME") or os.path.join(os.path.expanduser("~"), ".claude", "pipeline")
 STAGES = ["read", "validate", "scope", "spec", "plan", "queue", "preflight", "worktree", "recheck", "build", "review", "verify",
@@ -703,6 +703,145 @@ CLOSABLE = ("open", "delivery_failed")
 PENDING = ("open", "sending", "delivery_failed")  # escalate reuses (open, no answer) or replaces these
 SENDING_STALE_S = 60  # escalate-close also closes a "sending" item not updated for this long
 LOCK_STALE_S = 30  # same rule as inbox/lib/items.mjs: an older <id>.lock may be broken
+MAX_SNAPSHOT_BYTES = 5 * 1024 * 1024  # 5 MB limit for frozen escalation detail snapshots
+DEFAULT_INBOX_PORT = 47380
+
+
+def write_bytes_atomic(p, data):
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    tmp = f"{p}.tmp-{os.getpid()}-{secrets.token_hex(4)}"
+    try:
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, p)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def capture_detail_snapshot(esc_dir, iid, detail_path, captured_at):
+    """Freeze a binary-safe SHA-256 snapshot of detail_path alongside the escalation item."""
+    if not detail_path or not os.path.isfile(detail_path):
+        return None
+    try:
+        size = os.path.getsize(detail_path)
+        if size > MAX_SNAPSHOT_BYTES:
+            return None
+        with open(detail_path, "rb") as f:
+            data = f.read(MAX_SNAPSHOT_BYTES + 1)
+        if len(data) > MAX_SNAPSHOT_BYTES:
+            return None
+        sha = hashlib.sha256(data).hexdigest()
+        snap_name = f"{iid}.snapshot"
+        write_bytes_atomic(os.path.join(esc_dir, snap_name), data)
+        return {"sha256": sha, "size": len(data), "file": snap_name, "captured_at": captured_at}
+    except OSError:
+        return None
+
+
+def parse_structured_options(plain_opts, json_opts):
+    """Combine --option strings and --option-json objects/arrays into a backwards-compatible list."""
+    out = list(plain_opts or [])
+    for raw in (json_opts or []):
+        try:
+            val = json.loads(raw)
+        except ValueError as e:
+            print(f"refused: bad --option-json: {e}", file=sys.stderr)
+            sys.exit(3)
+        entries = val if isinstance(val, list) else [val]
+        for entry in entries:
+            if isinstance(entry, str):
+                if entry.strip():
+                    out.append(entry)
+            elif isinstance(entry, dict):
+                label = entry.get("label")
+                if not isinstance(label, str) or not label.strip():
+                    print("refused: --option-json object requires non-empty string 'label'", file=sys.stderr)
+                    sys.exit(3)
+                opt = {"label": label.strip()}
+                img = entry.get("image_path")
+                if isinstance(img, str) and img.strip():
+                    opt["image_path"] = os.path.abspath(img.strip())
+                cap = entry.get("caption")
+                if isinstance(cap, str) and cap.strip():
+                    opt["caption"] = cap.strip()
+                out.append(opt)
+            else:
+                print("refused: --option-json entry must be string or object", file=sys.stderr)
+                sys.exit(3)
+    return out
+
+
+def _is_temp_pipeline_home(home_path):
+    """Return True when PIPELINE_HOME points inside a temporary directory (e.g. automated tests)."""
+    try:
+        real_home = os.path.realpath(home_path)
+    except OSError:
+        real_home = os.path.abspath(home_path)
+    tmp_roots = set()
+    for base in (tempfile.gettempdir(), "/tmp", "/private/tmp", "/var/folders"):
+        if base:
+            try:
+                tmp_roots.add(os.path.realpath(base))
+            except OSError:
+                tmp_roots.add(os.path.abspath(base))
+    for root in tmp_roots:
+        if real_home == root or real_home.startswith(root + os.sep):
+            return True
+    return False
+
+
+def maybe_autostart_inbox():
+    """Best-effort, non-blocking background auto-start of inbox/server.mjs on first escalation write."""
+    try:
+        no_auto = os.environ.get("INBOX_NO_AUTOSTART", "").strip().lower()
+        if no_auto in ("1", "true", "yes"):
+            return False
+        force_auto = os.environ.get("INBOX_FORCE_AUTOSTART", "").strip().lower() in ("1", "true", "yes")
+        if not force_auto and _is_temp_pipeline_home(ROOT):
+            return False
+        port_raw = os.environ.get("INBOX_PORT") or str(DEFAULT_INBOX_PORT)
+        try:
+            port = int(port_raw)
+            if port <= 0 or port > 65535:
+                return False
+        except ValueError:
+            return False
+        # Quick probe (~200ms) to check if the local inbox server is already reachable.
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                return False
+        except OSError:
+            pass
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        server_mjs = os.path.join(repo_root, "inbox", "server.mjs")
+        if not os.path.isfile(server_mjs):
+            return False
+        node_bin = os.environ.get("INBOX_NODE_BIN") or shutil.which("node")
+        if not node_bin:
+            return False
+        os.makedirs(ROOT, exist_ok=True)
+        log_path = os.path.join(ROOT, "inbox-server.log")
+        child_env = os.environ.copy()
+        child_env["PIPELINE_HOME"] = ROOT
+        child_env["INBOX_PORT"] = str(port)
+        child_env["INBOX_AUTOSTART"] = "1"
+        with open(log_path, "ab") as log_f:
+            subprocess.Popen(
+                [node_bin, server_mjs],
+                stdin=subprocess.DEVNULL,
+                stdout=log_f,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+                close_fds=True,
+                env=child_env,
+            )
+        return True
+    except Exception:
+        return False
 
 
 def write_item(p, item):
@@ -848,21 +987,28 @@ def cmd_escalate(a):
         if not os.path.exists(os.path.join(d, f"{iid}.json")):
             break
     at = now()
+    detail_abs = os.path.abspath(a.detail) if a.detail else None
+    options = parse_structured_options(a.option, getattr(a, "option_json", None))
+    detail_snapshot = capture_detail_snapshot(d, iid, detail_abs, at) if detail_abs else None
     item = {
         "id": iid, "created": at, "updated": at,
         "station": a.station,
         "mission": {"repo_slug": a.slug, "id": a.id, "ticket": m.get("ticket") or None, "title": m.get("title") or ""},
-        "question": a.question, "options": list(a.option or []),
-        "recommendation": a.recommendation, "detail_path": os.path.abspath(a.detail) if a.detail else None,
+        "question": a.question, "options": options,
+        "recommendation": a.recommendation, "detail_path": detail_abs,
         "route": route,
         "status": "closed" if resolved_by else "open",
         "answer": {"text": getattr(a, "decision", None) or "", "at": at} if resolved_by else None,
         "delivery": None,
         "closed_reason": f"resolved by {resolved_by}" if resolved_by else None,
     }
+    if detail_snapshot:
+        item["detail_snapshot"] = detail_snapshot
     if resolved_by:
         item["resolved_by"] = resolved_by
     write_item(os.path.join(d, f"{iid}.json"), item)
+    if not resolved_by:
+        maybe_autostart_inbox()
     print(iid)
 
 
@@ -1746,7 +1892,8 @@ def main():
     fl.set_defaults(fn=cmd_file)
     es = sub.add_parser("escalate"); es.add_argument("slug"); es.add_argument("id")
     es.add_argument("--station", required=True, choices=STATIONS); es.add_argument("--question", required=True)
-    es.add_argument("--option", action="append"); es.add_argument("--recommendation"); es.add_argument("--detail")
+    es.add_argument("--option", action="append"); es.add_argument("--option-json", action="append")
+    es.add_argument("--recommendation"); es.add_argument("--detail")
     es.add_argument("--msg-id"); es.add_argument("--from-handle")
     es.add_argument("--resolved-by"); es.add_argument("--decision"); es.set_defaults(fn=cmd_escalate)
     ec = sub.add_parser("escalate-close"); ec.add_argument("slug"); ec.add_argument("id"); ec.add_argument("--reason")

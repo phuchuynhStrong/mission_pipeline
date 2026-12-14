@@ -7,9 +7,10 @@ import '../theme/fleet_theme.dart';
 import '../widgets/compact_rows.dart';
 import '../widgets/linear_primitives.dart';
 import '../widgets/status_badges.dart';
+import 'epic_detail_screen.dart';
 import 'mission_detail_screen.dart';
 
-enum _MissionStatusFilter { active, waiting, all, done }
+enum _MissionStatusFilter { active, waiting, epics, all, done }
 
 /// Compact, Active-first Missions & Queue browser — collapsible search,
 /// urgency-grouped 2-line mission rows with inline Answer chips, and
@@ -65,6 +66,8 @@ class _MissionsScreenState extends State<MissionsScreen> {
         return m.waiting;
       case _MissionStatusFilter.done:
         return m.terminal;
+      case _MissionStatusFilter.epics:
+        return false;
     }
   }
 
@@ -172,9 +175,15 @@ class _MissionsScreenState extends State<MissionsScreen> {
             .where((m) => m.terminal && !m.waiting)
             .toList(growable: false);
 
-        final epics = store.state.epics
+        final allEpics = store.state.epics;
+        final epics = allEpics
             .where(
-              (e) => _matchesQuery(e.title, e.ticket, e.repoSlug, e.stage),
+              (e) => _matchesQuery(
+                e.title,
+                e.ticket,
+                e.repoSlug,
+                e.status ?? e.stage,
+              ),
             )
             .toList(growable: false);
 
@@ -182,6 +191,14 @@ class _MissionsScreenState extends State<MissionsScreen> {
           Navigator.of(context).push(
             MaterialPageRoute<void>(
               builder: (_) => MissionDetailScreen(store: store, summary: m),
+            ),
+          );
+        }
+
+        void openEpic(EpicSummary e) {
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => EpicDetailScreen(store: store, summary: e),
             ),
           );
         }
@@ -316,6 +333,8 @@ class _MissionsScreenState extends State<MissionsScreen> {
                                   'Active ($activeCount)',
                                 _MissionStatusFilter.waiting =>
                                   'Waiting ($waitingCount)',
+                                _MissionStatusFilter.epics =>
+                                  'Epics (${allEpics.length})',
                                 _MissionStatusFilter.all =>
                                   'All (${allMissions.length})',
                                 _MissionStatusFilter.done =>
@@ -447,123 +466,139 @@ class _MissionsScreenState extends State<MissionsScreen> {
                         ),
                       ],
 
-                      // Missions — grouped by urgency
-                      if (missions.isEmpty) ...[
-                        const SizedBox(height: 18),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 18,
-                            vertical: 24,
-                          ),
-                          decoration: BoxDecoration(
-                            color: p.surface,
-                            borderRadius:
-                                BorderRadius.circular(FleetTheme.radiusMd),
-                            border: Border.all(color: p.border),
-                          ),
-                          child: Column(
-                            children: [
-                              Text(
-                                _statusFilter == _MissionStatusFilter.active
-                                    ? 'No active missions'
-                                    : 'No missions match this filter',
-                                style: TextStyle(
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w500,
-                                  color: p.textPrimary,
+                      // Missions — grouped by urgency (hidden on Epics-only tab)
+                      if (_statusFilter == _MissionStatusFilter.epics) ...[
+                        if (epics.isEmpty) ...[
+                          const SizedBox(height: 18),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 18,
+                              vertical: 24,
+                            ),
+                            decoration: BoxDecoration(
+                              color: p.surface,
+                              borderRadius:
+                                  BorderRadius.circular(FleetTheme.radiusMd),
+                              border: Border.all(color: p.border),
+                            ),
+                            child: Column(
+                              children: [
+                                Text(
+                                  'No epics match this filter',
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w500,
+                                    color: p.textPrimary,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                _statusFilter == _MissionStatusFilter.active &&
-                                        doneCount > 0
-                                    ? 'Switch to All or Done to inspect $doneCount completed runs.'
-                                    : 'Clear your search or launch a new mission.',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: p.textTertiary,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ] else ...[
-                        if (waitingMissions.isNotEmpty)
-                          buildMissionGroup(
-                            'Waiting for you',
-                            waitingMissions,
-                            wide,
-                          ),
-                        if (runningMissions.isNotEmpty)
-                          buildMissionGroup('Running', runningMissions, wide),
-                        if (completedMissions.isNotEmpty)
-                          buildMissionGroup(
-                            'Completed',
-                            completedMissions,
-                            wide,
-                          ),
-                      ],
-
-                      // Epics
-                      if (epics.isNotEmpty) ...[
-                        const SizedBox(height: 20),
-                        LinearSectionHeader(title: 'Epics', count: epics.length),
-                        LinearGroup(
-                          children: epics.map((e) {
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 13,
-                                vertical: 10,
-                              ),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    Icons.layers_outlined,
-                                    size: 15,
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Clear your search or launch a new epic.',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: 12,
                                     color: p.textTertiary,
                                   ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          e.displayTitle,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 13.5,
-                                            fontWeight: FontWeight.w500,
-                                            color: p.textPrimary,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 1),
-                                        Text(
-                                          [
-                                            e.repoSlug,
-                                            if (e.stage != null) e.stage!,
-                                            if (e.missionsCount > 0)
-                                              '${e.missionsCount} missions',
-                                            if (e.machineName != null)
-                                              e.machineName!,
-                                          ].join(' · '),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 11.5,
-                                            color: p.textTertiary,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ] else ...[
+                          const SizedBox(height: 18),
+                          LinearSectionHeader(
+                            title: 'Epics',
+                            count: epics.length,
+                          ),
+                          LinearGroup(
+                            children: epics
+                                .map(
+                                  (e) => CompactEpicRow(
+                                    epic: e,
+                                    wide: wide,
+                                    onTap: () => openEpic(e),
                                   ),
-                                ],
-                              ),
-                            );
-                          }).toList(),
-                        ),
+                                )
+                                .toList(growable: false),
+                          ),
+                        ],
+                      ] else ...[
+                        if (missions.isEmpty) ...[
+                          const SizedBox(height: 18),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 18,
+                              vertical: 24,
+                            ),
+                            decoration: BoxDecoration(
+                              color: p.surface,
+                              borderRadius:
+                                  BorderRadius.circular(FleetTheme.radiusMd),
+                              border: Border.all(color: p.border),
+                            ),
+                            child: Column(
+                              children: [
+                                Text(
+                                  _statusFilter == _MissionStatusFilter.active
+                                      ? 'No active missions'
+                                      : 'No missions match this filter',
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w500,
+                                    color: p.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  _statusFilter ==
+                                              _MissionStatusFilter.active &&
+                                          doneCount > 0
+                                      ? 'Switch to All or Done to inspect $doneCount completed runs.'
+                                      : 'Clear your search or launch a new mission.',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: p.textTertiary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ] else ...[
+                          if (waitingMissions.isNotEmpty)
+                            buildMissionGroup(
+                              'Waiting for you',
+                              waitingMissions,
+                              wide,
+                            ),
+                          if (runningMissions.isNotEmpty)
+                            buildMissionGroup('Running', runningMissions, wide),
+                          if (completedMissions.isNotEmpty)
+                            buildMissionGroup(
+                              'Completed',
+                              completedMissions,
+                              wide,
+                            ),
+                        ],
+
+                        // Epics
+                        if (epics.isNotEmpty) ...[
+                          const SizedBox(height: 20),
+                          LinearSectionHeader(
+                            title: 'Epics',
+                            count: epics.length,
+                          ),
+                          LinearGroup(
+                            children: epics
+                                .map(
+                                  (e) => CompactEpicRow(
+                                    epic: e,
+                                    wide: wide,
+                                    onTap: () => openEpic(e),
+                                  ),
+                                )
+                                .toList(growable: false),
+                          ),
+                        ],
                       ],
                     ],
                   ),

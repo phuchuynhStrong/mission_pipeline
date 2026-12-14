@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:fleet_mobile/api/hub_client.dart';
 import 'package:fleet_mobile/models/fleet_models.dart';
+import 'package:fleet_mobile/screens/epic_detail_screen.dart';
 import 'package:fleet_mobile/screens/fleet_screen.dart';
 import 'package:fleet_mobile/screens/health_screen.dart';
 import 'package:fleet_mobile/screens/home_shell.dart';
@@ -747,6 +748,143 @@ void main() {
     await tester.tap(find.byKey(const Key('ota_dismiss_btn')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('ota_update_banner')), findsNothing);
+  });
+
+  testWidgets('MissionsScreen filters Epics tab and opens EpicDetailScreen responsively on phone (320px) and desktop (1280px)', (tester) async {
+    final calls = <String>[];
+    final epicDetailPayload = {
+      'epic': {
+        'repo_slug': 'app',
+        'id': 'ep-1',
+        'ticket': 'EPIC-42',
+        'title': 'Cloud Fleet Hub & Companion Mobile App',
+        'status': 'building',
+        'merged': 1,
+        'waits': 1,
+        'autopilot': false,
+        'terminal': false,
+        'children': [
+          {
+            'id': 'm1',
+            'ticket': 'WBS-101',
+            'title': 'Add OAuth middleware',
+            'stage': 'review',
+            'merged': false,
+            'waits_for': ['m0'],
+            'waiting': true,
+            'terminal': false,
+          },
+          {
+            'id': 'm0',
+            'ticket': 'WBS-100',
+            'title': 'Base ETag sync',
+            'stage': 'done',
+            'merged': true,
+            'waits_for': [],
+            'waiting': false,
+            'terminal': true,
+          },
+        ],
+        'machine_id': 'mac-1',
+        'machine_name': 'MacBook Pro',
+      },
+      'events': [
+        {'at': '16:10', 'text': 'Build order resolved into 2 waves'},
+      ],
+      'order': {
+        'ready': true,
+        'waits': [
+          {'from': 'm1', 'to': 'm0', 'why': 'Needs ETag state sync'},
+        ],
+      },
+      'waves': {'m0': 1, 'm1': 2},
+      'artifacts': [
+        {
+          'label': 'order page',
+          'kind': 'path',
+          'value': '/files/app/ep-1/order.html',
+          'previewable': true,
+          'format': 'html',
+        },
+      ],
+    };
+
+    final mock = MockClient((req) async {
+      calls.add('${req.method} ${req.url.path}');
+      if (req.url.path == '/api/epics/app/ep-1') {
+        return http.Response(jsonEncode(epicDetailPayload), 200);
+      }
+      if (req.url.path == '/api/epics/app/ep-1/autopilot') {
+        (epicDetailPayload['epic'] as Map<String, dynamic>)['autopilot'] = true;
+        return http.Response(jsonEncode({'ok': true, 'autopilot': true}), 200);
+      }
+      if (req.url.path == '/api/state') {
+        return http.Response(jsonEncode(_sampleStateJson()), 200);
+      }
+      return http.Response(jsonEncode({'ok': true}), 200);
+    });
+
+    final stateJson = _sampleStateJson();
+    stateJson['epics'] = [epicDetailPayload['epic']];
+
+    final store = FleetStore(
+      storage: InMemoryConnectionStorage(),
+      clientFactory: (url, tok) =>
+          HubClient(baseUrl: url, token: tok, httpClient: mock),
+      enableSse: false,
+    );
+    store.seedForTest(
+      config: const ConnectionConfig(
+        hubUrl: 'https://hub.example.com',
+        token: 'tok',
+      ),
+      state: FleetState.fromJson(stateJson),
+    );
+
+    // 1. Narrow phone viewport (320x700) — verify zero overflow & Epics filter tab
+    tester.view.physicalSize = const Size(320, 700);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(_wrap(MissionsScreen(store: store)));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Epics (1)'), findsOneWidget);
+    await tester.ensureVisible(find.text('Epics (1)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Epics (1)'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('epic_card_ep-1')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('epic_card_ep-1')));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(EpicDetailScreen), findsOneWidget);
+    expect(find.text('Cloud Fleet Hub & Companion Mobile App'), findsOneWidget);
+    expect(find.text('WAVE 1 · 1 mission'), findsOneWidget);
+    expect(find.text('WAVE 2 · 1 mission'), findsOneWidget);
+    expect(find.textContaining('Needs ETag state sync'), findsOneWidget);
+    expect(find.byKey(const Key('epic_autopilot_toggle')), findsOneWidget);
+    expect(find.byKey(const Key('epic_order_page_btn')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // Toggle Autopilot
+    await tester.tap(find.byKey(const Key('epic_autopilot_toggle')));
+    await tester.pumpAndSettle();
+    expect(calls, contains('POST /api/epics/app/ep-1/autopilot'));
+
+    // 2. Wide desktop viewport (1280x900) — verify 2-column & horizontal waves
+    tester.view.physicalSize = const Size(1280, 900);
+    await tester.pumpAndSettle();
+
+    expect(find.text('WAVE 1 · 1'), findsOneWidget);
+    expect(find.text('WAVE 2 · 1'), findsOneWidget);
+    expect(find.byKey(const Key('epic_artifacts_section')), findsOneWidget);
+    expect(find.byKey(const Key('epic_activity_section')), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }
 

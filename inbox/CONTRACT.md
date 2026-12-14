@@ -108,3 +108,57 @@ A lane event is a mission event with a `lane` key:
 ## Routes (phase 2)
 - `GET /api/health` (adds `precheck_ab`; the older keys are unchanged), `GET /api/proposals` (token like other GETs).
 - `POST /api/metrics/<id>/set {field, value}` → 200 {line} | 400 | 404. `POST /api/proposals/<id>/decide {decision, note}` → 200 {proposal} | 400 | 404 | 409.
+
+## Review UX Extensions (Plannotator-inspired)
+All extensions are 100% backwards-compatible with existing item JSON files and Flutter mobile clients.
+
+### 1. Detail Snapshots & Stale-Artifact Detection
+- On `createItem()` or `scripts/state.py escalate ... --detail <path>`, when `detail_path` points to a readable regular file (`<= 5 MB`), a binary-safe frozen copy is atomically written to `<PIPELINE_HOME>/escalations/<id>.snapshot` and recorded on the item JSON as optional:
+  `detail_snapshot: { "sha256": "<64 hex>", "size": <bytes>, "file": "<id>.snapshot", "captured_at": "<ISO>" }`.
+- `GET /api/items/<id>/detail`:
+  - Query `?version=current` (default) serves the live `detail_path`; `?version=sent` serves the frozen snapshot (`404 no_snapshot` if unavailable).
+  - Query `?meta=1` returns JSON `{ detail_path, filename, kind, content_type, stale, snapshot_available, live_exists, sent_sha256, current_sha256, captured_at, version }`.
+  - Response headers on content responses: `X-Detail-Version`, `X-Detail-Stale` (`"1"`|`"0"`), `X-Detail-Snapshot-Available` (`"1"`|`"0"`), `X-Detail-Filename`, and when available `X-Detail-Current-Sha256`, `X-Detail-Sent-Sha256`, `X-Detail-Captured-At`, `X-Detail-Live-Missing`.
+  - Supports image MIME types (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.svg`) with `Content-Security-Policy: default-src 'none'; sandbox` and `X-Content-Type-Options: nosniff`.
+
+### 2. Draft Inline Annotations (Line-Anchored & Image Pins)
+- `POST /api/items/<id>/answer` and `POST /api/items/<id>/discuss` accept optional `annotations: [...]`:
+  - Line-anchored: `{ "kind": "line", "file": "...", "line_start": 12, "line_end": 15, "quote": "...", "comment": "...", "version": "sent"|"current" }`.
+  - Image pin: `{ "kind": "image_pin", "file": "...", "x_pct": 42.5, "y_pct": 68.2, "pin": 1, "comment": "...", "version": "sent"|"current" }`.
+- Persisted on `item.answer.annotations` (for answer) or `item.thread[i].annotations` (for discuss) only when non-empty.
+- Formatted into delivered message bodies via `deliver.mjs` `formatAnnotations()` in both `bodyText()` and `discussBody()`.
+
+### 3. Guided Review Artifact (`guided_review.json`, schema `guided-review/v1`)
+```json
+{
+  "schema": "guided-review/v1",
+  "title": "Optional title",
+  "summary": "Optional summary",
+  "diff_path": "optional/path/to/changes.diff",
+  "sections": [
+    {
+      "id": "sec-1",
+      "title": "1. Core changes",
+      "summary": "Why these files changed together",
+      "files": [
+        { "path": "src/foo.mjs", "hunks": ["@@ -1,4 +1,6 @@"], "note": "Optional walkthrough note" }
+      ]
+    }
+  ]
+}
+```
+- Helper: `inbox/lib/guided_review.mjs` (`parseUnifiedDiff`, `parseGuidedReview`, `verifyGuidedReviewCoverage`).
+  - `verifyGuidedReviewCoverage(review, diffText)` returns `{ total_diff_files, covered_files, uncovered_files, unknown_files, verified, sections, uncovered_diffs }` where `verified` is `true` iff `uncovered_files.length === 0 && unknown_files.length === 0`.
+- Routes (token-protected, enforcing `allowedMissionRoots`):
+  - `GET /api/items/<id>/guided-review[?version=sent|current]` → `200 { review, coverage, diff_found, diff_path, version }`.
+  - `GET /api/missions/<slug>/<id>/guided-review[?idx=<n>]` → `200 { review, coverage, diff_found, diff_path }`.
+
+### 4. Structured / Visual Options & Option Images
+- `item.options` accepts plain strings (`string[]`) AND/OR structured option objects `{ "label": "...", "image_path": "<abs path>", "caption": "..." }`.
+- `scripts/state.py escalate` supports `--option-json '<json object or array>'` alongside `--option`.
+- `GET /api/items/<id>/option-image?idx=<n>` serves option `n`'s image enforcing `allowedRoots`, image MIME allowlist (`415` otherwise), size limit (`<= 10 MB`), `nosniff`, and strict sandbox CSP.
+
+### 5. Auto-Start Inbox Server on First Escalation Write
+- `scripts/state.py escalate` probes `127.0.0.1:<INBOX_PORT or 47380>` (~200 ms timeout) after writing an open item; if unreachable, spawns `inbox/server.mjs` detached with `INBOX_AUTOSTART=1`, logging to `<PIPELINE_HOME>/inbox-server.log`.
+- Disabled when `INBOX_NO_AUTOSTART=1` or when `PIPELINE_HOME` is inside a temp directory (unless `INBOX_FORCE_AUTOSTART=1`). Never blocks or fails `state.py escalate`.
+- When `INBOX_AUTOSTART=1`, `inbox/server.mjs` uses `deliver.mjs` `resolveSenderTerminal()` as a fallback for headless `outside_ask` sends.

@@ -32,22 +32,61 @@ export function buildCommand(item, bodyFile, { from } = {}) {
   throw new Error('buildCommand: bad route kind ' + r.kind);
 }
 
+export function formatAnnotations(annotations) {
+  if (!Array.isArray(annotations) || annotations.length === 0) return '';
+  const blocks = [];
+  for (let i = 0; i < annotations.length; i++) {
+    const a = annotations[i];
+    if (!a || typeof a !== 'object' || !a.comment) continue;
+    const ver = a.version === 'sent' ? ' (sent version)' : a.version === 'current' ? ' (current version)' : '';
+    const file = a.file || 'artifact';
+    if (a.kind === 'image_pin') {
+      const pinTag = a.pin ? ` [pin #${a.pin}]` : '';
+      blocks.push(`${blocks.length + 1}. ${file} @ (${a.x_pct}%, ${a.y_pct}%)${pinTag}${ver}\n   Comment: ${a.comment}`);
+    } else {
+      let loc = file;
+      if (a.line_start) {
+        loc += a.line_end && a.line_end !== a.line_start ? `:L${a.line_start}-L${a.line_end}` : `:L${a.line_start}`;
+      }
+      const parts = [`${blocks.length + 1}. ${loc}${ver}`];
+      if (a.quote) {
+        const quoted = String(a.quote).split('\n').map((l) => '   > ' + l).join('\n');
+        parts.push(quoted);
+      }
+      parts.push(`   Comment: ${a.comment}`);
+      blocks.push(parts.join('\n'));
+    }
+  }
+  if (!blocks.length) return '';
+  return `Inline annotations (${blocks.length}):\n` + blocks.join('\n');
+}
+
 export function bodyText(item) {
   const answer = item.answer?.text ?? '';
-  if (item.route?.kind === 'worker_reply') return answer;
+  const annBlock = formatAnnotations(item.answer?.annotations);
+  if (item.route?.kind === 'worker_reply') {
+    return annBlock ? answer + '\n\n' + annBlock : answer;
+  }
   const m = item.mission || {};
   let out = 'Inbox item: ' + item.id + '\n' +
     'Decision for mission ' + m.id + ' (' + (m.ticket ?? '') + '), station ' + item.station + ': ' + answer +
     '\nQuestion was: ' + item.question;
+  if (annBlock) {
+    out += '\n\n' + annBlock;
+  }
   const thread = Array.isArray(item.thread) ? item.thread.filter((t) => t && t.text && t.status !== 'failed') : [];
   if (thread.length) {
     out += '\n\nDiscussion thread before final decision:\n' +
-      thread.map((t) => '[' + (t.role || 'user') + '] ' + t.text).join('\n');
+      thread.map((t) => {
+        const line = '[' + (t.role || 'user') + '] ' + t.text;
+        const tAnn = formatAnnotations(t.annotations);
+        return tAnn ? line + '\n' + tAnn : line;
+      }).join('\n');
   }
   return out;
 }
 
-export function discussBody(item, userText) {
+export function discussBody(item, userText, annotations = null) {
   const m = item.mission || {};
   const lines = [
     'Discuss inbox item: ' + item.id,
@@ -58,9 +97,16 @@ export function discussBody(item, userText) {
   const prior = Array.isArray(item.thread) ? item.thread.filter((t) => t && t.text && t.status !== 'failed') : [];
   if (prior.length > 1) {
     lines.push('', 'Thread so far:');
-    for (const t of prior.slice(0, -1)) lines.push('[' + (t.role || 'user') + '] ' + t.text);
+    for (const t of prior.slice(0, -1)) {
+      lines.push('[' + (t.role || 'user') + '] ' + t.text);
+      const tAnn = formatAnnotations(t.annotations);
+      if (tAnn) lines.push(tAnn);
+    }
   }
   lines.push('', 'Latest user message: ' + userText);
+  const activeAnn = annotations ?? (prior.length ? prior[prior.length - 1]?.annotations : null);
+  const annBlock = formatAnnotations(activeAnn);
+  if (annBlock) lines.push('', annBlock);
   return lines.join('\n');
 }
 
@@ -180,7 +226,7 @@ export async function deliver(item, { run = execFileRunner, from } = {}) {
 }
 
 /** Send a multi-turn discussion follow-up to the coordinator without closing the escalation item. */
-export async function deliverDiscuss(item, userText, { run = execFileRunner, from } = {}) {
+export async function deliverDiscuss(item, userText, { run = execFileRunner, from, annotations = null } = {}) {
   const r = item.route || {};
   const runId = r.run_id;
   if (!runId) return { ok: false, message_id: null, error: 'item has no run_id' };
@@ -189,7 +235,7 @@ export async function deliverDiscuss(item, userText, { run = execFileRunner, fro
   try {
     dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'inbox-discuss-'));
     const bodyFile = path.join(dir, 'body.txt');
-    await fsp.writeFile(bodyFile, discussBody(item, userText), 'utf8');
+    await fsp.writeFile(bodyFile, discussBody(item, userText, annotations), 'utf8');
     const args = ['orchestration', 'send', '--to', 'run:' + runId, '--type', 'question',
       '--subject', 'Discuss ' + label + ' ' + item.station, '--body-file', bodyFile];
     if (typeof from === 'string' && from.trim()) args.push('--from', from.trim());

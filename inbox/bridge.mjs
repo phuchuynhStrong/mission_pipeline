@@ -148,7 +148,7 @@ export async function collectSnapshot(home) {
     }
     for (const e of entries) {
       if (e.name.startsWith('.') || e.name.endsWith('.lock') || e.name.includes('.tmp-')) continue;
-      if (e.name === 'inbox-token' || e.name === 'bridge-token' || e.name === 'bridge-config.json') continue;
+      if (e.name === 'inbox-token' || e.name === 'bridge-token' || e.name === 'bridge-config.json' || e.name === 'ota-config.json') continue;
       const rel = prefix ? prefix + '/' + e.name : e.name;
       const full = path.join(dir, e.name);
       if (e.isDirectory()) {
@@ -848,6 +848,18 @@ export function createBridge({
       log('cmd ' + cmd.type + ' (' + cmd.id + '): ' + (ok ? 'ok' : 'failed: ' + error));
     } catch (ackErr) {
       log('cmd ack error (' + cmd.id + '): ' + (ackErr?.message || ackErr));
+      if (ok) {
+        try {
+          await postJson('/api/fleet/commands/' + encodeURIComponent(cmd.id) + '/ack', {
+            machine_id: machineId,
+            ok: false,
+            result: { statusCode: 502 },
+            error: 'ack_failed: ' + String(ackErr?.message || ackErr),
+          });
+        } catch {
+          // best-effort fallback ack
+        }
+      }
     }
   }
 
