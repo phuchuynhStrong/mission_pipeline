@@ -1448,5 +1448,72 @@ class EpicTest(StateCase):
         self.write(os.path.join(self.root, "R", "a.json"), json.dumps(m))
         self.assertEqual(self.state("epic", "blocked", "R", "wbs-1").stdout, "c a pr-closed\n")
 
+
+class ReviewUxEscalateTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(prefix="state-review-ux-")
+        self.root = self._tmp.name
+        self.env = {**os.environ, "PIPELINE_HOME": self.root}
+        subprocess.run(
+            [sys.executable, STATE, "new", "APP", "m1", "--run-id", "run_1", "--ticket", "WBS-1",
+             "--title", "Review UX", "--repo", "/tmp/APP", "--base-branch", "main"],
+            env=self.env, check=True, capture_output=True, text=True,
+        )
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_escalate_captures_detail_snapshot_and_structured_options(self):
+        detail_file = os.path.join(self.root, "files", "APP", "m1", "review.md")
+        os.makedirs(os.path.dirname(detail_file), exist_ok=True)
+        with open(detail_file, "wb") as f:
+            f.write(b"# Frozen snapshot\nline 2\n")
+        img_file = os.path.join(self.root, "files", "APP", "m1", "opt.png")
+        with open(img_file, "wb") as f:
+            f.write(b"\x89PNG\r\n\x1a\n")
+
+        r = subprocess.run(
+            [sys.executable, STATE, "escalate", "APP", "m1",
+             "--station", "ui_review", "--question", "Pick layout",
+             "--option", "Keep current",
+             "--option-json", json.dumps({"label": "Grid", "image_path": img_file, "caption": "2-col"}),
+             "--detail", detail_file],
+            env={**self.env, "INBOX_NO_AUTOSTART": "1"},
+            capture_output=True, text=True,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        iid = r.stdout.strip()
+        item_path = os.path.join(self.root, "escalations", f"{iid}.json")
+        with open(item_path, encoding="utf-8") as f:
+            item = json.load(f)
+
+        # Snapshot captured and matches SHA-256
+        snap = item.get("detail_snapshot")
+        self.assertIsInstance(snap, dict)
+        self.assertEqual(snap["file"], f"{iid}.snapshot")
+        self.assertEqual(snap["size"], len(b"# Frozen snapshot\nline 2\n"))
+        snap_path = os.path.join(self.root, "escalations", snap["file"])
+        self.assertTrue(os.path.isfile(snap_path))
+        with open(snap_path, "rb") as f:
+            self.assertEqual(f.read(), b"# Frozen snapshot\nline 2\n")
+
+        # Structured options alongside string options
+        self.assertEqual(item["options"][0], "Keep current")
+        self.assertEqual(item["options"][1]["label"], "Grid")
+        self.assertEqual(item["options"][1]["caption"], "2-col")
+        self.assertEqual(item["options"][1]["image_path"], os.path.abspath(img_file))
+
+    def test_autostart_guardrails_non_blocking(self):
+        # Even with INBOX_FORCE_AUTOSTART=1 and a nonexistent node binary, escalate must succeed cleanly.
+        r = subprocess.run(
+            [sys.executable, STATE, "escalate", "APP", "m1",
+             "--station", "review", "--question", "Check?"],
+            env={**self.env, "INBOX_FORCE_AUTOSTART": "1", "INBOX_PORT": "59991", "INBOX_NODE_BIN": "/nonexistent/node-bin"},
+            capture_output=True, text=True,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(r.stdout.strip())
+
+
 if __name__ == "__main__":
     unittest.main()

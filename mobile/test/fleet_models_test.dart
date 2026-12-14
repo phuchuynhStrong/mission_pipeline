@@ -367,6 +367,36 @@ void main() {
     });
   });
 
+  group('EscalationItem structured options', () {
+    test('parses mixed string and object options safely without crashing', () {
+      final item = EscalationItem.fromJson({
+        'id': 'item-visual-1',
+        'station': 'ui_review',
+        'question': 'Pick the card layout',
+        'status': 'open',
+        'options': [
+          'Keep current',
+          {
+            'label': 'Compact grid',
+            'image_path': '/tmp/compact.png',
+            'caption': '2-column layout',
+          },
+          {'label': ''}, // ignored
+          null, // ignored
+        ],
+      });
+
+      expect(item.options, ['Keep current', 'Compact grid']);
+      expect(item.structuredOptions, hasLength(2));
+      expect(item.structuredOptions[0].label, 'Keep current');
+      expect(item.structuredOptions[0].hasImage, isFalse);
+      expect(item.structuredOptions[1].label, 'Compact grid');
+      expect(item.structuredOptions[1].imagePath, '/tmp/compact.png');
+      expect(item.structuredOptions[1].caption, '2-column layout');
+      expect(item.structuredOptions[1].hasImage, isTrue);
+    });
+  });
+
   group('EpicDetail.fromJson', () {
     test('parses children, merged progress, waves, order waits, and artifacts', () {
       final detail = EpicDetail.fromJson({
