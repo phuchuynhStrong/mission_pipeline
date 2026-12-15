@@ -221,6 +221,14 @@ a:hover { text-decoration: underline; }
 }
 .icon-btn:hover { border-color: var(--border-bright); color: var(--text); background: var(--surface-hover); }
 .icon-btn svg { width: 15px; height: 15px; }
+.build-meta {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  width: 100%; border: 0; border-radius: 6px; background: transparent;
+  color: var(--text-dim); font: 500 11px var(--mono); padding: 3px 6px;
+  cursor: pointer; text-align: left; transition: background .12s, color .12s;
+}
+.build-meta:hover { background: var(--surface-hover); color: var(--text); }
+.build-meta .bm-sha { opacity: .82; }
 
 /* Main content */
 .content { min-width: 0; overflow-x: hidden; padding-bottom: 32px; }
@@ -1842,6 +1850,7 @@ body.modal-open { overflow: hidden; }
   .brand-row { padding: 0 8px 0 0; }
   .side-actions { margin: 0; }
   .side-foot { margin: 0 0 0 auto; border-top: 0; padding-top: 0; flex-direction: row; align-items: center; }
+  .build-meta { width: auto; padding: 3px 6px; }
   .coord-box { display: none; }
   .split { grid-template-columns: minmax(0, 1fr); min-height: 0; }
   .feed { border-right: 0; border-bottom: 1px solid var(--border); }
@@ -1940,6 +1949,7 @@ body.modal-open { overflow: hidden; }
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
       </button>
     </div>
+    <button class="build-meta" id="build-meta" type="button" hidden title="Click to copy version &amp; commit"></button>
   </div>
 </nav>
 
@@ -3307,6 +3317,24 @@ body.modal-open { overflow: hidden; }
     $("n-improve").classList.toggle("on", view === "improve");
   }
 
+  function renderBuildMeta(b) {
+    const brandTag = document.querySelector(".brand-tag");
+    const ver = b && b.version ? "v" + str(b.version).replace(/^v/i, "") : "";
+    const sha = b && b.commit ? str(b.commit) : "";
+    if (brandTag) brandTag.textContent = state && state.mode === "hub" ? "Hub" : (ver || "v0.9");
+    const el = $("build-meta");
+    if (!el) return;
+    if (!ver && !sha) { el.hidden = true; return; }
+    const copyVal = ver && sha ? ver + " (" + sha + ")" : (ver || sha);
+    el.dataset.copy = copyVal;
+    el.title = "Build " + copyVal + " — click to copy";
+    el.replaceChildren(...[
+      h("span", { class: "bm-ver" }, ver || "dev"),
+      sha ? h("span", { class: "bm-sha" }, sha) : null,
+    ].filter(Boolean));
+    el.hidden = false;
+  }
+
   function renderCoordinator(c) {
     const dot = $("coord-dot");
     const lbl = $("coord-lbl");
@@ -3314,8 +3342,6 @@ body.modal-open { overflow: hidden; }
     const safeEl = $("coord-safe");
     const actsEl = $("coord-acts");
     if (!c) { dot.className = "pulse-dot"; lbl.textContent = "Coordinator"; ag.textContent = "—"; if (safeEl) safeEl.textContent = ""; if (actsEl) actsEl.hidden = true; return; }
-    const brandTag = document.querySelector(".brand-tag");
-    if (brandTag) brandTag.textContent = state && state.mode === "hub" ? "Hub" : "v0.9";
     const mobBtn = $("mobile-app-btn");
     if (mobBtn) mobBtn.hidden = !(state && state.mode === "hub");
     if (state && state.mode === "hub") {
@@ -3472,6 +3498,7 @@ body.modal-open { overflow: hidden; }
     renderFleet(state.machines);
     renderFleetQueue();
     renderCoordinator(state.coordinator);
+    renderBuildMeta(state.build);
 
     const waiting = items.filter((i) => i.status === "open" || i.status === "delivery_failed" || i.status === "sending" || pending.has(i.id));
     const done = items.filter((i) => !waiting.includes(i)).slice(0, DONE_LIMIT);
@@ -6352,6 +6379,10 @@ body.modal-open { overflow: hidden; }
   });
 
   $("help-btn").addEventListener("click", () => { $("help-modal").hidden = false; });
+  if ($("build-meta")) $("build-meta").addEventListener("click", () => {
+    const val = $("build-meta").dataset.copy;
+    if (val) copyText(val, "Copied " + val);
+  });
   $("help-close").addEventListener("click", () => { $("help-modal").hidden = true; });
   $("help-modal").addEventListener("click", (e) => { if (e.target === $("help-modal")) $("help-modal").hidden = true; });
 

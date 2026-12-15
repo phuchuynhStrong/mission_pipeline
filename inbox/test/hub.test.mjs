@@ -179,7 +179,10 @@ test('Hub HTTP server + Mac Bridge end-to-end sync, auth, SSE, and Phase 1 read-
     // 1. /healthz works without auth
     const hz = await fetch(base + '/healthz');
     assert.equal(hz.status, 200);
-    assert.deepEqual(await hz.json(), { ok: true, mode: 'hub' });
+    const hzBody = await hz.json();
+    assert.equal(hzBody.ok, true);
+    assert.equal(hzBody.mode, 'hub');
+    assert.equal(typeof hzBody.version, 'string');
 
     // 2. Bridge endpoint rejects bad token
     const badBridge = await fetch(base + '/api/fleet/heartbeat', {

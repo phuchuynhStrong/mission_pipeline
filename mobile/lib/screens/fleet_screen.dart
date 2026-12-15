@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../build_info.dart';
 import '../models/fleet_models.dart';
 import '../state/fleet_store.dart';
 import '../theme/fleet_theme.dart';
@@ -398,6 +399,10 @@ class FleetScreen extends StatelessWidget {
                     onChanged: (mode) => store.setThemeMode(mode),
                   ),
 
+                  const SizedBox(height: 26),
+                  const LinearSectionHeader(title: 'Version'),
+                  _VersionCard(store: store),
+
                   const SizedBox(height: 28),
                   LinearButton(
                     key: const Key('fleet_disconnect_btn'),
@@ -412,6 +417,94 @@ class FleetScreen extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+class _VersionCard extends StatelessWidget {
+  const _VersionCard({required this.store});
+
+  final FleetStore store;
+
+  Future<void> _copy(BuildContext context, String label, String value) async {
+    await Clipboard.setData(ClipboardData(text: value));
+    HapticFeedback.selectionClick();
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Copied $label: $value')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = FleetPalette.of(context);
+    final appLabel = AppBuildInfo.formatVersion(
+      installed: store.installedVersion,
+    );
+    final hubBuild = store.serverBuild;
+    final hubLabel = hubBuild?.displayLabel ?? '';
+
+    Widget row({
+      required Key key,
+      required String title,
+      required String value,
+    }) {
+      return InkWell(
+        key: key,
+        onTap: () => _copy(context, title, value),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
+          child: Row(
+            children: [
+              Text(
+                title,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w500,
+                  color: p.textSecondary,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  value,
+                  textAlign: TextAlign.right,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontFamily: 'monospace',
+                    color: p.textPrimary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Icon(
+                Icons.copy_rounded,
+                size: 14,
+                color: p.textTertiary,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return LinearGroup(
+      children: [
+        row(
+          key: const Key('fleet_app_version_row'),
+          title: 'App',
+          value: appLabel,
+        ),
+        if (hubLabel.isNotEmpty)
+          row(
+            key: const Key('fleet_hub_version_row'),
+            title: 'Hub',
+            value: hubLabel,
+          ),
+      ],
     );
   }
 }

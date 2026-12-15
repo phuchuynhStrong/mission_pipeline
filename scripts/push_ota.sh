@@ -179,12 +179,20 @@ else
 fi
 
 APK_PATH="$MOBILE_DIR/build/app/outputs/flutter-apk/app-release.apk"
+GIT_COMMIT="$(git -C "$ROOT_DIR" rev-parse --short=7 HEAD 2>/dev/null || true)"
+DART_DEFINES=(
+  "--dart-define=APP_VERSION=${NEW_NAME}"
+  "--dart-define=APP_BUILD=${NEW_BUILD}"
+)
+if [[ -n "$GIT_COMMIT" ]]; then
+  DART_DEFINES+=("--dart-define=APP_COMMIT=${GIT_COMMIT}")
+fi
 if [[ "$UPLOAD_ONLY" -eq 0 ]]; then
-  echo "Building Android release APK..."
+  echo "Building Android release APK (${NEW_FULL}${GIT_COMMIT:+ · $GIT_COMMIT})..."
   if [[ "$UNIVERSAL" -eq 1 ]]; then
-    (cd "$MOBILE_DIR" && flutter build apk --release)
+    (cd "$MOBILE_DIR" && flutter build apk --release "${DART_DEFINES[@]}")
   else
-    (cd "$MOBILE_DIR" && flutter build apk --release --target-platform android-arm64)
+    (cd "$MOBILE_DIR" && flutter build apk --release --target-platform android-arm64 "${DART_DEFINES[@]}")
   fi
 fi
 

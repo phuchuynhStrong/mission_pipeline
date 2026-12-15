@@ -37,6 +37,7 @@ import {
 } from './lib/mobile.mjs';
 import { isPushConfigured, dispatchFleetNotifications } from './lib/push.mjs';
 import { createRateLimiter } from './lib/ratelimit.mjs';
+import { resolveBuildInfo } from './lib/build_info.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(HERE, 'public');
@@ -291,8 +292,10 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
   trustProxy = process.env.TRUST_PROXY === '1',
   pushSendFn = null, pushConfig = null,
   rateLimitMaxAttempts = 10, rateLimitWindowMs = 5 * 60 * 1000,
-  sseKeepaliveMs = DEFAULT_SSE_KEEPALIVE_MS } = {}) {
+  sseKeepaliveMs = DEFAULT_SSE_KEEPALIVE_MS,
+  buildInfo = null } = {}) {
   const isHub = mode === 'hub';
+  const build = buildInfo || resolveBuildInfo();
   const hasSender = !isHub && typeof senderHandle === 'string' && senderHandle.trim() !== '';
   home = path.resolve(home);
   if (!isHub) {
@@ -863,7 +866,7 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
     const method = req.method;
 
     if (method === 'GET' && p === '/healthz') {
-      return sendJson(res, 200, { ok: true, mode });
+      return sendJson(res, 200, { ok: true, mode, version: build.version, commit: build.commit });
     }
 
     if (!hostOk(req.headers.host, { mode, allowedHosts }) || !originOk(req.headers.origin, { mode, hostHeader: req.headers.host })) {
@@ -1047,6 +1050,7 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
       return sendJson(res, 200, {
         api_version: API_VERSION,
         mode: 'hub',
+        build,
         features: { push: pushEnabled, transfer: true, queue: true, artifacts: true, ota: true },
         device: authedDevice,
       });
@@ -1258,6 +1262,7 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
       const state = isHub
         ? await hubOverview(home, { ...hubOpts, machineFilter: url.searchParams.get('machine') || null })
         : await overview({ workerList, listItems, home });
+      state.build = build;
       const etag = computeStateEtag(state);
       if (etagMatches(req.headers['if-none-match'], etag)) {
         res.writeHead(304, { etag, 'cache-control': 'no-cache' });

@@ -132,18 +132,52 @@ class PairExchangeResult {
   }
 }
 
+class ServerBuildInfo {
+  const ServerBuildInfo({
+    required this.version,
+    this.commit,
+  });
+
+  final String version;
+  final String? commit;
+
+  String get displayLabel {
+    final v = version.isNotEmpty
+        ? (version.startsWith('v') ? version : 'v$version')
+        : '';
+    final c = commit?.trim() ?? '';
+    if (v.isNotEmpty && c.isNotEmpty) return '$v · $c';
+    if (v.isNotEmpty) return v;
+    return c;
+  }
+
+  static ServerBuildInfo? tryParse(dynamic raw) {
+    if (raw is! Map) return null;
+    final m = _asMap(raw);
+    final version = _asString(m['version']).trim();
+    final commit = _asNullableString(m['commit'])?.trim();
+    if (version.isEmpty && (commit == null || commit.isEmpty)) return null;
+    return ServerBuildInfo(
+      version: version,
+      commit: (commit != null && commit.isNotEmpty) ? commit : null,
+    );
+  }
+}
+
 class BootstrapInfo {
   const BootstrapInfo({
     required this.apiVersion,
     required this.mode,
     required this.features,
     this.device,
+    this.serverBuild,
   });
 
   final int apiVersion;
   final String mode;
   final Map<String, bool> features;
   final Map<String, dynamic>? device;
+  final ServerBuildInfo? serverBuild;
 
   factory BootstrapInfo.fromJson(Map<String, dynamic> json) {
     final rawFeatures = _asMap(json['features']);
@@ -157,6 +191,7 @@ class BootstrapInfo {
       mode: _asString(json['mode'], 'hub'),
       features: features,
       device: dev is Map ? _asMap(dev) : null,
+      serverBuild: ServerBuildInfo.tryParse(json['build']),
     );
   }
 }
@@ -1003,6 +1038,7 @@ class FleetState {
     this.queue = const [],
     this.scheduler = const SchedulerConfig(),
     this.coordinator = const CoordinatorInfo(),
+    this.serverBuild,
   });
 
   final String mode;
@@ -1016,6 +1052,7 @@ class FleetState {
   final List<QueuedMission> queue;
   final SchedulerConfig scheduler;
   final CoordinatorInfo coordinator;
+  final ServerBuildInfo? serverBuild;
 
   int get openEscalationCount => items.where((i) => i.isClaimable).length;
   int get activeMissionCount => missions.where((m) => !m.terminal).length;
@@ -1047,6 +1084,7 @@ class FleetState {
           .toList(growable: false),
       scheduler: SchedulerConfig.fromJson(json['scheduler']),
       coordinator: CoordinatorInfo.fromJson(json['coordinator']),
+      serverBuild: ServerBuildInfo.tryParse(json['build']),
     );
   }
 }

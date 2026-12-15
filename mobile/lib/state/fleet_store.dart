@@ -138,6 +138,7 @@ class FleetStore extends ChangeNotifier {
   bool _sseConnected = false;
   String? _error;
   ThemeMode _themeMode = ThemeMode.system;
+  InstalledAppVersion? _installedVersion;
   AppReleaseInfo? _availableUpdate;
   bool _updateBusy = false;
   int? _updateProgress;
@@ -159,6 +160,9 @@ class FleetStore extends ChangeNotifier {
   String? get error => _error;
   bool get isConnected => _config != null && _client != null;
   ThemeMode get themeMode => _themeMode;
+  InstalledAppVersion? get installedVersion => _installedVersion;
+  ServerBuildInfo? get serverBuild =>
+      _state.serverBuild ?? _bootstrap?.serverBuild;
   AppReleaseInfo? get availableUpdate => _availableUpdate;
   bool get updateBusy => _updateBusy;
   int? get updateProgress => _updateProgress;
@@ -190,6 +194,7 @@ class FleetStore extends ChangeNotifier {
     notifyListeners();
     try {
       await _initPush();
+      _installedVersion = await _otaUpdater.getInstalledVersion();
       final saved = await _storage.load();
       if (saved != null) {
         _attachConfig(saved);
@@ -459,6 +464,12 @@ class FleetStore extends ChangeNotifier {
     _lastUpdateCheckAt = now;
     try {
       final installed = await _otaUpdater.getInstalledVersion();
+      if (installed != null &&
+          (_installedVersion?.versionName != installed.versionName ||
+              _installedVersion?.buildNumber != installed.buildNumber)) {
+        _installedVersion = installed;
+        notifyListeners();
+      }
       if (installed == null) return;
       final latest = await client.fetchLatestRelease();
       if (latest == null) {

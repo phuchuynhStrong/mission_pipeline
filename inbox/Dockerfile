@@ -8,13 +8,19 @@
 #     mission-fleet-hub
 FROM node:24-alpine
 
+ARG APP_VERSION=""
+ARG APP_COMMIT=""
+
 WORKDIR /app
 COPY inbox ./inbox
+COPY .claude-plugin/plugin.json ./.claude-plugin/plugin.json
 
 ENV INBOX_MODE=hub
 ENV INBOX_HOST=0.0.0.0
 ENV INBOX_PORT=47380
 ENV PIPELINE_HOME=/data
+ENV APP_VERSION=$APP_VERSION
+ENV APP_COMMIT=$APP_COMMIT
 
 VOLUME ["/data"]
 EXPOSE 47380
