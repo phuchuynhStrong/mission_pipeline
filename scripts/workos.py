@@ -683,6 +683,12 @@ def main(argv=None):
     idul.add_argument("--dir", default=DEFAULT_DULSE_EXT_DIR)
     idul.add_argument("--json", action="store_true", dest="as_json")
 
+    # canary
+    cn = sub.add_parser("canary", help="Run the deterministic Canary Mission E2E suite")
+    cn.add_argument("--canary", choices=["A", "B", "C", "all"], default="all")
+    cn.add_argument("--live", action="store_true")
+    cn.add_argument("--json", action="store_true", dest="as_json")
+
     a = p.parse_args(argv)
 
     if a.cmd == "setup":
@@ -784,6 +790,16 @@ def main(argv=None):
         else:
             print(f"ERROR: {res.get('error')}", file=sys.stderr)
         return 0 if res["ok"] else 1
+
+    if a.cmd == "canary":
+        canary_py = os.path.join(os.path.dirname(os.path.abspath(__file__)), "canary.py")
+        cmd = [sys.executable, "-I", canary_py, "--canary", a.canary]
+        if a.live:
+            cmd.append("--live")
+        if a.as_json:
+            cmd.append("--json")
+        r = subprocess.run(cmd)
+        return r.returncode
 
     return 1
 

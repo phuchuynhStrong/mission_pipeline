@@ -54,6 +54,39 @@ UI_STATE_HINT_RE = re.compile(
     r"\b(?:state|mode|empty|loading|error|disabled|indent|spacing|padding|alignment|layout|hierarchy|matrix)\b",
     re.I,
 )
+FAST_LANE_MAX_LINES = 150
+FAST_LANE_MAX_FILES = 4
+PROTECTED_PATH_RE = re.compile(
+    r"(^|/)(auth|login|oauth|token|secret|payment|payments|billing|stripe|migration|migrations|schema|prisma|security|rbac|permissions|acl|crypto|password)([/._-]|$)",
+    re.I,
+)
+
+
+def evaluate_fast_lane(files):
+    """Evaluate whether a fast-lane diff must auto-promote to the full pipeline."""
+    counted = [
+        f for f in (files or [])
+        if not str(f.get("path") or "").startswith("docs/superpowers/")
+    ]
+    code_files = len(counted)
+    code_lines = sum(int(f.get("added") or 0) + int(f.get("deleted") or 0) for f in counted)
+    protected = [f["path"] for f in counted if PROTECTED_PATH_RE.search(str(f.get("path") or ""))]
+    reasons = []
+    if code_lines > FAST_LANE_MAX_LINES:
+        reasons.append(f"diff size {code_lines} lines > {FAST_LANE_MAX_LINES}")
+    if code_files > FAST_LANE_MAX_FILES:
+        reasons.append(f"files changed {code_files} > {FAST_LANE_MAX_FILES}")
+    if protected:
+        reasons.append(f"touches protected paths: {', '.join(protected[:4])}")
+    return {
+        "promote": len(reasons) > 0,
+        "reasons": reasons,
+        "code_files": code_files,
+        "code_lines": code_lines,
+        "protected_files": protected,
+        "max_lines": FAST_LANE_MAX_LINES,
+        "max_files": FAST_LANE_MAX_FILES,
+    }
 
 
 def _read_text(path):
@@ -278,10 +311,13 @@ def check_diff(worktree, base_branch, spec_path="", plan_path=""):
                     "message": f"spec ACs not referenced in plan: {', '.join(missing_acs)}",
                 })
 
+    fast_lane = evaluate_fast_lane(files)
+
     return {
         "ok": len(errors) == 0,
         "errors": errors,
         "warnings": warnings,
+        "fast_lane": fast_lane,
         "stats": {
             "files_changed": len(files),
             "prod_files": len(prod_files),
@@ -317,6 +353,11 @@ def format_diff_check_md(result):
         lines.extend(["", "## Warnings (verify before approval)"])
         for w in warns:
             lines.append(f"- **{w['code']}**: {w['message']}")
+    fl = result.get("fast_lane") or {}
+    if fl.get("promote"):
+        lines.extend(["", "## Fast Lane Auto-Promotion"])
+        for r in fl.get("reasons") or []:
+            lines.append(f"- {r}")
     if not errs and not warns:
         lines.extend(["", "No static quality issues detected."])
     return "\n".join(lines) + "\n"

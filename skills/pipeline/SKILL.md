@@ -36,8 +36,7 @@ must be able to type into a brainstorm senior's terminal, and only Orca workers 
 | advisor (autopilot) | claude | claude-fable-5-2 | medium | `path:<repo>` (`--keep-open`, reused via `--terminal`) | mission/epic, spec, plan, detail page, `advisor-log.md` | body `DECISION: <option or answer>` or `ESCALATE_HUMAN: <reason>`; `--report-path` decision note |
 | discuss (inbox Q&A) | claude | opus | medium | worktree or `path:<repo>` (`--keep-open`, reused via `--terminal`) | detail page, spec, diff, inbox thread | body `REPLIED: <summary>`; `--report-path` reply text |
 
-Task-spec templates: `references/roles.md`. Fill every `{placeholder}`; a worker sees only
-its spec.
+Task-spec templates: `references/roles.md`. Role agent/model/effort config: `references/roles.json` (user overrides in `~/.claude/pipeline/roles.json`; resolve with `python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py role get <role>`). Fill every `{placeholder}`; a worker sees only its spec.
 
 **Terminals close when the job is done.** The moment a worker's `worker_done` is recorded in
 the state file, run `worker-release --dispatch <id>`. If the receipt says `retained` (Orca
@@ -171,8 +170,8 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
    Start the validator (roles.md "validator", `--worktree path:<repo>`, `{validate_path}` =
    `<files>/validate.md`, `{validate_page}` = `<files>/validate.html`) and end the turn. On its
    `worker_done`, release it and act on the first word of its body:
-   - `CLEAR` → `stages.validate.status=done stages.validate.verdict=clear
-     stages.validate.path=<files>/validate.md`, step 3 (auto).
+   - `CLEAR` → record `risk_tier=fast` when the body contains `[tier: fast]` (else `risk_tier=full`),
+     `stages.validate.status=done stages.validate.verdict=clear stages.validate.path=<files>/validate.md`, step 3 (auto).
    - `UNCLEAR:` → `stages.validate.status=waiting_user stages.validate.verdict=unclear
      note="validate: <n> questions" attention.reason="Ticket unclear: <one line>"` (no
      `attention.terminal`: no terminal waits), tell the user the one line and the page
@@ -190,9 +189,12 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
 3. **Spec.** Two ways; **auto is the default**. The spec destination is the same for both
    (`mode=plan`: `<repo>/<prep_dir>/spec.md`).
    - **Auto** (after `CLEAR`, after the user's answers, or "go on"): start "senior (auto)" with
-     mission, readings, `{validate_path}` and `{answers_path}` (empty when none),
+     mission, readings, `{validate_path}`, `{answers_path}` (empty when none), and `{risk_tier}`,
      `stage=spec stages.spec.status=active note="spec (auto)"`, end the turn. No attention, no
-     terminal for the user. On `worker_done` record the spec path and release the senior.
+     terminal for the user. On `worker_done` record the spec path and release the senior. If
+     `risk_tier=fast` and the body carries `spec-is-plan: yes`, parse `tasks: N` into
+     `stages.plan.tasks`, `stages.plan.parallel=false`, `stages.plan.path=<spec path>`,
+     `stages.plan.status=done` (step 4 skips the `planner` worker spawn).
    - **Brainstorm** (only when the user asks for it: `spec_mode=brainstorm`, or a Validate answer `brainstorm`): start
      roles.md "senior" (brainstorm). Rename its terminal `senior <id>`. Set
      `stages.spec.status=waiting_user`, `note="brainstorm with senior"`,
@@ -204,7 +206,9 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
 4. **Plan.** Before starting the planner, run `mission_ops.py spec-check <repo-basename> <id>`
    (records Intent Contract status; if `high_risk_assumptions > 0`, add `events+="spec has <n> high-risk assumptions"`
    so the reviewer and owner see it) and `mission_ops.py lessons <repo-basename> <id>` →
-   `<files>/factory-lessons.md` (`{lessons_path}`). Start the planner with the spec path, `{lessons_path}`, and plan destination (`mode=plan`: roles.md
+   `<files>/factory-lessons.md` (`{lessons_path}`). If `risk_tier=fast` and `stages.plan.status` is
+   already `done` (from `senior (auto)` with `spec-is-plan: yes`) and `mode!=plan` and no `epic`,
+   skip spawning the `planner` worker and go straight to step 5. Otherwise start the planner with the spec path, `{lessons_path}`, and plan destination (`mode=plan`: roles.md
    "planner (plan only)", destination `<repo>/<prep_dir>/plan.html`, and `stages.plan.plan_only_ran=true` in the `set` that records the receipt), and end the turn. On `worker_done` parse
    the body line into `stages.plan.tasks`, `stages.plan.parallel`; if `spec-is-plan: yes`, the plan
    path is the spec path. Release the planner. Then `state.py show` the mission: `mode=plan` →
@@ -241,7 +245,7 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
    failure while it is still open prints the same id. When the user's word clears `attention`, run `state.py
    escalate-close <repo-basename> <id> --item <item id> --reason '<why>'` (Waiting: `--item`).
 7. **Review.** When `done == tasks`, run `mission_ops.py diff-check <repo-basename> <id>` →
-   `<files>/diff-check.md` (`{diff_check_path}`; static audit of debug artifacts, workflow leaks, test coverage, and AC traceability — non-zero exit does not block review, pass `{diff_check_path}` so the reviewer sees every finding). Then start the reviewer in the worktree (round 1; report
+   `<files>/diff-check.md` (`{diff_check_path}`; static audit of debug artifacts, workflow leaks, test coverage, AC traceability, and Fast Lane auto-promotion: if `risk_tier=fast` and the diff exceeds 150 lines, 4 files, or touches protected paths, `diff-check` automatically promotes `risk_tier=full` in state — non-zero exit does not block review, pass `{diff_check_path}` so the reviewer sees every finding). Then start the reviewer in the worktree (round 1; report
    `review.md`, `{diff_check_path}`), `stages.review.rounds=1`, end the turn. Act on the first word of its body:
    - `APPROVED` → release the reviewer, `stages.review.status=done`, go to step 8 (a PR that is already
      open: the return path of step 8c). The reviewer
@@ -366,7 +370,9 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
         word: `stages.ui_review.status=done attention=null` and `escalate-close` (skipped for an Inbox
         answer); "Accept as is" → 2; "Fix" or other text → **Back to build** with gate `ui_review` and
         `--user-text` their text.
-   2. Start the owner page worker (roles.md "owner page", `{page_path}` = `<files>/owner-page.html`,
+   2. If `risk_tier=fast` (never promoted by `diff-check` or any gate block), skip the owner page
+      worker: `stages.handoff.status=skipped stages.handoff.risk=Low note="ready: fast lane (Low); merge when you like"` and skip step 3.
+      Otherwise start the owner page worker (roles.md "owner page", `{page_path}` = `<files>/owner-page.html`,
       `{precheck_path}` = the report or empty), `stages.handoff.status=active note="ready: owner page"`, end
       the turn. On its `worker_done` release it, record `stages.handoff.path=<page>
       stages.handoff.risk=<Low|Medium|High>`; no `RISK:` word or `failed` → `stages.handoff.risk=High`

@@ -2,7 +2,8 @@
 // Contract: inbox/CONTRACT.md "inbox/lib/health.mjs". Plan: inbox/PLAN-phase2.md. Node built-ins only.
 import { appendFile, open, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { pipelineHome } from './overview.mjs';
 
@@ -279,6 +280,68 @@ export async function decideProposal(home, id, decision, note = null) {
     prop.status = decision;
     prop.updated = at;
     prop.decision = { at, note: typeof note === 'string' && note.trim() ? note.trim() : null };
+    const tmp = p + '.tmp-' + process.pid + '-' + randomBytes(3).toString('hex');
+    await writeFile(tmp, JSON.stringify(prop, null, 2));
+    await rename(tmp, p);
+    return prop;
+  } finally {
+    await unlink(lock).catch(() => {});
+  }
+}
+
+export function defaultSelfRepo() {
+  if (process.env.MISSION_PIPELINE_REPO && process.env.MISSION_PIPELINE_REPO.trim()) {
+    return process.env.MISSION_PIPELINE_REPO.trim();
+  }
+  return resolve(fileURLToPath(new URL('../..', import.meta.url)));
+}
+
+/** Compose a self-mission prompt for an approved factory improvement proposal. */
+export function buildProposalMissionPrompt(prop) {
+  const lines = [
+    `Apply approved factory improvement proposal ${prop.id}: ${prop.title || '(untitled)'}`,
+  ];
+  if (prop.why) lines.push('', 'Why:', String(prop.why));
+  if (prop.target) lines.push('', `Target file: ${prop.target}`);
+  if (prop.diff_path) lines.push(`Proposed diff: ${prop.diff_path}`);
+  if (prop.draft_eval_path) lines.push(`Draft eval fixture: ${prop.draft_eval_path}`);
+  if (Array.isArray(prop.evidence) && prop.evidence.length) {
+    lines.push(`Evidence metric lines: ${prop.evidence.join(', ')}`);
+  }
+  if (prop.decision?.note) lines.push('', `Reviewer note: ${prop.decision.note}`);
+  lines.push('', 'Verify with the existing test suite and open a PR for human review.');
+  return lines.join('\n');
+}
+
+/** Record mission dispatch metadata on a proposal. Throws {code:'NOT_FOUND'|'LOCKED'}. */
+export async function recordProposalDispatch(home, id, dispatch) {
+  if (!SAFE.test(String(id)) || String(id).includes('..')) throw Object.assign(new Error('not found'), { code: 'NOT_FOUND' });
+  const p = join(home, 'proposals', id + '.json');
+  try {
+    await stat(p);
+  } catch {
+    throw Object.assign(new Error('not found'), { code: 'NOT_FOUND' });
+  }
+  const lock = await lockFile(p);
+  if (!lock) throw Object.assign(new Error('proposal is locked'), { code: 'LOCKED' });
+  try {
+    let prop;
+    try {
+      prop = JSON.parse(await readFile(p, 'utf8'));
+    } catch {
+      prop = null;
+    }
+    if (!prop || typeof prop !== 'object' || Array.isArray(prop)) throw Object.assign(new Error('not found'), { code: 'NOT_FOUND' });
+    const at = new Date().toISOString();
+    prop.updated = at;
+    prop.dispatch = {
+      at,
+      ok: Boolean(dispatch?.ok),
+      repo: dispatch?.repo || null,
+      mode: dispatch?.mode || null,
+      message_id: dispatch?.message_id || null,
+      error: dispatch?.error || null,
+    };
     const tmp = p + '.tmp-' + process.pid + '-' + randomBytes(3).toString('hex');
     await writeFile(tmp, JSON.stringify(prop, null, 2));
     await rename(tmp, p);

@@ -1514,6 +1514,76 @@ class ReviewUxEscalateTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(r.stdout.strip())
 
+    def test_role_config_defaults_and_overrides(self):
+        # Default lookup + alias normalization
+        r = subprocess.run(
+            [sys.executable, STATE, "role", "get", "owner page"],
+            env=self.env, capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(r.stdout.strip(), "--agent claude --model opus --effort medium")
+
+        r_imp = subprocess.run(
+            [sys.executable, STATE, "role", "get", "implementer", "--json"],
+            env=self.env, capture_output=True, text=True, check=True,
+        )
+        imp = json.loads(r_imp.stdout)
+        self.assertEqual(imp["effort"], "medium")
+        self.assertEqual(imp["source"], "default")
+
+        # User override in PIPELINE_HOME/roles.json merges cleanly
+        with open(os.path.join(self.root, "roles.json"), "w", encoding="utf-8") as f:
+            json.dump({"ticket_post": {"model": "claude-haiku-5-5"}, "custom_role": {"agent": "codex", "model": "gpt-5"}}, f)
+        r_ov = subprocess.run(
+            [sys.executable, STATE, "role", "get", "ticket post", "--json"],
+            env=self.env, capture_output=True, text=True, check=True,
+        )
+        ov = json.loads(r_ov.stdout)
+        self.assertEqual(ov["agent"], "claude")
+        self.assertEqual(ov["model"], "claude-haiku-5-5")
+        self.assertEqual(ov["source"], "override")
+
+        r_custom = subprocess.run(
+            [sys.executable, STATE, "role", "get", "custom_role"],
+            env=self.env, capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(r_custom.stdout.strip(), "--agent codex --model gpt-5")
+
+        # Unknown role exits 3
+        r_bad = subprocess.run(
+            [sys.executable, STATE, "role", "get", "nonexistent_role"],
+            env=self.env, capture_output=True, text=True,
+        )
+        self.assertEqual(r_bad.returncode, 3)
+
+    def test_proposal_draft_eval_and_metrics_risk_tier(self):
+        r_p = subprocess.run(
+            [sys.executable, STATE, "proposal", "add", "--title", "T", "--why", "W",
+             "--draft-eval", "/tmp/drafts/eval-1.md"],
+            env=self.env, capture_output=True, text=True, check=True,
+        )
+        pid = r_p.stdout.strip()
+        with open(os.path.join(self.root, "proposals", f"{pid}.json"), encoding="utf-8") as f:
+            prop = json.load(f)
+        self.assertEqual(prop["draft_eval_path"], "/tmp/drafts/eval-1.md")
+        self.assertIsNone(prop["dispatch"])
+
+        # Fast-lane mission records risk_tier in metrics.jsonl
+        subprocess.run(
+            [sys.executable, STATE, "new", "APP", "m-fast", "--run-id", "run_1", "--risk-tier", "fast"],
+            env=self.env, check=True, capture_output=True,
+        )
+        subprocess.run(
+            [sys.executable, STATE, "metrics", "add", "APP", "m-fast",
+             "--merged-at", "2026-12-15T01:00:00Z", "--merge-sha", "abc123"],
+            env=self.env, check=True, capture_output=True,
+        )
+        r_ml = subprocess.run(
+            [sys.executable, STATE, "metrics", "list"],
+            env=self.env, capture_output=True, text=True, check=True,
+        )
+        lines = [json.loads(x) for x in r_ml.stdout.splitlines() if x.strip()]
+        self.assertEqual(lines[-1]["risk_tier"], "fast")
+
 
 if __name__ == "__main__":
     unittest.main()

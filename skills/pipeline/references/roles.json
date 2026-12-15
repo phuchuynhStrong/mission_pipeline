@@ -1,0 +1,20 @@
+{
+  "reader": { "agent": "claude", "model": "claude-haiku-5-5", "effort": "high" },
+  "validator": { "agent": "claude", "model": "opus", "effort": "medium" },
+  "senior": { "agent": "claude", "model": "opus", "effort": "high" },
+  "senior_brainstorm": { "agent": "claude", "model": "opus", "effort": "high" },
+  "planner": { "agent": "claude", "model": "opus", "effort": "medium" },
+  "implementer": { "agent": "claude", "model": "opus", "effort": "medium" },
+  "implementer_fix": { "agent": "claude", "model": "opus", "effort": "high" },
+  "reviewer": { "agent": "claude", "model": "opus", "effort": "high" },
+  "greptile": { "agent": "claude", "model": "opus", "effort": "high" },
+  "precheck": { "agent": "claude", "model": "opus", "effort": "medium" },
+  "ticket_post": { "agent": "claude", "model": "sonnet", "effort": "medium" },
+  "ui_reviewer": { "agent": "claude", "model": "opus", "effort": "medium" },
+  "owner_page": { "agent": "claude", "model": "opus", "effort": "medium" },
+  "orderer": { "agent": "claude", "model": "opus", "effort": "medium" },
+  "plan_recheck": { "agent": "claude", "model": "opus", "effort": "medium" },
+  "qa_draft": { "agent": "claude", "model": "opus", "effort": "medium" },
+  "advisor": { "agent": "claude", "model": "claude-fable-5-2", "effort": "medium", "keep_open": true },
+  "discuss": { "agent": "claude", "model": "opus", "effort": "medium", "keep_open": true }
+}

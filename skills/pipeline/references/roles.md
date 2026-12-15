@@ -51,7 +51,7 @@ Reads the ticket before any design work. Two verdicts, nothing else:
 
 | First word of the body | Meaning | Coordinator does |
 |---|---|---|
-| `CLEAR` | the ticket and the readings answer the 5 questions | starts "senior (auto)" |
+| `CLEAR` | the ticket and the readings answer the 5 questions (optional `[tier: fast]` for small, low-risk changes; default `full`) | starts "senior (auto)" with `risk_tier=fast\|full` |
 | `UNCLEAR:` | at least one question has no answer in the ticket or the readings | stops; one factory inbox item with the questions page |
 
 ```
@@ -75,8 +75,9 @@ with what the readings show, 2 or 3 possible answers with their effect, and your
 then compile it to {validate_page} via `python3 -I {plugin_root}/scripts/render.py compile`. Do not
 open it.
 Ownership: only {validate_path}, {validate_page}, and its sibling `.spec.yaml`. No code changes.
+Risk tier (when CLEAR): emit `[tier: fast]` ONLY when the change is small and isolated (estimated <= 4 code files and <= 150 lines), touches no auth/payments/billing/migrations/schema/security/permissions paths, and has no ambiguous sibling parity; otherwise emit `[tier: full]`.
 Observable acceptance, one of:
-- worker_done --outcome succeeded, body starts `CLEAR`, --report-path {validate_path}.
+- worker_done --outcome succeeded, body starts `CLEAR [tier: fast]` or `CLEAR [tier: full]`, --report-path {validate_path}.
 - worker_done --outcome succeeded, body starts `UNCLEAR: <n> questions — <one line>`,
   --report-path {validate_page}.
 ```
@@ -87,10 +88,11 @@ The default spec writer. Nobody types in this terminal.
 
 ```
 Target: {repo}, current worktree. Mission text: {mission_path}. Readings: {readings_paths}.
-Validation: {validate_path}. User answers: {answers_path} (empty when the ticket was clear).
+Validation: {validate_path}. User answers: {answers_path} (empty when the ticket was clear). Risk tier: {risk_tier} (default `full`).
 Change: design the solution alone and write the spec to {spec_path} with these sections:
 Goal, Scope and non-goals, Acceptance criteria, Current behaviour with citations, Design,
 Data contract, UI, Edge cases, Test list, Assumptions.
+- Fast lane (`{risk_tier}` = `fast`): also include a concise numbered `## Tasks` section in {spec_path} so the spec doubles as the plan (the `planner` worker is skipped), and include `tasks: <N>; parallel: no; spec-is-plan: yes` in your `worker_done` body.
 - Acceptance criteria: numbered traceable scenarios (`AC-1`, `AC-2`, ...) in Given / When / Then
   form, covering the main path, every mode/toggle/filter combination, and error/empty/permission
   states so nothing is silently omitted.

@@ -365,7 +365,16 @@ def cmd_gate_block(a, m):
            "gate": a.gate, "round": n, "line": a.line, "report": a.report or "", "fix_request": p}
     with open(os.path.join(state.ROOT, GATE_BLOCKS), "a") as f:
         f.write(json.dumps(row) + "\n")
-    print(json.dumps({"round": n, "path": p}))
+    promoted = False
+    if m.get("risk_tier") == "fast":
+        m["risk_tier"] = "full"
+        m.setdefault("events", []).append({"at": state.now(), "text": f"promoted to full lane: {a.gate} gate block"})
+        state.save(a.slug, a.id, m)
+        promoted = True
+    out = {"round": n, "path": p}
+    if promoted:
+        out["promoted_to_full"] = True
+    print(json.dumps(out))
 
 
 UI_DIR = re.compile(r"(^|/)(widgets?|screens?|pages?)/")
@@ -637,11 +646,21 @@ def cmd_diff_check(a, m):
     out_md = os.path.join(d, "diff-check.md")
     state.write_json(out_json, res)
     state.write_text(out_md, quality_gates.format_diff_check_md(res))
+    fl = res.get("fast_lane") or {}
+    promoted = False
+    if m.get("risk_tier") == "fast" and fl.get("promote"):
+        reasons = "; ".join(fl.get("reasons") or ["threshold exceeded"])
+        m["risk_tier"] = "full"
+        m.setdefault("events", []).append({"at": state.now(), "text": f"promoted to full lane: {reasons}"})
+        state.save(a.slug, a.id, m)
+        promoted = True
     print(json.dumps({
         "ok": res["ok"],
         "errors": len(res["errors"]),
         "warnings": len(res["warnings"]),
         "stats": res["stats"],
+        "fast_lane": fl,
+        "promoted_to_full": promoted,
         "path": out_md,
     }))
     return 0 if res["ok"] else 1

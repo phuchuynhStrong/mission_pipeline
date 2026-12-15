@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readMetrics, setMetric, summarize, failuresOf, readEvals, listProposals, decideProposal, checkMetricValue, health, precheckAbSummary, METRIC_FIELDS } from '../lib/health.mjs';
+import { readMetrics, setMetric, summarize, failuresOf, readEvals, listProposals, decideProposal, checkMetricValue, health, precheckAbSummary, METRIC_FIELDS, buildProposalMissionPrompt, recordProposalDispatch, defaultSelfRepo } from '../lib/health.mjs';
 
 let home;
 beforeEach(() => {
@@ -132,6 +132,45 @@ test('proposals: list newest first, decide once, bad ids', async () => {
   await assert.rejects(decideProposal(home, 'nul', 'approved'), { code: 'NOT_FOUND' });
   writeFileSync(join(home, 'proposals', '20261201T000000-aaaa.lock'), '');
   await assert.rejects(decideProposal(home, '20261201T000000-aaaa', 'approved'), { code: 'LOCKED' });
+});
+
+test('proposals: buildProposalMissionPrompt and recordProposalDispatch', async () => {
+  mkdirSync(join(home, 'proposals'));
+  const prop = {
+    id: '20261215T000000-cc01',
+    created: '2026-12-15T00:00:00Z',
+    updated: '2026-12-15T00:00:00Z',
+    title: 'Tighten reviewer prompt',
+    why: '2 review fix rounds on missing null checks',
+    evidence: ['L1', 'L2'],
+    target: '/repo/skills/pipeline/references/roles.md',
+    diff_path: '/tmp/proposal-1.diff',
+    draft_eval_path: '/tmp/drafts/eval-L1.md',
+    status: 'approved',
+    decision: { at: '2026-12-15T00:01:00Z', note: 'ship it' },
+    dispatch: null,
+  };
+  writeFileSync(join(home, 'proposals', prop.id + '.json'), JSON.stringify(prop));
+  const prompt = buildProposalMissionPrompt(prop);
+  assert.match(prompt, /Tighten reviewer prompt/);
+  assert.match(prompt, /2 review fix rounds/);
+  assert.match(prompt, /Target file: \/repo\/skills\/pipeline\/references\/roles\.md/);
+  assert.match(prompt, /Proposed diff: \/tmp\/proposal-1\.diff/);
+  assert.match(prompt, /Draft eval fixture: \/tmp\/drafts\/eval-L1\.md/);
+  assert.match(prompt, /Evidence metric lines: L1, L2/);
+  assert.match(prompt, /Reviewer note: ship it/);
+
+  const updated = await recordProposalDispatch(home, prop.id, {
+    ok: true,
+    repo: defaultSelfRepo(),
+    mode: 'now',
+    message_id: 'msg_99',
+    error: null,
+  });
+  assert.equal(updated.dispatch.ok, true);
+  assert.equal(updated.dispatch.message_id, 'msg_99');
+  assert.equal(updated.dispatch.mode, 'now');
+  assert.ok(updated.dispatch.at);
 });
 
 test('health returns lines newest first, summary and evals', async () => {

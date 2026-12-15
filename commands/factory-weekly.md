@@ -3,9 +3,9 @@ description: Weekly factory summary, started by hand - read the metrics log, gro
 argument-hint: "[days, default 7]"
 ---
 
-Write the weekly factory summary. You start it by hand; nothing schedules it. You propose
-changes; you never apply one. Phuc approves or rejects each proposal on the Improve screen of the
-factory inbox (`/inbox`), then asks for the change by hand.
+Write the weekly factory summary. You start it by hand or from the Factory Inbox ("Run Weekly Audit").
+You propose changes; you never apply one directly. Phuc approves, rejects, or clicks "Approve & Run Mission"
+on the Improve screen of the factory inbox (`/inbox`) to dispatch a standard PR mission for review.
 
 Words: ASD-STE100 (short sentences, one idea each, active voice, no "likely" or "probably").
 
@@ -50,7 +50,8 @@ Words: ASD-STE100 (short sentences, one idea each, active voice, no "likely" or 
    )
    python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py proposal add --title "$title" --why "$why" \
      --evidence <line id> [--evidence <line id>]... \
-     --target <absolute path of the file to change> --diff <absolute path of the .diff>
+     --target <absolute path of the file to change> --diff <absolute path of the .diff> \
+     [--draft-eval <absolute path of draft eval file>]
    ```
 
    The quoted heredocs keep quotes and `$` in the text as they are; never put the text in single
@@ -75,9 +76,14 @@ Words: ASD-STE100 (short sentences, one idea each, active voice, no "likely" or 
    via `python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/render.py compile` so it can be viewed in the
    Factory Inbox reader.
 
-7. Report to the user in a short list: the window and the number of merges; each group (station,
-   cause, count); the gate blocks per gate; the precheck A/B table (step 5); each proposal id and title;
-   and which lines should become eval cases (each disagreement and each revert). Do not create eval cases; Phuc does that by hand. End with
-   "Open the Improve screen to approve or reject."
+7. For every disagreement (agent vs. Phuc risk, validate verdict `wrong`) and every revert in the
+   window, write a lightweight draft eval fixture under `~/brain/evals/drafts/<YYYY-MM-DD>-<line-id>.md`
+   (include the line id, mission title, station, expected outcome, and trace paths; never overwrite
+   live eval suites). Attach `--draft-eval` to any related proposal in step 4.
 
-Do not edit any skill, agent, eval or metrics line. Do not change a proposal's status.
+8. Report to the user in a short list: the window and the number of merges; each group (station,
+   cause, count); the gate blocks per gate; the precheck A/B table (step 5); each proposal id and title;
+   and the draft eval paths written in step 7. End with
+   "Open the Improve screen to approve, dispatch a mission, or reject."
+
+Do not edit any skill, agent, live eval suite, or metrics line. Do not change a proposal's status.

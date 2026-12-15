@@ -28,8 +28,9 @@
   state.py precheck-pick <slug> <id> [--method autogate|wb-ai-check]   # round-robin precheck method; prints it
   state.py precheck-metrics <slug> <id> --from <precheck.json|autogate.json> [--duration-sec N] [--surface field|web|both]
                     [--kind bug|feature]       # normalized A/B metrics -> stages.precheck.metrics
-  state.py proposal add --title T --why W [--evidence E]... [--target PATH] [--diff PATH] | decide <id> approved|rejected [--note N] | list
+  state.py proposal add --title T --why W [--evidence E]... [--target PATH] [--diff PATH] [--draft-eval PATH] | decide <id> approved|rejected [--note N] | list
   state.py lane <slug> <id> end (--dispatch D | --role R --name N) [--outcome succeeded|failed]
+  state.py role list [--json] | get <role> [--json] [--flags]
   state.py epic new <slug> <eid> --run-id R --children a,b [--ticket T --title S --repo P --base-branch B]
   state.py epic set <slug> <eid> k=v.. | show | path | list [--all] | status | ready | blocked <slug> <eid>
                     # status: waiting <n> | all-planned | all-closed
@@ -57,7 +58,7 @@ else kept as a string. `key+=value` appends to a list; `dispatches+=` and
 `attention` is the board's switch button: set `attention.terminal=<handle>
 attention.reason="<one line>"` when a mission waits on the user; `attention=null` clears it.
 """
-import fcntl, json, os, sys, argparse, datetime, tempfile, secrets, time, hashlib, socket, subprocess, shutil
+import fcntl, json, os, re, sys, argparse, datetime, tempfile, secrets, time, hashlib, socket, subprocess, shutil
 
 ROOT = os.environ.get("PIPELINE_HOME") or os.path.join(os.path.expanduser("~"), ".claude", "pipeline")
 STAGES = ["read", "validate", "scope", "spec", "plan", "queue", "preflight", "worktree", "recheck", "build", "review", "verify",
@@ -167,7 +168,7 @@ def cmd_new(a):
         "repo": a.repo or "", "repo_slug": a.slug, "run_id": a.run_id,
         "dispatches": [], "settled": [],
         "base_branch": a.base_branch or "", "created": now(), "updated": "",
-        "kind": a.kind or "feature", "tier": "none", "cases_hash": "", "counters": {},
+        "kind": a.kind or "feature", "tier": "none", "risk_tier": getattr(a, "risk_tier", None) or "full", "cases_hash": "", "counters": {},
         "autopilot": bool(getattr(a, "autopilot", False)),
         "advisor": {"terminal": "", "dispatches": [], "settled": []},
         "stage": "read", "note": "created", "attention": None,
@@ -1240,6 +1241,7 @@ def cmd_metrics(a):
             "wall_minutes": round((merged - created) / 60000, 1) if merged and created and merged >= created else None,
             "agent_minutes": lane_minutes(m.get("events")),
             "review_fix_rounds": int(counters.get("fix_review") or 0),
+            "risk_tier": m.get("risk_tier") or "full",
             "greptile": greptile_text(pr.get("greptile")),
             "validate": {"result": {"clear": "clear", "unclear": "paused"}.get((st.get("validate") or {}).get("verdict")),
                          "phuc_verdict": None},
@@ -1523,6 +1525,96 @@ def precheck_compare_text(out):
     return head + "\n" + "\n".join(f"{r[0]:<{w0}}  {r[1]:<{w1}}  {r[2]}" for r in rows)
 
 
+DEFAULT_ROLES_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "skills", "pipeline", "references", "roles.json",
+)
+ROLE_ALIASES = {
+    "senior_auto": "senior",
+    "greptile_reviewer": "greptile",
+    "plan_re_check": "plan_recheck",
+    "implementer_fix_round": "implementer_fix",
+}
+
+
+def normalize_role_name(name):
+    key = re.sub(r"[^a-z0-9]+", "_", str(name or "").strip().lower()).strip("_")
+    return ROLE_ALIASES.get(key, key)
+
+
+def load_roles():
+    defaults = {}
+    if os.path.exists(DEFAULT_ROLES_PATH):
+        with open(DEFAULT_ROLES_PATH) as f:
+            raw = json.load(f)
+            if isinstance(raw, dict):
+                defaults = raw
+    overrides = {}
+    override_path = os.path.join(ROOT, "roles.json")
+    if os.path.exists(override_path):
+        try:
+            with open(override_path) as f:
+                raw = json.load(f)
+                if isinstance(raw, dict):
+                    overrides = raw
+        except (OSError, ValueError) as exc:
+            print(f"refused: bad roles.json ({exc})", file=sys.stderr)
+            sys.exit(3)
+    merged = {}
+    for k, v in defaults.items():
+        if isinstance(v, dict):
+            entry = dict(v)
+            entry["role"] = k
+            entry["source"] = "default"
+            merged[k] = entry
+    for k, v in overrides.items():
+        if not isinstance(v, dict):
+            continue
+        nk = normalize_role_name(k)
+        base = dict(merged.get(nk, {}))
+        base.update(v)
+        base["role"] = nk
+        base["source"] = "override"
+        merged[nk] = base
+    return merged
+
+
+def role_flags(cfg):
+    parts = []
+    if cfg.get("agent"):
+        parts.extend(["--agent", str(cfg["agent"])])
+    if cfg.get("model"):
+        parts.extend(["--model", str(cfg["model"])])
+    if cfg.get("effort"):
+        parts.extend(["--effort", str(cfg["effort"])])
+    if cfg.get("keep_open"):
+        parts.append("--keep-open")
+    return " ".join(parts)
+
+
+def cmd_role(a):
+    roles = load_roles()
+    if a.action == "list":
+        if a.as_json:
+            print(json.dumps(roles, indent=2, sort_keys=True))
+        else:
+            for k in sorted(roles):
+                cfg = roles[k]
+                print(f"{k}\t{role_flags(cfg)}\t({cfg.get('source', 'default')})")
+        return
+    key = normalize_role_name(a.name)
+    cfg = roles.get(key)
+    if not cfg:
+        print(f"refused: unknown role {a.name}", file=sys.stderr)
+        sys.exit(3)
+    if a.as_json:
+        out = dict(cfg)
+        out["flags"] = role_flags(cfg)
+        print(json.dumps(out, indent=2))
+    else:
+        print(role_flags(cfg))
+
+
 def proposal_path(pid):
     return os.path.join(ROOT, PROPOSALS, f"{pid}.json")
 
@@ -1533,7 +1625,8 @@ def cmd_proposal(a):
         pid = f"{stamp}-{secrets.token_hex(2)}"
         p = {"id": pid, "created": now(), "updated": now(), "title": a.title, "why": a.why,
              "evidence": a.evidence or [], "target": a.target or None, "diff_path": a.diff or None,
-             "status": "needs_review", "decision": None}
+             "draft_eval_path": a.draft_eval or None,
+             "status": "needs_review", "decision": None, "dispatch": None}
         write_item(proposal_path(pid), p)
         print(pid)
     elif a.action == "decide":
@@ -1851,6 +1944,7 @@ def main():
     n = sub.add_parser("new"); n.add_argument("slug"); n.add_argument("id")
     n.add_argument("--ticket"); n.add_argument("--title"); n.add_argument("--repo"); n.add_argument("--base-branch")
     n.add_argument("--run-id", required=True); n.add_argument("--kind", choices=["bug", "feature"]); n.add_argument("--epic")
+    n.add_argument("--risk-tier", dest="risk_tier", choices=["fast", "full"], default="full")
     n.add_argument("--autopilot", action="store_true")
     n.set_defaults(fn=cmd_new)
     s = sub.add_parser("set"); s.add_argument("slug"); s.add_argument("id"); s.add_argument("pairs", nargs="+")
@@ -1922,9 +2016,14 @@ def main():
     pp = sub.add_parser("proposal"); ps = pp.add_subparsers(dest="action", required=True)
     pa = ps.add_parser("add"); pa.add_argument("--title", required=True); pa.add_argument("--why", required=True)
     pa.add_argument("--evidence", action="append"); pa.add_argument("--target"); pa.add_argument("--diff")
+    pa.add_argument("--draft-eval", dest="draft_eval")
     pd = ps.add_parser("decide"); pd.add_argument("pid"); pd.add_argument("decision", choices=["approved", "rejected"]); pd.add_argument("--note")
     ps.add_parser("list")
     pp.set_defaults(fn=cmd_proposal)
+    rl = sub.add_parser("role"); rls = rl.add_subparsers(dest="action", required=True)
+    rll = rls.add_parser("list"); rll.add_argument("--json", dest="as_json", action="store_true")
+    rlg = rls.add_parser("get"); rlg.add_argument("name"); rlg.add_argument("--json", dest="as_json", action="store_true"); rlg.add_argument("--flags", action="store_true")
+    rl.set_defaults(fn=cmd_role)
     ep = sub.add_parser("epic"); eps = ep.add_subparsers(dest="action", required=True)
     en = eps.add_parser("new"); en.add_argument("slug"); en.add_argument("eid"); en.add_argument("--run-id", required=True)
     en.add_argument("--ticket"); en.add_argument("--title"); en.add_argument("--repo"); en.add_argument("--base-branch")

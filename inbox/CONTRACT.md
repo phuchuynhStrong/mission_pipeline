@@ -76,7 +76,7 @@ A lane event is a mission event with a `lane` key:
 ## Metrics log (phase 2) — plan: inbox/PLAN-phase2.md
 - File: `<PIPELINE_HOME>/metrics.jsonl`, append-only. Writers: `state.py metrics add|set` and the server (`set` rows only).
 - Line row (written by `state.py metrics add <slug> <id> --merged-at --merge-sha [--pr-created-at]` in Finish step 5):
-  `{"kind":"line","id":"<YYYYMMDDTHHMMSS>-<mission id>","at",mission:{repo_slug,id,ticket,title},pr:{number,url},merged_at,merge_sha,pr_created_at,pr_open_to_merge_min,wall_minutes,agent_minutes (closed lanes),review_fix_rounds (counters.fix_review),greptile,validate:{result (from stages.validate.verdict),phuc_verdict},risk:{agent (from stages.handoff.risk),phuc},handoff_score (stages.handoff.score),precheck_gate (stages.precheck.gate),precheck_method (stages.precheck.method: "autogate"|"wb-ai-check"|null),precheck:{...},reverted,tokens,trace:{mission_file,files_dir}}`.
+  `{"kind":"line","id":"<YYYYMMDDTHHMMSS>-<mission id>","at",mission:{repo_slug,id,ticket,title},pr:{number,url},merged_at,merge_sha,pr_created_at,pr_open_to_merge_min,wall_minutes,agent_minutes (closed lanes),review_fix_rounds (counters.fix_review),risk_tier ("fast"|"full"),greptile,validate:{result (from stages.validate.verdict),phuc_verdict},risk:{agent (from stages.handoff.risk),phuc},handoff_score (stages.handoff.score),precheck_gate (stages.precheck.gate),precheck_method (stages.precheck.method: "autogate"|"wb-ai-check"|null),precheck:{...},reverted,tokens,trace:{mission_file,files_dir}}`.
   `precheck` is the normalized A/B metrics object (stages.precheck.metrics, written by `state.py precheck-metrics`), always with every key:
   `{method, surface: field|web|both|null, kind: bug|feature|null, duration_sec, phase_sec:{setup_build, unit_tdd, e2e_walk, report}, cases_planned, cases_run (passed+failed), cases_passed, cases_failed, cases_blocked, cases_not_covered (result not-run/skipped), expecteds_covered_pct, platforms:[...], defect_patterns_checked, ui_audit_suspects, bugs_found (failed cases with class bug-app), ui_defects_found, false_positives (failed cases with class test-drift or flaky), blocked_reason, fix_rounds_triggered (counters.fix_precheck), qa_escapes (null at add time)}`.
   A number we could not read is null. Older lines have no `precheck_method` / `precheck` keys.
@@ -92,8 +92,8 @@ A lane event is a mission event with a `lane` key:
 - `state.py metrics precheck-compare [--surface] [--kind] [--json]`: the method summary below, per method, all lines.
 
 ## Proposals
-- `<PIPELINE_HOME>/proposals/<id>.json`: `{id, created, updated, title, why, evidence:[line ids], target, diff_path, status: needs_review|approved|rejected, decision:{at, note}|null}`.
-- Written by `state.py proposal add` (from `/factory-weekly`, started by hand). Decided once: `state.py proposal decide` or the page. Approving records the decision only.
+- `<PIPELINE_HOME>/proposals/<id>.json`: `{id, created, updated, title, why, evidence:[line ids], target, diff_path, draft_eval_path|null, status: needs_review|approved|rejected, decision:{at, note}|null, dispatch:{at, ok, repo, mode, message_id, error}|null}`.
+- Written by `state.py proposal add` (from `/factory-weekly`, started by hand or via `POST /api/health/weekly-audit`). Decided once: `state.py proposal decide` or `POST /api/proposals/<id>/decide`. Passing `dispatch: true` with `decision: "approved"` also dispatches a self-mission PR via the `/api/launch` path and records `dispatch`.
 
 ## inbox/lib/health.mjs
 - `readMetrics(home) → lines` (oldest first), `setMetric(home, id, field, value) → line` (NOT_FOUND / BAD_VALUE), `failuresOf(line) → [{station, cause}]`,
@@ -107,7 +107,7 @@ A lane event is a mission event with a `lane` key:
 
 ## Routes (phase 2)
 - `GET /api/health` (adds `precheck_ab`; the older keys are unchanged), `GET /api/proposals` (token like other GETs).
-- `POST /api/metrics/<id>/set {field, value}` → 200 {line} | 400 | 404. `POST /api/proposals/<id>/decide {decision, note}` → 200 {proposal} | 400 | 404 | 409.
+- `POST /api/metrics/<id>/set {field, value}` → 200 {line} | 400 | 404. `POST /api/proposals/<id>/decide {decision, note, dispatch?, repo?, base_branch?, autopilot?, machine_id?, queue?}` → 200 {proposal, dispatch?} | 400 | 404 | 409. `POST /api/health/weekly-audit {days?, repo?, machine_id?}` → 200 {ok, days, message_id} | 409 | 502.
 
 ## Review UX Extensions (Plannotator-inspired)
 All extensions are 100% backwards-compatible with existing item JSON files and Flutter mobile clients.

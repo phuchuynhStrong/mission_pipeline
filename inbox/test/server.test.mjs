@@ -451,3 +451,37 @@ test('health, metric set and proposal decide routes', async () => {
   assert.equal((await request('POST', '/api/proposals/P1/decide', { body: { decision: 'approved' } })).status, 409);
   assert.equal((await request('POST', '/api/proposals/P1/decide', { body: { decision: 'x' } })).status, 400);
 });
+
+test('proposal Approve & Run Mission dispatches outside ask and records dispatch metadata', async () => {
+  writeFileSync(join(home, 'coordinator.json'), JSON.stringify({ run_id: 'run_shared', terminal: 'term_coord' }));
+  mkdirSync(join(home, 'proposals'), { recursive: true });
+  writeFileSync(join(home, 'proposals', 'P2.json'), JSON.stringify({
+    id: 'P2',
+    title: 'Fix validator rule',
+    why: 'Paused clear ticket twice',
+    evidence: ['L1', 'L2'],
+    target: '/repo/skills/pipeline/references/roles.md',
+    diff_path: '/tmp/p2.diff',
+    draft_eval_path: '/tmp/drafts/L1.md',
+    status: 'needs_review',
+    decision: null,
+  }));
+  await start();
+  const r = await request('POST', '/api/proposals/P2/decide', {
+    body: { decision: 'approved', note: 'run it', dispatch: true, repo: '/repo/mission_pipeline' },
+  });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.proposal.status, 'approved');
+  assert.equal(r.json.dispatch.ok, true);
+  assert.equal(r.json.dispatch.repo, '/repo/mission_pipeline');
+  assert.equal(r.json.dispatch.message_id, 'msg_1');
+  assert.equal(r.json.proposal.dispatch.message_id, 'msg_1');
+  assert.equal(runCalls.length, 1);
+
+  const audit = await request('POST', '/api/health/weekly-audit', { body: { days: 14 } });
+  assert.equal(audit.status, 200);
+  assert.equal(audit.json.ok, true);
+  assert.equal(audit.json.days, 14);
+  assert.equal(audit.json.message_id, 'msg_2');
+  assert.equal(runCalls.length, 2);
+});

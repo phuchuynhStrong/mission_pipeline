@@ -213,6 +213,92 @@ class LessonsAndCliTest(unittest.TestCase):
             self.assertEqual(item["thread"][0]["role"], "agent")
             self.assertIn("Verified line 42", item["thread"][0]["text"])
 
+    def test_fast_lane_evaluate_and_auto_promotion(self):
+        # Under limits and no protected path -> stays fast
+        ok = quality_gates.evaluate_fast_lane([
+            {"path": "docs/superpowers/specs/2026-12-15-x.md", "added": 300, "deleted": 0},
+            {"path": "src/util.py", "added": 20, "deleted": 5},
+            {"path": "src/util_test.py", "added": 40, "deleted": 0},
+        ])
+        self.assertFalse(ok["promote"])
+        self.assertEqual(ok["code_files"], 2)
+        self.assertEqual(ok["code_lines"], 65)
+
+        # Exceeds line cap -> promotes
+        big = quality_gates.evaluate_fast_lane([{"path": "src/a.py", "added": 160, "deleted": 0}])
+        self.assertTrue(big["promote"])
+        self.assertTrue(any("150" in r for r in big["reasons"]))
+
+        # Exceeds file cap -> promotes
+        many = quality_gates.evaluate_fast_lane([{"path": f"src/f{i}.py", "added": 5, "deleted": 0} for i in range(5)])
+        self.assertTrue(many["promote"])
+        self.assertTrue(any("files changed" in r for r in many["reasons"]))
+
+        # Protected path -> promotes even with 1 line
+        prot = quality_gates.evaluate_fast_lane([{"path": "src/auth/login.py", "added": 1, "deleted": 0}])
+        self.assertTrue(prot["promote"])
+        self.assertEqual(prot["protected_files"], ["src/auth/login.py"])
+
+        # CLI end-to-end: fast mission auto-promotes on protected path diff-check and on gate-block
+        with tempfile.TemporaryDirectory() as td:
+            home = os.path.join(td, "home")
+            repo = os.path.join(td, "repo")
+            os.makedirs(home)
+            os.makedirs(repo)
+            env = {**os.environ, "PIPELINE_HOME": home}
+            subprocess.run(["git", "init", "-b", "main"], cwd=repo, check=True, capture_output=True)
+            subprocess.run(["git", "config", "user.email", "t@t"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.name", "t"], cwd=repo, check=True)
+            with open(os.path.join(repo, "a.py"), "w") as f:
+                f.write("x = 1\n")
+            subprocess.run(["git", "add", "."], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True)
+            subprocess.run(["git", "checkout", "-b", "feature/fast-1"], cwd=repo, check=True, capture_output=True)
+            os.makedirs(os.path.join(repo, "auth"), exist_ok=True)
+            with open(os.path.join(repo, "auth", "token.py"), "w") as f:
+                f.write("TOKEN_TTL = 30\n")
+            with open(os.path.join(repo, "auth", "token_test.py"), "w") as f:
+                f.write("assert True\n")
+            subprocess.run(["git", "add", "."], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-m", "feat: token"], cwd=repo, check=True, capture_output=True)
+
+            subprocess.run(
+                [sys.executable, "-I", os.path.join(SCRIPTS, "state.py"), "new", "APP", "fast-1",
+                 "--run-id", "run_1", "--repo", repo, "--base-branch", "main", "--risk-tier", "fast"],
+                env=env, check=True, capture_output=True,
+            )
+            subprocess.run(
+                [sys.executable, "-I", os.path.join(SCRIPTS, "state.py"), "set", "APP", "fast-1",
+                 f"stages.worktree.path={repo}"],
+                env=env, check=True, capture_output=True,
+            )
+            r = subprocess.run(
+                [sys.executable, "-I", os.path.join(SCRIPTS, "mission_ops.py"), "diff-check", "APP", "fast-1"],
+                env=env, capture_output=True, text=True, check=True,
+            )
+            out = json.loads(r.stdout)
+            self.assertTrue(out["promoted_to_full"])
+            with open(os.path.join(home, "APP", "fast-1.json")) as f:
+                m = json.load(f)
+            self.assertEqual(m["risk_tier"], "full")
+            self.assertTrue(any("promoted to full lane" in e["text"] for e in m["events"]))
+
+            # Also verify gate-block promotes a fast mission
+            subprocess.run(
+                [sys.executable, "-I", os.path.join(SCRIPTS, "state.py"), "new", "APP", "fast-2",
+                 "--run-id", "run_1", "--repo", repo, "--base-branch", "main", "--risk-tier", "fast"],
+                env=env, check=True, capture_output=True,
+            )
+            r_gb = subprocess.run(
+                [sys.executable, "-I", os.path.join(SCRIPTS, "mission_ops.py"), "gate-block", "APP", "fast-2",
+                 "--gate", "review", "--line", "missing null guard"],
+                env=env, capture_output=True, text=True, check=True,
+            )
+            self.assertTrue(json.loads(r_gb.stdout)["promoted_to_full"])
+            with open(os.path.join(home, "APP", "fast-2.json")) as f:
+                m2 = json.load(f)
+            self.assertEqual(m2["risk_tier"], "full")
+
 
 if __name__ == "__main__":
     unittest.main()

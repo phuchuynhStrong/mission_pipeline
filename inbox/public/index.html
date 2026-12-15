@@ -5056,9 +5056,20 @@ body.modal-open { overflow: hidden; }
     const all = pdata.proposals || [];
     const n = (st) => all.filter((p) => p.status === st).length;
     const ap = n("approved"), rj = n("rejected"), nr = n("needs_review"), tot = all.length || 1;
+    const runAuditBtn = h("button", {
+      type: "button",
+      class: "btn",
+      style: "margin-left:auto",
+      onclick: async () => {
+        const r = await api("/api/health/weekly-audit", { method: "POST", body: JSON.stringify({ days: 7 }) });
+        if (!r.ok) { $("ierr").textContent = "Weekly audit failed: HTTP " + r.status + (r.body && r.body.error ? " (" + r.body.error + ")" : ""); $("ierr").hidden = false; }
+        else { $("ierr").hidden = true; toast("Triggered /factory-weekly (7d)"); }
+      },
+    }, "Run Weekly Audit");
     $("apb").replaceChildren(h("span", { class: "big" }, ap + "/" + all.length), " approved · " + rj + " rejected · " + nr + " waiting",
+      runAuditBtn,
       h("div", { class: "pbar" }, h("i", { class: "a", style: "width:" + (ap / tot) * 100 + "%" }), h("i", { class: "r", style: "width:" + (rj / tot) * 100 + "%" })),
-      h("small", { style: "color:var(--text-dim)" }, "Approving records your decision. Apply the change by hand, then run the eval."));
+      h("small", { style: "color:var(--text-dim)" }, "Approve records your decision. Approve & Run Mission dispatches a standard PR mission for review."));
     const F = [["needs_review", "Needs review"], ["approved", "Approved"], ["rejected", "Rejected"]];
     $("pfilters").replaceChildren(...F.map(([k, label]) => {
       const b = h("button", { type: "button", role: "tab", "aria-selected": String(pfilter === k), class: pfilter === k ? "on" : "" }, label, h("span", { class: "c" }, String(n(k))));
@@ -5077,19 +5088,31 @@ body.modal-open { overflow: hidden; }
         const ta = h("textarea", { placeholder: "Note (optional)" });
         ta.value = pnotes.get(p.id) || "";
         ta.addEventListener("input", () => pnotes.set(p.id, ta.value));
-        const go = (decision) => async () => {
-          const r = await api("/api/proposals/" + encodeURIComponent(p.id) + "/decide", { method: "POST", body: JSON.stringify({ decision, note: ta.value }) });
+        const go = (decision, dispatch = false) => async () => {
+          const payload = dispatch ? { decision, note: ta.value, dispatch: true } : { decision, note: ta.value };
+          const r = await api("/api/proposals/" + encodeURIComponent(p.id) + "/decide", { method: "POST", body: JSON.stringify(payload) });
           if (!r.ok) { $("ierr").textContent = "Decide failed: HTTP " + r.status; $("ierr").hidden = false; }
-          else toast("Proposal " + decision);
+          else if (dispatch) {
+            const d = r.body && r.body.dispatch;
+            if (d && d.ok) { $("ierr").hidden = true; toast("Approved & dispatched mission"); }
+            else { $("ierr").textContent = "Approved, but mission dispatch failed: " + ((d && d.error) || "unknown error"); $("ierr").hidden = false; }
+          } else { $("ierr").hidden = true; toast("Proposal " + decision); }
           pnotes.delete(p.id); loadPhase2();
         };
-        box.push(ta, h("div", { class: "send" }, h("button", { type: "button", class: "btn pri", onclick: go("approved") }, "Approve"), h("button", { type: "button", class: "btn", onclick: go("rejected") }, "Reject")));
+        box.push(ta, h("div", { class: "send" },
+          h("button", { type: "button", class: "btn pri", onclick: go("approved", true) }, "Approve & Run Mission"),
+          h("button", { type: "button", class: "btn", onclick: go("approved", false) }, "Approve"),
+          h("button", { type: "button", class: "btn", onclick: go("rejected", false) }, "Reject")));
       } else if (p.decision) {
-        box.push(h("p", { class: "meta" }, str(p.status) + " " + age(p.decision.at) + (p.decision.note ? " · “" + str(p.decision.note) + "”" : "")));
+        const disp = p.dispatch
+          ? (p.dispatch.ok ? " · mission dispatched (" + str(p.dispatch.message_id || p.dispatch.mode || "ok") + ")" : " · dispatch failed (" + str(p.dispatch.error || "error") + ")")
+          : "";
+        box.push(h("p", { class: "meta" }, str(p.status) + " " + age(p.decision.at) + (p.decision.note ? " · “" + str(p.decision.note) + "”" : "") + disp));
       }
       return h("article", { class: "prop" }, h("h3", {}, str(p.title)), h("p", { class: "why" }, str(p.why)),
         ev.length ? h("p", { class: "meta" }, "Evidence: ", ev) : null,
         p.target ? h("p", { class: "meta" }, "Changes: ", h("code", {}, str(p.target))) : null,
+        p.draft_eval_path ? h("p", { class: "meta" }, "Draft eval: ", h("code", {}, str(p.draft_eval_path))) : null,
         renderDiffBlock(p),
         h("p", { class: "meta" }, "Proposed " + age(p.created)), ...box);
     }) : [h("p", { class: "empty", style: "padding:0 20px" }, all.length ? "None in this filter." : "No proposals yet. Run /factory-weekly to generate proposals.")]));

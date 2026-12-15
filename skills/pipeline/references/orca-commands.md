@@ -67,9 +67,13 @@ python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py move-doc <slug> <id> --t
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py remove-old-plan <slug> <id>               # Cleanup -> {"removed","kept"}
 orca worktree rm --worktree name:<id> --json                                 # Finish only; never --force
 
+# role config (single source of truth: references/roles.json + optional ~/.claude/pipeline/roles.json overrides)
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py role get <role>            # -> --agent ... --model ... --effort ... [--keep-open]
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py role list [--json]
+
 # implementers, reviewer, greptile reviewer: mission worktree
 orca orchestration worker-start --spec "..." --task-title "build <id> task <n>" \
-  --worktree name:<id> --agent claude --model opus --effort low --run <shared> --json
+  --worktree name:<id> --agent claude --model opus --effort medium --run <shared> --json
 orca orchestration worker-start --spec "..." --task-title "build <id> task <n>" \
   --worktree name:<id> --terminal <handle> --run <shared> --json                         # reuse (serial build only; a fix round is a fresh worker)
 orca orchestration worker-start --spec "..." --task-title "review <id> r<n>" \

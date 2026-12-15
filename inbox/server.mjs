@@ -15,7 +15,10 @@ import { parseGuidedReview, verifyGuidedReviewCoverage } from './lib/guided_revi
 import { overview, defaultWorkerList, clearNotice, resumeWatchdog } from './lib/overview.mjs';
 import { missionDetail } from './lib/mission.mjs';
 import { epicDetail } from './lib/epic.mjs';
-import { health, setMetric, listProposals, decideProposal, evalsDir } from './lib/health.mjs';
+import {
+  health, setMetric, listProposals, decideProposal, evalsDir,
+  defaultSelfRepo, buildProposalMissionPrompt, recordProposalDispatch,
+} from './lib/health.mjs';
 import {
   createSchedule, claimStartNow, recordScheduleDelivery, cancelSchedule, updateSchedule,
   launchBody, sendOutsideAsk, defaultRepoList,
@@ -1610,6 +1613,36 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
       }
       return sendJson(res, 200, await health({ home, evals }));
     }
+    if (method === 'POST' && p === '/api/health/weekly-audit') {
+      const body = await readBody(req);
+      const rawDays = Number(body.days ?? 7);
+      const days = Number.isInteger(rawDays) && rawDays >= 1 && rawDays <= 365 ? rawDays : 7;
+      const repo = typeof body.repo === 'string' && body.repo.trim() ? body.repo.trim() : defaultSelfRepo();
+      const prompt = `/factory-weekly ${days}`;
+      if (isHub) {
+        let targetId = typeof body.machine_id === 'string' ? body.machine_id.trim() : '';
+        if (!targetId) {
+          const online = (await listMachines(home, hubOpts)).filter((m) => m.status === 'online');
+          if (online.length === 1) targetId = online[0].id;
+          else return sendJson(res, 400, { error: 'machine_id_required', online_machines: online.map((m) => ({ id: m.id, name: m.name })) });
+        }
+        return dispatchHubCommand(res, {
+          machine_id: targetId,
+          type: 'dispatch_mission',
+          allowDraining: false,
+          payload: { ticket: '', prompt, repo, base_branch: '', autopilot: false, mode: 'normal' },
+        });
+      }
+      if (!hasSender) return sendJson(res, 409, { error: NO_SENDER_ERROR });
+      const result = await sendOutsideAsk({
+        home,
+        subject: `Run /factory-weekly (${days}d)`,
+        body: prompt,
+        ...deliverOpts,
+      });
+      if (!result.ok) return sendJson(res, 502, { ok: false, error: result.error });
+      return sendJson(res, 200, { ok: true, days, message_id: result.message_id });
+    }
     if (method === 'GET' && p === '/api/proposals') {
       if (isHub) {
         const machineId = url.searchParams.get('machine') || null;
@@ -1672,7 +1705,62 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
           return sendJson(res, 200, { line: await setMetric(home, pid, body.field, body.value) });
         }
         if (ph[1] === 'proposals' && ph[3] === 'decide') {
-          return sendJson(res, 200, { proposal: await decideProposal(home, pid, body.decision, body.note) });
+          let proposal = await decideProposal(home, pid, body.decision, body.note);
+          if (body.decision === 'approved' && body.dispatch === true) {
+            const repo = typeof body.repo === 'string' && body.repo.trim() ? body.repo.trim() : defaultSelfRepo();
+            const base_branch = typeof body.base_branch === 'string' ? body.base_branch.trim() : '';
+            const autopilot = body.autopilot === true;
+            const prompt = buildProposalMissionPrompt(proposal);
+            if (isHub) {
+              let targetId = typeof body.machine_id === 'string' ? body.machine_id.trim() : '';
+              if (body.queue === true || targetId === '__queue__') {
+                const item = await scheduler.enqueueItem({ ticket: '', prompt, repo, base_branch, autopilot, mode: 'normal', priority: body.priority });
+                const sweep = await scheduler.runAutoDispatch({ wait: true });
+                const updated = (await scheduler.listQueue({ includeClosed: true })).find((x) => x.id === item.id) || item;
+                const dispatch = { ok: true, mode: updated.status === 'dispatched' ? 'auto_dispatched' : 'queued', repo, message_id: updated.id, error: null };
+                proposal = await recordProposalDispatch(home, pid, dispatch);
+                return sendJson(res, 200, { proposal, dispatch, item: updated, auto_dispatched: sweep.dispatched || [] });
+              }
+              if (!targetId) {
+                const online = (await listMachines(home, hubOpts)).filter((m) => m.status === 'online');
+                if (online.length === 1) targetId = online[0].id;
+              }
+              if (!targetId) {
+                const dispatch = { ok: false, mode: 'hub', repo, message_id: null, error: 'machine_id_required' };
+                proposal = await recordProposalDispatch(home, pid, dispatch);
+                return sendJson(res, 200, { proposal, dispatch });
+              }
+              const dispatch = { ok: true, mode: 'hub', repo, message_id: targetId, error: null };
+              proposal = await recordProposalDispatch(home, pid, dispatch);
+              return dispatchHubCommand(res, {
+                machine_id: targetId,
+                type: 'dispatch_mission',
+                allowDraining: false,
+                payload: { ticket: '', prompt, repo, base_branch, start_at: null, autopilot, mode: 'normal' },
+              });
+            }
+            if (!hasSender) {
+              const dispatch = { ok: false, mode: 'now', repo, message_id: null, error: NO_SENDER_ERROR };
+              proposal = await recordProposalDispatch(home, pid, dispatch);
+              return sendJson(res, 200, { proposal, dispatch });
+            }
+            const result = await sendOutsideAsk({
+              home,
+              subject: 'Launch proposal ' + pid,
+              body: launchBody({ ticket: '', prompt, repo, base_branch, autopilot, mode: 'normal' }),
+              ...deliverOpts,
+            });
+            const dispatch = {
+              ok: Boolean(result.ok),
+              mode: 'now',
+              repo,
+              message_id: result.message_id || null,
+              error: result.ok ? null : (result.error || 'dispatch_failed'),
+            };
+            proposal = await recordProposalDispatch(home, pid, dispatch);
+            return sendJson(res, 200, { proposal, dispatch });
+          }
+          return sendJson(res, 200, { proposal });
         }
       } catch (err) {
         if (err?.code === 'NOT_FOUND') return sendJson(res, 404, { error: 'not_found' });
