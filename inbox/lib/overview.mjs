@@ -101,6 +101,10 @@ export function missionView(m) {
     repo_slug: m.repo_slug || m.__slug,
     id: m.id,
     ticket: m.ticket ?? null,
+    tickets: Array.isArray(m.tickets) && m.tickets.length
+      ? m.tickets.filter((x) => typeof x === 'string' && x.trim())
+      : (typeof m.ticket === 'string' && m.ticket.trim() ? [m.ticket.trim()] : []),
+    dropped_tickets: Array.isArray(m.dropped_tickets) ? m.dropped_tickets : [],
     title: m.title ?? null,
     stage: m.stage ?? null,
     status,

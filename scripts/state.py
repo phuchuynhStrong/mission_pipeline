@@ -162,9 +162,40 @@ def walk(data, dotted, create=True):
     return node, keys[-1]
 
 
+def parse_tickets_arg(raw_ticket, raw_tickets):
+    """Parse --ticket / --tickets (comma or whitespace separated) into a deduplicated ordered list."""
+    out = []
+    seen = set()
+    sources = []
+    if raw_tickets:
+        sources.extend(re.split(r"[\s,]+", str(raw_tickets).strip()))
+    if raw_ticket:
+        sources.append(str(raw_ticket).strip())
+    for tok in sources:
+        tok = tok.strip()
+        if not tok:
+            continue
+        key = tok.upper()
+        if key not in seen:
+            seen.add(key)
+            out.append(tok)
+    return out
+
+
+def mission_tickets(m):
+    """Active ticket list for a mission: tickets[] if present, else [ticket] if non-empty, else []."""
+    ts = m.get("tickets")
+    if isinstance(ts, list) and ts:
+        return [str(t).strip() for t in ts if isinstance(t, str) and t.strip()]
+    t = (m.get("ticket") or "").strip()
+    return [t] if t else []
+
+
 def cmd_new(a):
+    tickets = parse_tickets_arg(a.ticket, getattr(a, "tickets", None))
+    primary_ticket = tickets[0] if tickets else ""
     data = {
-        "id": a.id, "ticket": a.ticket or "", "title": a.title or "",
+        "id": a.id, "ticket": primary_ticket, "title": a.title or "",
         "repo": a.repo or "", "repo_slug": a.slug, "run_id": a.run_id,
         "dispatches": [], "settled": [],
         "base_branch": a.base_branch or "", "created": now(), "updated": "",
@@ -195,6 +226,11 @@ def cmd_new(a):
         },
         "events": [{"at": now(), "text": "mission created"}],
     }
+    if len(tickets) > 1:
+        data["tickets"] = tickets
+        data["dropped_tickets"] = []
+        data["stages"]["precheck"]["posts"] = {}
+        data["stages"]["qa"]["pages"] = {}
     if a.epic:
         # an epic child: it waits at queue for the order, then for the merges in waits_for (design 6.2)
         data["epic"] = a.epic
@@ -206,6 +242,32 @@ def cmd_new(a):
         sys.exit(f"exists: {path_of(a.slug, a.id)}")
     save(a.slug, a.id, data)
     print(path_of(a.slug, a.id))
+
+
+def cmd_drop_ticket(a):
+    try:
+        m = load(a.slug, a.id)
+    except (OSError, ValueError):
+        print(f"refused: no readable mission {path_of(a.slug, a.id)}", file=sys.stderr)
+        sys.exit(3)
+    active = mission_tickets(m)
+    want = (a.ticket or "").strip().upper()
+    matched = next((t for t in active if t.upper() == want), None)
+    if not matched:
+        print(f"refused: ticket {a.ticket} not in active tickets {active}", file=sys.stderr)
+        sys.exit(3)
+    if len(active) <= 1:
+        print(f"refused: cannot drop last ticket {matched}; abort the mission instead", file=sys.stderr)
+        sys.exit(3)
+    remaining = [t for t in active if t != matched]
+    m["tickets"] = remaining
+    if (m.get("ticket") or "").upper() == matched.upper():
+        m["ticket"] = remaining[0]
+    m.setdefault("dropped_tickets", []).append({"ticket": matched, "at": now(), "reason": a.reason or ""})
+    note_txt = f"dropped {matched}: {a.reason}" if a.reason else f"dropped {matched}"
+    m.setdefault("events", []).append({"at": now(), "text": note_txt})
+    save(a.slug, a.id, m)
+    print(json.dumps({"dropped": matched, "tickets": remaining}))
 
 
 def lane_key(lane):
@@ -991,10 +1053,13 @@ def cmd_escalate(a):
     detail_abs = os.path.abspath(a.detail) if a.detail else None
     options = parse_structured_options(a.option, getattr(a, "option_json", None))
     detail_snapshot = capture_detail_snapshot(d, iid, detail_abs, at) if detail_abs else None
+    mission_meta = {"repo_slug": a.slug, "id": a.id, "ticket": m.get("ticket") or None, "title": m.get("title") or ""}
+    if isinstance(m.get("tickets"), list) and m.get("tickets"):
+        mission_meta["tickets"] = list(m["tickets"])
     item = {
         "id": iid, "created": at, "updated": at,
         "station": a.station,
-        "mission": {"repo_slug": a.slug, "id": a.id, "ticket": m.get("ticket") or None, "title": m.get("title") or ""},
+        "mission": mission_meta,
         "question": a.question, "options": options,
         "recommendation": a.recommendation, "detail_path": detail_abs,
         "route": route,
@@ -1232,9 +1297,12 @@ def cmd_metrics(a):
         merged, opened, created = ms_of(a.merged_at), ms_of(a.pr_created_at) if a.pr_created_at else None, ms_of(m.get("created"))
         stamp = datetime.datetime.now().strftime("%Y%m%dT%H%M%S")
         files_dir = os.path.join(ROOT, FILES, a.slug, a.id)
+        metric_mission = {"repo_slug": a.slug, "id": a.id, "ticket": m.get("ticket") or None, "title": m.get("title") or ""}
+        if isinstance(m.get("tickets"), list) and m.get("tickets"):
+            metric_mission["tickets"] = list(m["tickets"])
         line = {
             "kind": "line", "id": f"{stamp}-{a.slug}-{a.id}", "at": now(),
-            "mission": {"repo_slug": a.slug, "id": a.id, "ticket": m.get("ticket") or None, "title": m.get("title") or ""},
+            "mission": metric_mission,
             "pr": {"number": pr.get("number") or None, "url": pr.get("url") or None},
             "merged_at": a.merged_at, "merge_sha": a.merge_sha, "pr_created_at": a.pr_created_at or None,
             "pr_open_to_merge_min": round((merged - opened) / 60000, 1) if merged and opened and merged >= opened else None,
@@ -1942,11 +2010,13 @@ def main():
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="cmd", required=True)
     n = sub.add_parser("new"); n.add_argument("slug"); n.add_argument("id")
-    n.add_argument("--ticket"); n.add_argument("--title"); n.add_argument("--repo"); n.add_argument("--base-branch")
+    n.add_argument("--ticket"); n.add_argument("--tickets"); n.add_argument("--title"); n.add_argument("--repo"); n.add_argument("--base-branch")
     n.add_argument("--run-id", required=True); n.add_argument("--kind", choices=["bug", "feature"]); n.add_argument("--epic")
     n.add_argument("--risk-tier", dest="risk_tier", choices=["fast", "full"], default="full")
     n.add_argument("--autopilot", action="store_true")
     n.set_defaults(fn=cmd_new)
+    dt = sub.add_parser("drop-ticket"); dt.add_argument("slug"); dt.add_argument("id"); dt.add_argument("ticket"); dt.add_argument("--reason")
+    dt.set_defaults(fn=cmd_drop_ticket)
     s = sub.add_parser("set"); s.add_argument("slug"); s.add_argument("id"); s.add_argument("pairs", nargs="+")
     s.set_defaults(fn=cmd_set)
     ab = sub.add_parser("abort"); ab.add_argument("slug"); ab.add_argument("id"); ab.add_argument("--reason")

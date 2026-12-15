@@ -118,9 +118,11 @@ export function rowsOf(list: Mission[], now: number): Row[] {
     .filter(m => !isClosed(m))
     .map(m => {
       const badge = badgeOf(m)
+      const tickets = Array.isArray(m.tickets) ? m.tickets.filter(t => typeof t === 'string' && t.trim()) : []
+      const ticketLabel = tickets.length > 1 ? `${tickets[0]}+${tickets.length - 1}` : (m.ticket || m.id)
       return {
         id: m.id,
-        ticket: m.ticket || m.id,
+        ticket: ticketLabel,
         tone: toneOf(m),
         stage: stageWordOf(m),
         badge,

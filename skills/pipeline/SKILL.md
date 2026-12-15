@@ -116,6 +116,7 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
    `--plan-only` in the arguments (or `/pipeplan`) → **Plan mode** (below): pick `prep_dir`
    (Plan mode, Folder), then `state.py set ... mode=plan prep_dir=<rel>`.
    A Linear ticket with child tickets is an epic: **Epics**, E1 (below), not one mission.
+   Two or more Linear tickets (optionally with `--name "<group>"`) start one multi-ticket mission: **Multi-ticket bundles**, B1 (below).
    Open the board: `/pboard`. No mission creates its own Run.
 
    **Another coordinator?** Before Binding, read the `terminal` field of
@@ -180,7 +181,8 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
      questions on the page, or reply brainstorm to design it with the senior.' --detail
      <files>/validate.html`, then `events+="inbox item <item id>"`. End the turn.
    - The user's answer (chat, an ask, or the inbox): `brainstorm` (that word alone) → step 3
-     (brainstorm). Any other text → `state.py file write <repo-basename> <id>
+     (brainstorm). For a multi-ticket bundle, `drop <TICKET> ...` (or the `Drop unclear` option) →
+     **Multi-ticket bundles**, B2. Any other text → `state.py file write <repo-basename> <id>
      validate-answers.md` with the answer text as it is, then step 3 (auto) with `{answers_path}`
      = that file. Either way set `stages.validate.status=done attention=null` in that step (and
      `escalate-close --item` when the answer did not come from the inbox).
@@ -215,7 +217,8 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
    **Plan mode**: spec and plan both inside `<prep_dir>` → Cleanup (Plan mode, Switch), then P1;
    otherwise Switch. Never step 5. The mission has `epic` → **Epics**: `stages.queue.status` is `pending` → E2;
    any other (the spec ran again in E5) → back to E5. Never step 5 here.
-5. **Worktree.** Ticket first (skip with no ticket): `orca linear issue <TICKET> --json`; if the
+5. **Worktree.** Ticket first (skip with no ticket; for a multi-ticket bundle, loop over every active
+   ticket in `tickets`): `orca linear issue <TICKET> --json`; if the
    state `type` is `triage`, `backlog` or `unstarted`, `orca linear status set <TICKET> --to
    "In Progress" --json`, `events+="ticket In Progress"`. A `started` or later state stays as it
    is. On `linear_invalid_state` leave it and tell the user; any other Linear error: follow the
@@ -415,7 +418,8 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
    1. Release any worker the mission still holds: `worker-show --dispatch <id>` for each id in
       its `dispatches`, release what is still reclaimable (`terminal close` on `retained`); stop
       its watchers (`TaskStop`).
-   2. Ticket (skip with no ticket): `orca linear issue <TICKET> --json`; only when the state name
+   2. Ticket (skip with no ticket; for a multi-ticket bundle, loop over every active ticket in
+      `tickets`; dropped tickets stay untouched): `orca linear issue <TICKET> --json`; only when the state name
       is `In Progress`, `orca linear status set <TICKET> --to "Dev Complete" --json`,
       `events+="ticket Dev Complete"`. Any other state stays as it is; tell the user its name. On
       `linear_invalid_state` leave it and tell the user; any other Linear error: follow the
@@ -538,6 +542,64 @@ commit.
     `stages.plan.old_path=""`. Not set → nothing.
   - Never switch back to the full flow.
 - **Abort** in plan mode leaves `<prep_dir>` behind, untracked or modified; tell the user.
+
+## Multi-ticket bundles
+
+Design: `docs/superpowers/specs/2026-12-15-multi-ticket-mission-design.md`. Several small, related
+tickets in the same app area run in **one mission**: one worktree, one branch, one PR, and **one
+shared live walk (`precheck`)**. Commits, spec/plan ownership, Linear transitions, precheck ticket
+posts, and QA handoffs (`qa-handoff-<TICKET>.html`) stay separated per ticket. A bundle is a normal
+mission record with `tickets: [...]` and `dropped_tickets: []` (not an epic).
+
+**B1. Intake.** `/pipeline <T1> <T2> ... [--name "<group>"] [--repo <repo>]` (or multi-ticket Inbox
+Launch ask):
+1. Fetch every ticket with `orca linear issue <T> --children --depth 1 --json`. Any ticket with
+   children (an epic) → refuse with a notice and create nothing. Skip `completed`, `canceled`, or
+   `duplicate` tickets with a notice; if 1 remains → normal single-ticket Intake; if 0 → refuse.
+2. Mission id & branch: with `--name "<group>"`, `id` = slugified group name, `title` = `<group>`;
+   without `--name`, `id` = `<first-ticket-lower>-bundle`, `title` = short area title synthesized from
+   the tickets. Branch is `feature/<id>`.
+3. `state.py new <repo-basename> <id> --tickets <T1,T2,...> --title '<title>' --repo <repo>
+   --base-branch <base> --run-id <shared>` (plus `--autopilot` if requested).
+4. Write `mission.md` with `state.py file write <repo-basename> <id> mission.md`: a bundle header
+   listing the group name and all active tickets, followed by one `## <TICKET>: <title>` section per
+   ticket with its full description and comments. Then run step 2 (Read) once across the shared area.
+
+**B2. Validate & drop.** The validator emits per-ticket verdicts (`CLEAR [tier: fast|full]` or
+`UNCLEAR`) in `validate.md` / `validate.html`. `risk_tier=fast` only when **every** ticket is
+`CLEAR [tier: fast]`. When some tickets are `UNCLEAR`, include a `Drop unclear (<list>)` option on
+the `validate` inbox item. If the user chooses drop (or replies `drop <TICKET> ...`):
+1. Run `state.py drop-ticket <repo-basename> <id> <TICKET> --reason 'unclear at validate'` for each
+   dropped ticket (refused if it would leave 0 tickets → abort instead).
+2. Write `validate-answers.md` noting which tickets were dropped (plus any answers for kept tickets),
+   clear `attention`, and proceed to step 3 (Spec) with the remaining `tickets`.
+Post-build drops (at Review, Precheck, or UI review) use the normal `Fix` path: the user's text tells
+the fix-round implementer to revert `<TICKET>`'s changes, and the coordinator runs
+`state.py drop-ticket <repo-basename> <id> <TICKET> --reason '<why>'` so Linear/QA skip it.
+
+**B3. Spec, Plan, Build, Review, PR.**
+- `senior` writes one `spec.md` with shared area context + one `## <TICKET>` section per active
+  ticket. `planner` tags every task with exactly one `ticket: <TICKET>` (no mixed-ticket tasks).
+- Implementers commit with `#<TASK_TICKET> <type>(<scope>): <what>` (one ticket per commit).
+- `mission_ops.py diff-check` automatically checks bundle commit prefixes and per-ticket coverage.
+- `reviewer` writes `pr-body.md` with PR title `<type>(<scope>): <group title> (#T1 #T2 ...)` and
+  `Closes T1, Closes T2, ...` in the body. 1 PR, 1 Greptile pass.
+
+**B4. Shared Precheck (1 live walk), Per-Ticket Posts & N QA Handoffs.**
+- **Precheck (step 8b.1):** Pass `{TICKETS}` = comma-separated active `tickets` and `{spec_path}` to
+  the precheck worker so `autogate` / `wb-ai-check` boots the simulator/app **once**, walks all
+  active tickets in one session, and tags each walked case in `precheck.json` / `autogate.json` with
+  `ticket`.
+- **Ticket post (step 8b.1b):** Start **1** `ticket post` worker with `{TICKETS}` = active `tickets`.
+  It filters `precheck.json` per ticket, checks each with `mission_ops.py comment-check <slug> <id>
+  --name ticket-comment-<T>.md`, posts each ticket's own comment, and returns per-ticket URLs
+  recorded in `stages.precheck.posts.<T>`.
+- **QA draft (step 8 merged path):** Start **1** `qa draft` worker with `{TICKETS}` = active
+  `tickets`. It generates N separate `<files>/qa-handoff-<T>.html` pages from the shared walk + diff,
+  checks each with `mission_ops.py confirm-count <slug> <id> --name qa-handoff-<T>.html`, publishes
+  and comments on every ticket with 0 open CONFIRM boxes, and raises at most one `qa_confirm` stop
+  listing any tickets still holding open CONFIRM boxes. Record per-ticket results in
+  `stages.qa.pages.<T>`.
 
 ## Epics
 

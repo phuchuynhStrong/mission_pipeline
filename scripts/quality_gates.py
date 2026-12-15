@@ -189,7 +189,7 @@ def _is_prod_code(path):
     return low.endswith(PROD_EXTS)
 
 
-def check_diff(worktree, base_branch, spec_path="", plan_path=""):
+def check_diff(worktree, base_branch, spec_path="", plan_path="", tickets=None):
     """Deterministic pre-review static quality audit of `git diff base_branch...HEAD`."""
     if not worktree or not base_branch:
         return {
@@ -274,7 +274,12 @@ def check_diff(worktree, base_branch, spec_path="", plan_path=""):
                             })
             cur_line += 1
 
-    # Check commit messages for workflow jargon leaks
+    # Check commit messages for workflow jargon leaks (and bundle ticket separation)
+    active_tickets = [t.strip() for t in (tickets or []) if isinstance(t, str) and t.strip()]
+    is_bundle = len(active_tickets) > 1
+    bundle_counts = {t: 0 for t in active_tickets}
+    bundle_untagged = []
+    bundle_mixed = []
     log_r = _git(worktree, "log", "--format=%h %s", f"{base_branch}..HEAD")
     if log_r.returncode == 0:
         for line in log_r.stdout.splitlines():
@@ -283,6 +288,36 @@ def check_diff(worktree, base_branch, spec_path="", plan_path=""):
                     "code": "DIFF-COMMIT-LEAK",
                     "message": f"commit message contains internal workflow term: {line}",
                 })
+            if is_bundle:
+                parts = line.split(" ", 1)
+                sha = parts[0] if parts else ""
+                subj = parts[1].strip() if len(parts) > 1 else ""
+                if re.match(r"^(?:#[A-Za-z]+-\d+\s+)?docs\(", subj, re.IGNORECASE):
+                    continue
+                matched = [t for t in active_tickets if re.search(rf"(?:#|\b){re.escape(t)}\b", subj, re.IGNORECASE)]
+                if len(matched) == 0:
+                    bundle_untagged.append(line)
+                    warnings.append({
+                        "code": "DIFF-BUNDLE-COMMIT-UNTAGGED",
+                        "message": f"commit {sha} has no #<TICKET> tag from bundle ({', '.join(active_tickets)}): {subj}",
+                    })
+                elif len(matched) > 1:
+                    bundle_mixed.append(line)
+                    for t in matched:
+                        bundle_counts[t] += 1
+                    warnings.append({
+                        "code": "DIFF-BUNDLE-COMMIT-MIXED",
+                        "message": f"commit {sha} references multiple bundle tickets ({', '.join(matched)}); keep commits separated per ticket",
+                    })
+                else:
+                    bundle_counts[matched[0]] += 1
+    if is_bundle:
+        missing_tickets = [t for t, c in bundle_counts.items() if c == 0]
+        if missing_tickets:
+            warnings.append({
+                "code": "DIFF-BUNDLE-TICKET-MISSING",
+                "message": f"bundle ticket(s) have no commits: {', '.join(missing_tickets)}",
+            })
 
     if prod_files and not test_files:
         warnings.append({
@@ -313,21 +348,29 @@ def check_diff(worktree, base_branch, spec_path="", plan_path=""):
 
     fast_lane = evaluate_fast_lane(files)
 
+    stats = {
+        "files_changed": len(files),
+        "prod_files": len(prod_files),
+        "test_files": len(test_files),
+        "lines_added": total_added,
+        "lines_deleted": total_deleted,
+        "largest_file": largest_file[0],
+        "largest_file_lines": largest_file[1],
+        "missing_plan_acs": missing_acs,
+    }
+    if is_bundle:
+        stats["bundle_commits"] = {
+            "per_ticket": bundle_counts,
+            "untagged": bundle_untagged,
+            "mixed": bundle_mixed,
+        }
+
     return {
         "ok": len(errors) == 0,
         "errors": errors,
         "warnings": warnings,
         "fast_lane": fast_lane,
-        "stats": {
-            "files_changed": len(files),
-            "prod_files": len(prod_files),
-            "test_files": len(test_files),
-            "lines_added": total_added,
-            "lines_deleted": total_deleted,
-            "largest_file": largest_file[0],
-            "largest_file_lines": largest_file[1],
-            "missing_plan_acs": missing_acs,
-        },
+        "stats": stats,
     }
 
 

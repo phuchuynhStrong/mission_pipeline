@@ -10,9 +10,14 @@ export type MissionStage = { status: StageStatus; number?: number; url?: string 
 /** Set by the coordinator while a mission waits on the user; the board draws a `switch` button for it. */
 export type MissionAttention = { terminal: string; reason: string }
 
+export type DroppedTicket = { ticket: string; at: string; reason: string }
+
 export type Mission = {
   id: string
   ticket: string
+  /** Multi-ticket bundle (design 2026-12-15): active ticket IDs in order; absent on legacy single-ticket missions. */
+  tickets?: string[]
+  dropped_tickets?: DroppedTicket[]
   title: string
   repo_slug: string
   stage: MissionStageName | string

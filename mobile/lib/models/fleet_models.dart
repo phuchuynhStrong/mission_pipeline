@@ -334,11 +334,34 @@ class StageStatusInfo {
   }
 }
 
+class DroppedTicket {
+  const DroppedTicket({
+    required this.ticket,
+    this.at,
+    this.reason,
+  });
+
+  final String ticket;
+  final String? at;
+  final String? reason;
+
+  factory DroppedTicket.fromJson(dynamic raw) {
+    final json = _asMap(raw);
+    return DroppedTicket(
+      ticket: _asString(json['ticket']),
+      at: _asNullableString(json['at']),
+      reason: _asNullableString(json['reason']),
+    );
+  }
+}
+
 class MissionSummary {
   const MissionSummary({
     required this.repoSlug,
     required this.id,
     this.ticket,
+    this.tickets = const [],
+    this.droppedTickets = const [],
     this.title,
     this.stage,
     this.status,
@@ -366,6 +389,8 @@ class MissionSummary {
   final String repoSlug;
   final String id;
   final String? ticket;
+  final List<String> tickets;
+  final List<DroppedTicket> droppedTickets;
   final String? title;
   final String? stage;
   final String? status;
@@ -389,6 +414,14 @@ class MissionSummary {
   final String? machineName;
   final String? machineStatus;
 
+  bool get isBundle => tickets.length > 1;
+
+  String get ticketLabel {
+    if (tickets.length > 1) return '${tickets.first}+${tickets.length - 1}';
+    if (ticket != null && ticket!.isNotEmpty) return ticket!;
+    return id;
+  }
+
   String get displayTitle {
     if (title != null && title!.isNotEmpty) return title!;
     if (ticket != null && ticket!.isNotEmpty) return ticket!;
@@ -407,6 +440,13 @@ class MissionSummary {
       repoSlug: _asString(json['repo_slug']),
       id: _asString(json['id']),
       ticket: _asNullableString(json['ticket']),
+      tickets: _asStringList(json['tickets']),
+      droppedTickets: (json['dropped_tickets'] is List)
+          ? (json['dropped_tickets'] as List)
+              .map(DroppedTicket.fromJson)
+              .where((d) => d.ticket.isNotEmpty)
+              .toList(growable: false)
+          : const [],
       title: _asNullableString(json['title']),
       stage: _asNullableString(json['stage']),
       status: _asNullableString(json['status']),
@@ -660,18 +700,390 @@ class EpicDetail {
   }
 }
 
+class DetailSnapshotInfo {
+  const DetailSnapshotInfo({
+    required this.sha256,
+    this.size = 0,
+    this.file,
+    this.capturedAt,
+  });
+
+  final String sha256;
+  final int size;
+  final String? file;
+  final String? capturedAt;
+
+  static DetailSnapshotInfo? tryParse(dynamic raw) {
+    if (raw is! Map) return null;
+    final m = _asMap(raw);
+    final sha = _asString(m['sha256']).trim();
+    final file = _asNullableString(m['file']);
+    if (sha.isEmpty && (file == null || file.isEmpty)) return null;
+    return DetailSnapshotInfo(
+      sha256: sha,
+      size: _asInt(m['size'], 0),
+      file: file,
+      capturedAt: _asNullableString(m['captured_at']),
+    );
+  }
+}
+
+/// Inline draft or persisted annotation (line-anchored or image pin).
+class DraftAnnotation {
+  const DraftAnnotation({
+    this.id = '',
+    required this.kind, // 'line' | 'image_pin'
+    this.file,
+    this.lineStart,
+    this.lineEnd,
+    this.quote,
+    this.xPct,
+    this.yPct,
+    this.pin,
+    required this.comment,
+    this.version,
+  });
+
+  final String id;
+  final String kind;
+  final String? file;
+  final int? lineStart;
+  final int? lineEnd;
+  final String? quote;
+  final double? xPct;
+  final double? yPct;
+  final int? pin;
+  final String comment;
+  final String? version; // 'sent' | 'current'
+
+  bool get isImagePin => kind == 'image_pin';
+  bool get isLine => kind != 'image_pin';
+
+  String get locationLabel {
+    final baseFile = file != null && file!.isNotEmpty
+        ? file!.split('/').last
+        : null;
+    if (isImagePin) {
+      final pinLabel = pin != null ? 'Pin #$pin' : 'Pin';
+      final coords = (xPct != null && yPct != null)
+          ? ' (${xPct!.toStringAsFixed(1)}%, ${yPct!.toStringAsFixed(1)}%)'
+          : '';
+      return baseFile != null ? '$baseFile · $pinLabel$coords' : '$pinLabel$coords';
+    }
+    String lines = '';
+    if (lineStart != null) {
+      lines = (lineEnd != null && lineEnd != lineStart)
+          ? 'L$lineStart–L$lineEnd'
+          : 'L$lineStart';
+    }
+    if (baseFile != null && lines.isNotEmpty) return '$baseFile:$lines';
+    if (lines.isNotEmpty) return lines;
+    return baseFile ?? 'Note';
+  }
+
+  Map<String, dynamic> toJson() {
+    if (isImagePin) {
+      return {
+        'kind': 'image_pin',
+        if (file != null && file!.isNotEmpty) 'file': file,
+        if (xPct != null) 'x_pct': double.parse(xPct!.toStringAsFixed(1)),
+        if (yPct != null) 'y_pct': double.parse(yPct!.toStringAsFixed(1)),
+        if (pin != null) 'pin': pin,
+        'comment': comment,
+        if (version != null && version!.isNotEmpty) 'version': version,
+      };
+    }
+    return {
+      'kind': 'line',
+      if (file != null && file!.isNotEmpty) 'file': file,
+      if (lineStart != null) 'line_start': lineStart,
+      if (lineEnd != null) 'line_end': lineEnd,
+      if (quote != null && quote!.isNotEmpty) 'quote': quote,
+      'comment': comment,
+      if (version != null && version!.isNotEmpty) 'version': version,
+    };
+  }
+
+  static DraftAnnotation? tryParse(dynamic raw) {
+    if (raw is! Map) return null;
+    final m = _asMap(raw);
+    final comment = _asString(m['comment']).trim();
+    if (comment.isEmpty) return null;
+    final kind = _asString(m['kind'], 'line') == 'image_pin'
+        ? 'image_pin'
+        : 'line';
+    return DraftAnnotation(
+      id: _asString(m['id']),
+      kind: kind,
+      file: _asNullableString(m['file']),
+      lineStart: _asNullableInt(m['line_start']),
+      lineEnd: _asNullableInt(m['line_end']),
+      quote: _asNullableString(m['quote']),
+      xPct: m['x_pct'] != null ? _asDouble(m['x_pct']) : null,
+      yPct: m['y_pct'] != null ? _asDouble(m['y_pct']) : null,
+      pin: _asNullableInt(m['pin']),
+      comment: comment,
+      version: _asNullableString(m['version']),
+    );
+  }
+}
+
+List<DraftAnnotation> _parseAnnotations(dynamic raw) {
+  return _asList(raw)
+      .map(DraftAnnotation.tryParse)
+      .whereType<DraftAnnotation>()
+      .toList(growable: false);
+}
+
+class ItemDetailMeta {
+  const ItemDetailMeta({
+    this.detailPath,
+    required this.filename,
+    required this.kind,
+    required this.contentType,
+    this.stale = false,
+    this.snapshotAvailable = false,
+    this.liveExists = true,
+    this.sentSha256,
+    this.currentSha256,
+    this.capturedAt,
+    this.version = 'current',
+  });
+
+  final String? detailPath;
+  final String filename;
+  final String kind; // html | image | guided_review | diff | markdown | json | text
+  final String contentType;
+  final bool stale;
+  final bool snapshotAvailable;
+  final bool liveExists;
+  final String? sentSha256;
+  final String? currentSha256;
+  final String? capturedAt;
+  final String version; // current | sent
+
+  bool get isImage => kind == 'image' || contentType.toLowerCase().startsWith('image/');
+  bool get isHtml => kind == 'html' || contentType.toLowerCase().contains('text/html');
+  bool get isGuidedReview => kind == 'guided_review';
+  bool get isDiff => kind == 'diff';
+
+  factory ItemDetailMeta.fromJson(Map<String, dynamic> json) {
+    return ItemDetailMeta(
+      detailPath: _asNullableString(json['detail_path']),
+      filename: _asString(json['filename'], 'artifact'),
+      kind: _asString(json['kind'], 'text'),
+      contentType: _asString(json['content_type'], 'text/plain'),
+      stale: _asBool(json['stale']),
+      snapshotAvailable: _asBool(json['snapshot_available']),
+      liveExists: _asBool(json['live_exists'], true),
+      sentSha256: _asNullableString(json['sent_sha256']),
+      currentSha256: _asNullableString(json['current_sha256']),
+      capturedAt: _asNullableString(json['captured_at']),
+      version: _asString(json['version'], 'current') == 'sent'
+          ? 'sent'
+          : 'current',
+    );
+  }
+}
+
+class DiffHunk {
+  const DiffHunk({
+    required this.header,
+    this.lines = const [],
+  });
+
+  final String header;
+  final List<String> lines;
+
+  /// Starting line number in the new file parsed from `@@ -a,b +c,d @@`.
+  int get newStartLine {
+    final match = RegExp(r'\+(\d+)').firstMatch(header);
+    if (match == null) return 1;
+    return int.tryParse(match.group(1)!) ?? 1;
+  }
+
+  factory DiffHunk.fromJson(dynamic raw) {
+    final json = _asMap(raw);
+    final rawLines = _asList(json['lines'])
+        .where((e) => e != null)
+        .map((e) => e.toString())
+        .toList(growable: false);
+    return DiffHunk(
+      header: _asString(json['header']),
+      lines: rawLines,
+    );
+  }
+}
+
+class GuidedReviewFile {
+  const GuidedReviewFile({
+    required this.path,
+    this.note,
+    this.inDiff = false,
+    this.status,
+    this.hunksData = const [],
+  });
+
+  final String path;
+  final String? note;
+  final bool inDiff;
+  final String? status; // added | modified | deleted | renamed | null
+  final List<DiffHunk> hunksData;
+
+  factory GuidedReviewFile.fromJson(dynamic raw) {
+    final json = _asMap(raw);
+    return GuidedReviewFile(
+      path: _asString(json['path']),
+      note: _asNullableString(json['note']),
+      inDiff: _asBool(json['in_diff']),
+      status: _asNullableString(json['status']),
+      hunksData: _asList(json['hunks_data'])
+          .map(DiffHunk.fromJson)
+          .toList(growable: false),
+    );
+  }
+}
+
+class GuidedReviewSection {
+  const GuidedReviewSection({
+    required this.id,
+    required this.title,
+    this.summary = '',
+    this.files = const [],
+  });
+
+  final String id;
+  final String title;
+  final String summary;
+  final List<GuidedReviewFile> files;
+
+  factory GuidedReviewSection.fromJson(dynamic raw) {
+    final json = _asMap(raw);
+    return GuidedReviewSection(
+      id: _asString(json['id']),
+      title: _asString(json['title']),
+      summary: _asString(json['summary']),
+      files: _asList(json['files'])
+          .map(GuidedReviewFile.fromJson)
+          .where((f) => f.path.isNotEmpty)
+          .toList(growable: false),
+    );
+  }
+}
+
+class UncoveredDiffFile {
+  const UncoveredDiffFile({
+    required this.path,
+    this.status,
+    this.hunks = const [],
+  });
+
+  final String path;
+  final String? status;
+  final List<DiffHunk> hunks;
+
+  factory UncoveredDiffFile.fromJson(dynamic raw) {
+    final json = _asMap(raw);
+    return UncoveredDiffFile(
+      path: _asString(json['path']),
+      status: _asNullableString(json['status']),
+      hunks: _asList(json['hunks'])
+          .map(DiffHunk.fromJson)
+          .toList(growable: false),
+    );
+  }
+}
+
+class GuidedReviewCoverage {
+  const GuidedReviewCoverage({
+    this.totalDiffFiles = 0,
+    this.coveredFiles = const [],
+    this.uncoveredFiles = const [],
+    this.unknownFiles = const [],
+    this.verified = false,
+    this.sections = const [],
+    this.uncoveredDiffs = const [],
+  });
+
+  final int totalDiffFiles;
+  final List<String> coveredFiles;
+  final List<String> uncoveredFiles;
+  final List<String> unknownFiles;
+  final bool verified;
+  final List<GuidedReviewSection> sections;
+  final List<UncoveredDiffFile> uncoveredDiffs;
+
+  factory GuidedReviewCoverage.fromJson(dynamic raw) {
+    final json = _asMap(raw);
+    return GuidedReviewCoverage(
+      totalDiffFiles: _asInt(json['total_diff_files'], 0),
+      coveredFiles: _asStringList(json['covered_files']),
+      uncoveredFiles: _asStringList(json['uncovered_files']),
+      unknownFiles: _asStringList(json['unknown_files']),
+      verified: _asBool(json['verified']),
+      sections: _asList(json['sections'])
+          .map(GuidedReviewSection.fromJson)
+          .toList(growable: false),
+      uncoveredDiffs: _asList(json['uncovered_diffs'])
+          .map(UncoveredDiffFile.fromJson)
+          .where((f) => f.path.isNotEmpty)
+          .toList(growable: false),
+    );
+  }
+}
+
+class GuidedReviewResponse {
+  const GuidedReviewResponse({
+    this.title,
+    this.summary,
+    this.diffPath,
+    this.diffFound = false,
+    this.version = 'current',
+    required this.coverage,
+  });
+
+  final String? title;
+  final String? summary;
+  final String? diffPath;
+  final bool diffFound;
+  final String version;
+  final GuidedReviewCoverage coverage;
+
+  factory GuidedReviewResponse.fromJson(Map<String, dynamic> json) {
+    final review = _asMap(json['review']);
+    return GuidedReviewResponse(
+      title: _asNullableString(review['title']),
+      summary: _asNullableString(review['summary']),
+      diffPath: _asNullableString(json['diff_path']) ??
+          _asNullableString(review['diff_path']),
+      diffFound: _asBool(json['diff_found']),
+      version: _asString(json['version'], 'current'),
+      coverage: GuidedReviewCoverage.fromJson(json['coverage']),
+    );
+  }
+}
+
 class DiscussionMessage {
   const DiscussionMessage({
     required this.id,
     required this.text,
     this.at,
     this.from,
+    this.status,
+    this.error,
+    this.annotations = const [],
   });
 
   final String id;
   final String text;
   final String? at;
-  final String? from;
+  final String? from; // 'user' | 'agent' | ...
+  final String? status; // 'sending' | 'sent' | 'failed'
+  final String? error;
+  final List<DraftAnnotation> annotations;
+
+  bool get isUser => (from ?? '').toLowerCase() == 'user';
+  bool get isAgent => (from ?? '').toLowerCase() == 'agent';
 
   factory DiscussionMessage.fromJson(dynamic raw) {
     final json = _asMap(raw);
@@ -679,7 +1091,10 @@ class DiscussionMessage {
       id: _asString(json['id']),
       text: _asString(json['text']),
       at: _asNullableString(json['at']),
-      from: _asNullableString(json['from']),
+      from: _asNullableString(json['role']) ?? _asNullableString(json['from']),
+      status: _asNullableString(json['status']),
+      error: _asNullableString(json['error']),
+      annotations: _parseAnnotations(json['annotations']),
     );
   }
 }
@@ -738,11 +1153,14 @@ class EscalationItem {
     this.structuredOptions = const [],
     this.recommendation,
     this.detailPath,
+    this.detailSnapshot,
     required this.status,
     this.answerText,
     this.answerAt,
+    this.answerAnnotations = const [],
     this.closedReason,
     this.discussion = const [],
+    this.discussing = false,
     this.machineId,
     this.machineName,
     this.machineStatus,
@@ -761,23 +1179,31 @@ class EscalationItem {
   final List<EscalationOption> structuredOptions;
   final String? recommendation;
   final String? detailPath;
+  final DetailSnapshotInfo? detailSnapshot;
   final String status; // open | sending | answered | delivery_failed | closed
   final String? answerText;
   final String? answerAt;
+  final List<DraftAnnotation> answerAnnotations;
   final String? closedReason;
   final List<DiscussionMessage> discussion;
+  final bool discussing;
   final String? machineId;
   final String? machineName;
   final String? machineStatus;
 
   bool get isClaimable => status == 'open' || status == 'delivery_failed';
   bool get hasDetail => detailPath != null && detailPath!.isNotEmpty;
+  bool get hasSnapshot => detailSnapshot != null;
+  bool get hasVisualOptions => structuredOptions.any((o) => o.hasImage);
 
   factory EscalationItem.fromJson(dynamic raw) {
     final json = _asMap(raw);
     final mission = _asMap(json['mission']);
     final answer = _asMap(json['answer']);
     final parsedOpts = _parseEscalationOptions(json['options']);
+    final rawThread = json['thread'] is List
+        ? json['thread']
+        : json['discussion'];
     return EscalationItem(
       id: _asString(json['id']),
       created: _asNullableString(json['created']),
@@ -792,13 +1218,16 @@ class EscalationItem {
       structuredOptions: parsedOpts,
       recommendation: _asNullableString(json['recommendation']),
       detailPath: _asNullableString(json['detail_path']),
+      detailSnapshot: DetailSnapshotInfo.tryParse(json['detail_snapshot']),
       status: _asString(json['status'], 'open'),
       answerText: _asNullableString(answer['text']),
       answerAt: _asNullableString(answer['at']),
+      answerAnnotations: _parseAnnotations(answer['annotations']),
       closedReason: _asNullableString(json['closed_reason']),
-      discussion: _asList(json['discussion'])
+      discussion: _asList(rawThread)
           .map(DiscussionMessage.fromJson)
           .toList(growable: false),
+      discussing: _asBool(json['discussing']),
       machineId: _asNullableString(json['machine_id']),
       machineName: _asNullableString(json['machine_name']),
       machineStatus: _asNullableString(json['machine_status']),

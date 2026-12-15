@@ -588,3 +588,16 @@ test('the pane draws the epic header from epics/<repo>/<id>.json and indents its
   // the epic file is not read as a mission row
   expect(await ui.find({ text: /^WBS-1 / })).toBeUndefined()
 })
+
+test('rowsOf: multi-ticket bundle displays first ticket + count badge', () => {
+  const rows = rowsOf([
+    mission('job-detail-fixes', {
+      ticket: 'WBS-101',
+      tickets: ['WBS-101', 'WBS-102', 'WBS-103'],
+      title: 'Job detail fixes',
+      stage: 'build',
+    }),
+  ], 0)
+  expect(rows).toHaveLength(1)
+  expect(rows[0].ticket).toBe('WBS-101+2')
+})

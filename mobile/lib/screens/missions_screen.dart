@@ -701,9 +701,18 @@ class _LaunchMissionSheet extends StatefulWidget {
 class _LaunchMissionSheetState extends State<_LaunchMissionSheet> {
   final _formKey = GlobalKey<FormState>();
   final _ticketController = TextEditingController();
+  final _groupNameController = TextEditingController();
   final _promptController = TextEditingController();
   final _repoController = TextEditingController();
   final _branchController = TextEditingController();
+
+  bool get _isMultiTicket =>
+      _ticketController.text
+          .trim()
+          .split(RegExp(r'[\s,]+'))
+          .where((s) => s.isNotEmpty)
+          .length >=
+      2;
 
   String _targetMachineId = '__queue__';
   String _mode = 'normal';
@@ -737,6 +746,7 @@ class _LaunchMissionSheetState extends State<_LaunchMissionSheet> {
   @override
   void dispose() {
     _ticketController.dispose();
+    _groupNameController.dispose();
     _promptController.dispose();
     _repoController.dispose();
     _branchController.dispose();
@@ -758,6 +768,7 @@ class _LaunchMissionSheetState extends State<_LaunchMissionSheet> {
       await widget.store.launchMission(
         machineId: _targetMachineId,
         ticket: _ticketController.text.trim(),
+        groupName: _isMultiTicket ? _groupNameController.text.trim() : '',
         prompt: _promptController.text.trim(),
         repo: _repoController.text.trim(),
         baseBranch: _branchController.text.trim(),
@@ -834,14 +845,31 @@ class _LaunchMissionSheetState extends State<_LaunchMissionSheet> {
               ),
               const SizedBox(height: 14),
               LinearLabeledField(
-                label: 'Ticket',
+                label: 'Ticket(s)',
                 child: TextFormField(
                   key: const Key('launch_ticket_field'),
                   controller: _ticketController,
                   textInputAction: TextInputAction.next,
-                  decoration: const InputDecoration(hintText: 'WBS-15469'),
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(
+                    hintText: 'WBS-15469 or WBS-101, WBS-102',
+                  ),
                 ),
               ),
+              if (_isMultiTicket) ...[
+                const SizedBox(height: 14),
+                LinearLabeledField(
+                  label: 'Group name (optional)',
+                  child: TextFormField(
+                    key: const Key('launch_group_name_field'),
+                    controller: _groupNameController,
+                    textInputAction: TextInputAction.next,
+                    decoration: const InputDecoration(
+                      hintText: 'job-detail-fixes',
+                    ),
+                  ),
+                ),
+              ],
               const SizedBox(height: 14),
               LinearLabeledField(
                 label: 'Prompt',

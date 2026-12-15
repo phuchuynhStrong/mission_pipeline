@@ -226,6 +226,17 @@ async function artifactsOf(m, filesDir) {
   ]) {
     if (str(v)) add(label, 'path', v, prev);
   }
+  if (st.qa?.pages && typeof st.qa.pages === 'object') {
+    for (const [tk, info] of Object.entries(st.qa.pages)) {
+      if (info && str(info.path)) add(`QA handoff (${tk})`, 'path', info.path, true);
+      if (info && str(info.url) && /^https?:\/\//.test(info.url)) add(`QA handoff URL (${tk})`, 'url', info.url, false);
+    }
+  }
+  if (st.precheck?.posts && typeof st.precheck.posts === 'object') {
+    for (const [tk, val] of Object.entries(st.precheck.posts)) {
+      if (str(val) && /^https?:\/\//.test(val)) add(`Precheck comment (${tk})`, 'url', val, false);
+    }
+  }
   if (filesDir) {
     try {
       const names = (await readdir(filesDir)).sort();
@@ -238,6 +249,13 @@ async function artifactsOf(m, filesDir) {
         else if (/^review(?:-\d+)?-fixes\.html$/.test(fname)) add(fname.replace(/\.html$/, ''), 'path', join(filesDir, fname), true);
         else if (/^ui-review-\d+\.md$/.test(fname)) add(fname.replace(/\.md$/, ''), 'path', join(filesDir, fname), true);
         else if (/^fix-request-\d+\.md$/.test(fname)) add(fname.replace(/\.md$/, ''), 'path', join(filesDir, fname), true);
+        else if (/^qa-handoff-[A-Za-z0-9_-]+\.html$/.test(fname)) {
+          const tk = fname.slice('qa-handoff-'.length, -'.html'.length);
+          add(`QA handoff (${tk})`, 'path', join(filesDir, fname), true);
+        } else if (/^ticket-comment-[A-Za-z0-9_-]+\.md$/.test(fname)) {
+          const tk = fname.slice('ticket-comment-'.length, -'.md'.length);
+          add(`Precheck comment (${tk})`, 'path', join(filesDir, fname), true);
+        }
       }
     } catch {
       // ignore

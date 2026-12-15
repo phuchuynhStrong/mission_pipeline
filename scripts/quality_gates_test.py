@@ -299,6 +299,60 @@ class LessonsAndCliTest(unittest.TestCase):
                 m2 = json.load(f)
             self.assertEqual(m2["risk_tier"], "full")
 
+    def test_bundle_commit_checks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = os.path.join(tmp, "repo")
+            os.makedirs(repo)
+            subprocess.run(["git", "-C", repo, "init", "-b", "main"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", repo, "config", "user.email", "t@t.com"], check=True)
+            subprocess.run(["git", "-C", repo, "config", "user.name", "Test"], check=True)
+            with open(os.path.join(repo, "README.md"), "w") as f:
+                f.write("init\n")
+            subprocess.run(["git", "-C", repo, "add", "."], check=True)
+            subprocess.run(["git", "-C", repo, "commit", "-m", "init"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", repo, "checkout", "-b", "feature/bundle"], check=True, capture_output=True)
+
+            # Docs commit should be ignored by bundle commit tag checks
+            with open(os.path.join(repo, "spec.md"), "w") as f:
+                f.write("spec\n")
+            subprocess.run(["git", "-C", repo, "add", "."], check=True)
+            subprocess.run(["git", "-C", repo, "commit", "-m", "docs(area): add spec and plan (#WBS-101 #WBS-102)"], check=True, capture_output=True)
+
+            # Clean per-ticket commits
+            with open(os.path.join(repo, "a.dart"), "w") as f:
+                f.write("int a = 1;\n")
+            subprocess.run(["git", "-C", repo, "add", "."], check=True)
+            subprocess.run(["git", "-C", repo, "commit", "-m", "#WBS-101 fix(area): fix a"], check=True, capture_output=True)
+
+            with open(os.path.join(repo, "b.dart"), "w") as f:
+                f.write("int b = 2;\n")
+            subprocess.run(["git", "-C", repo, "add", "."], check=True)
+            subprocess.run(["git", "-C", repo, "commit", "-m", "#WBS-102 fix(area): fix b"], check=True, capture_output=True)
+
+            res = quality_gates.check_diff(repo, "main", tickets=["WBS-101", "WBS-102"])
+            codes = [w["code"] for w in res["warnings"]]
+            self.assertNotIn("DIFF-BUNDLE-COMMIT-UNTAGGED", codes)
+            self.assertNotIn("DIFF-BUNDLE-COMMIT-MIXED", codes)
+            self.assertNotIn("DIFF-BUNDLE-TICKET-MISSING", codes)
+            self.assertEqual(res["stats"]["bundle_commits"]["per_ticket"], {"WBS-101": 1, "WBS-102": 1})
+
+            # Add an untagged commit and a mixed commit, and check missing WBS-103
+            with open(os.path.join(repo, "c.dart"), "w") as f:
+                f.write("int c = 3;\n")
+            subprocess.run(["git", "-C", repo, "add", "."], check=True)
+            subprocess.run(["git", "-C", repo, "commit", "-m", "chore: untagged tweak"], check=True, capture_output=True)
+
+            with open(os.path.join(repo, "d.dart"), "w") as f:
+                f.write("int d = 4;\n")
+            subprocess.run(["git", "-C", repo, "add", "."], check=True)
+            subprocess.run(["git", "-C", repo, "commit", "-m", "#WBS-101 #WBS-102 fix(area): mixed"], check=True, capture_output=True)
+
+            res2 = quality_gates.check_diff(repo, "main", tickets=["WBS-101", "WBS-102", "WBS-103"])
+            codes2 = [w["code"] for w in res2["warnings"]]
+            self.assertIn("DIFF-BUNDLE-COMMIT-UNTAGGED", codes2)
+            self.assertIn("DIFF-BUNDLE-COMMIT-MIXED", codes2)
+            self.assertIn("DIFF-BUNDLE-TICKET-MISSING", codes2)
+
 
 if __name__ == "__main__":
     unittest.main()

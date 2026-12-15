@@ -143,3 +143,21 @@ test('POST /api/missions & /api/epics autopilot toggle sends outside_ask', async
     await close();
   }
 });
+
+test('launchBody formats multi-ticket bundles with optional group_name', async () => {
+  const { launchBody, parseTicketList } = await import('../lib/schedules.mjs');
+  assert.deepEqual(parseTicketList('WBS-101, WBS-102 wbs-101 WBS-103'), ['WBS-101', 'WBS-102', 'WBS-103']);
+  const bundleText = launchBody({
+    ticket: 'WBS-101, WBS-102, WBS-103',
+    group_name: 'job-detail-fixes',
+    repo: '/repo/app',
+    autopilot: true,
+  });
+  assert.match(bundleText, /tickets: WBS-101, WBS-102, WBS-103/);
+  assert.match(bundleText, /group_name: job-detail-fixes/);
+  assert.doesNotMatch(bundleText, /^ticket:/m);
+
+  const singleText = launchBody({ ticket: 'WBS-101', repo: '/repo/app' });
+  assert.match(singleText, /^ticket: WBS-101$/m);
+  assert.doesNotMatch(singleText, /^tickets:/m);
+});

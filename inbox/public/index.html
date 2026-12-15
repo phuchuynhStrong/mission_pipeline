@@ -2099,14 +2099,18 @@ body.modal-open { overflow: hidden; }
   <form class="modal" id="launch-form">
     <h2 id="lm-title">Launch mission or epic</h2>
     <div class="field">
-      <label for="lm-ticket">Linear ticket or epic ID (optional if prompt given)</label>
+      <label for="lm-ticket">Linear ticket(s) or epic ID (space/comma-separated for a bundle)</label>
       <div class="lm-ticket-row">
-        <input id="lm-ticket" type="text" placeholder="WBS-15461">
+        <input id="lm-ticket" type="text" placeholder="WBS-15461 or WBS-101, WBS-102">
         <button class="btn sm" id="lm-preview-ticket" type="button" title="View Linear ticket in app">View ticket</button>
       </div>
       <select id="lm-linear-pick" aria-label="Pick from assigned Linear tickets" style="margin-top:6px">
         <option value="">Or pick from your Linear tickets…</option>
       </select>
+    </div>
+    <div class="field" id="lm-group-wrap" hidden>
+      <label for="lm-group">Group name (optional, for multi-ticket bundle)</label>
+      <input id="lm-group" type="text" placeholder="job-detail-fixes">
     </div>
     <div class="field">
       <label for="lm-prompt">Or describe what you want built (include goal, edge cases &amp; expected UI)</label>
@@ -3711,17 +3715,23 @@ body.modal-open { overflow: hidden; }
   ];
   const tsort = (m) => { const t = Date.parse(m.updated); return Number.isFinite(t) ? t : 0; };
   const ekey = (e) => str(e.repo_slug) + "/" + str(e.id);
+  const ticketLabelOf = (m) => {
+    const ts = Array.isArray(m && m.tickets) ? m.tickets.filter(Boolean) : [];
+    if (ts.length > 1) return str(ts[0]) + "+" + (ts.length - 1);
+    return str((m && (m.ticket || m.id)) || "");
+  };
 
   function missionRow(m, liveBy, byId, indent) {
     const pr = m.pr && safeUrl(m.pr.url);
     const nLive = liveBy.get(m.id) || 0;
     const waits = m.stage === "queue" && Array.isArray(m.waits_for) && m.waits_for.length
       ? "waits " + m.waits_for.map((w) => str((byId.get(str(m.repo_slug) + "/" + w) || {}).ticket || w)).join(", ") : "";
-    return h("a", { class: "mrow" + (indent ? " ind" : ""), href: mhref(m), title: str(m.title) },
+    const tkTitle = Array.isArray(m.tickets) && m.tickets.length > 1 ? m.tickets.join(", ") : str(m.title);
+    return h("a", { class: "mrow" + (indent ? " ind" : ""), href: mhref(m), title: tkTitle },
       statusIcon(m),
       h("span", { class: "tt" },
         h("span", { class: "repo-b" }, str(m.repo_slug)),
-        h("b", {}, str(m.ticket || m.id)),
+        h("b", { title: Array.isArray(m.tickets) && m.tickets.length > 1 ? m.tickets.join(", ") : "" }, ticketLabelOf(m)),
         str(m.title)),
       stageProgress(m),
       h("span", { class: "chips" },
@@ -4152,13 +4162,25 @@ body.modal-open { overflow: hidden; }
         h("span", { class: "kv2" }, elapsed)) : null,
       diffKpi);
 
+    const activeTickets = Array.isArray(m.tickets) && m.tickets.length ? m.tickets : (m.ticket ? [m.ticket] : []);
+    const droppedTickets = Array.isArray(m.dropped_tickets) ? m.dropped_tickets : [];
     const mainRow = h("div", { class: "m-hero-main" },
       h("div", { class: "m-title-block" },
         h("div", { class: "m-title-row" },
-          h("button", {
-            type: "button", class: "m-ticket-btn", title: "Copy " + str(m.ticket || m.id),
-            onclick: () => copyText(str(m.ticket || m.id), "Copied " + str(m.ticket || m.id)),
-          }, str(m.ticket || m.id)),
+          ...(activeTickets.length > 1
+            ? activeTickets.map((tk) => h("button", {
+                type: "button", class: "m-ticket-btn", title: "View " + str(tk) + " in Linear",
+                onclick: () => linearKeyOf(tk) ? openLinearModal(linearKeyOf(tk)) : copyText(str(tk), "Copied " + str(tk)),
+              }, str(tk)))
+            : [h("button", {
+                type: "button", class: "m-ticket-btn", title: "Copy " + str(m.ticket || m.id),
+                onclick: () => copyText(str(m.ticket || m.id), "Copied " + str(m.ticket || m.id)),
+              }, str(m.ticket || m.id))]),
+          ...droppedTickets.map((dt) => h("span", {
+            class: "m-ticket-btn",
+            style: "text-decoration:line-through;opacity:0.55;cursor:default",
+            title: "Dropped" + (dt.reason ? ": " + str(dt.reason) : ""),
+          }, str(dt.ticket))),
           h("span", { class: "m-status-pill " + pillCls }, h("span", { class: "sdot" }), statusLabel),
           m.updated ? h("span", { class: "m-hero-note", title: str(m.updated) }, "Updated " + age(m.updated)) : null),
         h("h1", { class: "m-hero-title" }, str(m.title || m.id))),
@@ -5266,9 +5288,10 @@ body.modal-open { overflow: hidden; }
     const copyVal = (v, lbl) => v && v !== "—"
       ? h("span", { class: "m-copy-val", title: "Click to copy", onclick: () => copyText(v, "Copied " + lbl) }, v)
       : "—";
+    const allTks = Array.isArray(m.tickets) && m.tickets.length > 1 ? m.tickets.join(", ") : (str(m.ticket) || "—");
     const idRows = [
       ["Mission ID", copyVal(str(m.id), "mission ID")],
-      ["Ticket", copyVal(str(m.ticket) || "—", "ticket")],
+      [Array.isArray(m.tickets) && m.tickets.length > 1 ? "Tickets" : "Ticket", copyVal(allTks, "ticket")],
       ["Repository", copyVal(str(m.repo_slug), "repo")],
       ["Stage", str(m.stage) + (m.status ? " · " + str(m.status) : "")],
       ["Note", str(m.note) || "—"],
@@ -5345,7 +5368,8 @@ body.modal-open { overflow: hidden; }
 
   function head(it, chipClass, chipText, right) {
     const m = it.mission || {};
-    const link = m.repo_slug && m.id ? h("a", { class: "tk", href: mhref(m) }, str(m.ticket || m.id)) : h("span", { class: "tk" }, str(m.ticket || m.id));
+    const tkLabel = ticketLabelOf(m);
+    const link = m.repo_slug && m.id ? h("a", { class: "tk", href: mhref(m) }, tkLabel) : h("span", { class: "tk" }, tkLabel);
     const linKey = linearKeyOf(m.ticket || m.id);
     return [
       h("div", { class: "ch" },
@@ -5474,7 +5498,7 @@ body.modal-open { overflow: hidden; }
     const when = it.status === "answered" && it.delivery ? age(it.delivery.at) : age(it.updated);
     return h("article", { class: "card done" },
       h("div", { class: "ch" }, h("span", { class: "chip " + chipCls }, chip),
-        m.repo_slug && m.id ? h("a", { class: "tk", href: mhref(m) }, str(m.ticket || m.id)) : h("span", { class: "tk" }, str(m.ticket || m.id)),
+        m.repo_slug && m.id ? h("a", { class: "tk", href: mhref(m) }, ticketLabelOf(m)) : h("span", { class: "tk" }, ticketLabelOf(m)),
         h("span", { class: "chip" }, STATION[it.station] || str(it.station)), h("span", { class: "age" }, when)),
       h("p", {}, line));
   }
@@ -5722,12 +5746,20 @@ body.modal-open { overflow: hidden; }
     const r = await api("/api/defaults");
     if (r.ok && r.body && r.body.prefixes) { prefixDefaults = r.body.prefixes; defaultsLoaded = true; }
   }
+  function ticketTokensOf(v) {
+    return str(v).trim().split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+  }
   function ticketPrefixOf(v) {
-    const m = /^([A-Za-z][A-Za-z0-9_-]{0,20})-\d+$/.exec(str(v).trim());
+    const first = ticketTokensOf(v)[0] || "";
+    const m = /^([A-Za-z][A-Za-z0-9_-]{0,20})-\d+$/.exec(first);
     return m ? m[1].toUpperCase() : null;
   }
   function applyPrefixDefault() {
-    const pfx = ticketPrefixOf($("lm-ticket").value);
+    const raw = $("lm-ticket").value;
+    const tokens = ticketTokensOf(raw);
+    const gw = $("lm-group-wrap");
+    if (gw) gw.hidden = tokens.length < 2;
+    const pfx = ticketPrefixOf(raw);
     const wrap = $("lm-save-def-wrap");
     if (wrap) {
       wrap.hidden = !pfx;
@@ -5856,7 +5888,7 @@ body.modal-open { overflow: hidden; }
   $("launch-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const errEl = $("lm-err"); errEl.hidden = true;
-    const ticket = $("lm-ticket").value.trim(), prompt = $("lm-prompt").value.trim(), repo = $("lm-repo").value.trim(), base_branch = $("lm-base").value.trim();
+    const ticket = $("lm-ticket").value.trim(), group_name = $("lm-group") ? $("lm-group").value.trim() : "", prompt = $("lm-prompt").value.trim(), repo = $("lm-repo").value.trim(), base_branch = $("lm-base").value.trim();
     const autopilot = $("lm-auto").checked;
     const later = document.querySelector('input[name="lm-when"]:checked').value === "later";
     let start_at = null;
@@ -5873,7 +5905,7 @@ body.modal-open { overflow: hidden; }
     }
     $("lm-submit").disabled = true;
     try {
-      const payload = { ticket, prompt, repo, base_branch, start_at, autopilot, mode: launchMode };
+      const payload = { ticket, group_name, prompt, repo, base_branch, start_at, autopilot, mode: launchMode };
       if (machine_id) payload.machine_id = machine_id;
       const r = await api("/api/launch", { method: "POST", body: JSON.stringify(payload) });
       if (!r.ok) { errEl.textContent = str(r.body && r.body.error || ("HTTP " + r.status)); errEl.hidden = false; }
@@ -5884,7 +5916,7 @@ body.modal-open { overflow: hidden; }
           if (dr.ok && dr.body && dr.body.prefixes) prefixDefaults = dr.body.prefixes;
         }
         $("launch-modal").hidden = true;
-        $("lm-ticket").value = ""; $("lm-prompt").value = ""; $("lm-base").value = "";
+        $("lm-ticket").value = ""; if ($("lm-group")) $("lm-group").value = ""; $("lm-prompt").value = ""; $("lm-base").value = "";
         toast(later ? "Mission scheduled" : "Sent to pipeline");
         load();
       }

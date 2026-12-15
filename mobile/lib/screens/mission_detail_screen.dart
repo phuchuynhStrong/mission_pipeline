@@ -487,7 +487,7 @@ class _MissionDetailScreenState extends State<MissionDetailScreen> {
         return Scaffold(
           appBar: AppBar(
             title: Text(
-              mission.ticket ?? mission.id,
+              mission.ticketLabel,
               style: TextStyle(
                 fontSize: 15,
                 fontFamily: FleetTheme.monoFont,
@@ -549,6 +549,59 @@ class _MissionDetailScreenState extends State<MissionDetailScreen> {
                         mission.displayTitle,
                         style: Theme.of(context).textTheme.headlineSmall,
                       ),
+                      if (mission.isBundle || mission.droppedTickets.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            ...mission.tickets.map(
+                              (tk) => Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: p.surfaceRaised,
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(color: p.border),
+                                ),
+                                child: Text(
+                                  tk,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontFamily: FleetTheme.monoFont,
+                                    fontWeight: FontWeight.w600,
+                                    color: p.textPrimary,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            ...mission.droppedTickets.map(
+                              (dt) => Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: p.surface,
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(color: p.border),
+                                ),
+                                child: Text(
+                                  dt.ticket,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontFamily: FleetTheme.monoFont,
+                                    decoration: TextDecoration.lineThrough,
+                                    color: p.textTertiary,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                       const SizedBox(height: 6),
                       Wrap(
                         spacing: 14,

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show HttpException, SocketException;
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -43,11 +44,23 @@ class ArtifactContent {
     required this.content,
     required this.isHtml,
     required this.contentType,
+    this.bytes,
+    this.filename,
+    this.detailVersion,
+    this.stale = false,
+    this.snapshotAvailable = false,
   });
 
   final String content;
   final bool isHtml;
   final String contentType;
+  final Uint8List? bytes;
+  final String? filename;
+  final String? detailVersion;
+  final bool stale;
+  final bool snapshotAvailable;
+
+  bool get isImage => contentType.toLowerCase().startsWith('image/');
 }
 
 /// HTTP & SSE client for the Cloud Fleet Hub API.
@@ -322,29 +335,96 @@ class HubClient {
     });
   }
 
-  Future<ArtifactContent> fetchItemDetail(
+  Future<ItemDetailMeta> fetchItemDetailMeta(
     String itemId, {
+    String version = 'current',
     String? machineId,
   }) async {
     final encodedId = Uri.encodeComponent(itemId);
-    final query = (machineId != null && machineId.isNotEmpty)
-        ? {'machine': machineId}
-        : null;
+    final query = <String, String>{
+      'meta': '1',
+      'version': version == 'sent' ? 'sent' : 'current',
+      if (machineId != null && machineId.isNotEmpty) 'machine': machineId,
+    };
     final response = await _get(
       _uri('/api/items/$encodedId/detail', query),
       headers: _authHeaders(),
     );
+    return ItemDetailMeta.fromJson(_decodeJsonResponse(response));
+  }
+
+  Future<ArtifactContent> fetchItemDetail(
+    String itemId, {
+    String? version,
+    String? machineId,
+  }) async {
+    final encodedId = Uri.encodeComponent(itemId);
+    final query = <String, String>{
+      if (version != null && version.isNotEmpty)
+        'version': version == 'sent' ? 'sent' : 'current',
+      if (machineId != null && machineId.isNotEmpty) 'machine': machineId,
+    };
+    final response = await _get(
+      _uri('/api/items/$encodedId/detail', query.isEmpty ? null : query),
+      headers: _authHeaders(),
+    );
     return _decodeArtifactResponse(response);
+  }
+
+  Future<GuidedReviewResponse> fetchItemGuidedReview(
+    String itemId, {
+    String version = 'current',
+    String? machineId,
+  }) async {
+    final encodedId = Uri.encodeComponent(itemId);
+    final query = <String, String>{
+      'version': version == 'sent' ? 'sent' : 'current',
+      if (machineId != null && machineId.isNotEmpty) 'machine': machineId,
+    };
+    final response = await _get(
+      _uri('/api/items/$encodedId/guided-review', query),
+      headers: _authHeaders(),
+    );
+    return GuidedReviewResponse.fromJson(_decodeJsonResponse(response));
+  }
+
+  Future<Uint8List> fetchOptionImage(
+    String itemId,
+    int index, {
+    String? machineId,
+  }) async {
+    final encodedId = Uri.encodeComponent(itemId);
+    final query = <String, String>{
+      'idx': index.toString(),
+      if (machineId != null && machineId.isNotEmpty) 'machine': machineId,
+    };
+    final response = await _get(
+      _uri('/api/items/$encodedId/option-image', query),
+      headers: _authHeaders(),
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      _decodeJsonResponse(response);
+    }
+    return response.bodyBytes;
   }
 
   Future<Map<String, dynamic>> answerEscalation(
     String itemId,
     String text, {
     String? machineId,
+    List<DraftAnnotation> annotations = const [],
   }) async {
     final encodedId = Uri.encodeComponent(itemId);
+    final trimmed = text.trim();
+    final effectiveText = trimmed.isNotEmpty
+        ? trimmed
+        : (annotations.isNotEmpty
+            ? 'See ${annotations.length} inline annotation${annotations.length == 1 ? '' : 's'}'
+            : '');
     return _postJson('/api/items/$encodedId/answer', {
-      'text': text.trim(),
+      'text': effectiveText,
+      if (annotations.isNotEmpty)
+        'annotations': annotations.map((a) => a.toJson()).toList(growable: false),
       if (machineId != null && machineId.isNotEmpty) 'machine_id': machineId,
     });
   }
@@ -353,10 +433,19 @@ class HubClient {
     String itemId,
     String text, {
     String? machineId,
+    List<DraftAnnotation> annotations = const [],
   }) async {
     final encodedId = Uri.encodeComponent(itemId);
+    final trimmed = text.trim();
+    final effectiveText = trimmed.isNotEmpty
+        ? trimmed
+        : (annotations.isNotEmpty
+            ? 'See ${annotations.length} inline annotation${annotations.length == 1 ? '' : 's'}'
+            : '');
     return _postJson('/api/items/$encodedId/discuss', {
-      'text': text.trim(),
+      'text': effectiveText,
+      if (annotations.isNotEmpty)
+        'annotations': annotations.map((a) => a.toJson()).toList(growable: false),
       if (machineId != null && machineId.isNotEmpty) 'machine_id': machineId,
     });
   }
@@ -376,6 +465,7 @@ class HubClient {
   Future<Map<String, dynamic>> launchMission({
     required String machineId,
     String ticket = '',
+    String groupName = '',
     String prompt = '',
     required String repo,
     String baseBranch = '',
@@ -385,6 +475,7 @@ class HubClient {
     return _postJson('/api/launch', {
       'machine_id': machineId,
       'ticket': ticket.trim(),
+      if (groupName.trim().isNotEmpty) 'group_name': groupName.trim(),
       'prompt': prompt.trim(),
       'repo': repo.trim(),
       'base_branch': baseBranch.trim(),
@@ -764,11 +855,23 @@ class HubClient {
       _decodeJsonResponse(response);
     }
     final contentType = response.headers['content-type'] ?? 'text/plain';
-    final isHtml = contentType.toLowerCase().contains('text/html');
+    final lower = contentType.toLowerCase();
+    final isHtml = lower.contains('text/html');
+    final isImage = lower.startsWith('image/');
+    final filename = response.headers['x-detail-filename'];
+    final detailVersion = response.headers['x-detail-version'];
+    final stale = response.headers['x-detail-stale'] == '1';
+    final snapshotAvailable =
+        response.headers['x-detail-snapshot-available'] == '1';
     return ArtifactContent(
-      content: response.body,
+      content: isImage ? '' : response.body,
       isHtml: isHtml,
       contentType: contentType,
+      bytes: isImage ? response.bodyBytes : null,
+      filename: filename,
+      detailVersion: detailVersion,
+      stale: stale,
+      snapshotAvailable: snapshotAvailable,
     );
   }
 }

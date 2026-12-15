@@ -1407,6 +1407,7 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
     if (method === 'POST' && p === '/api/launch') {
       const body = await readBody(req);
       const ticket = typeof body.ticket === 'string' ? body.ticket.trim() : '';
+      const group_name = typeof body.group_name === 'string' ? body.group_name.trim() : '';
       const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
       const repo = typeof body.repo === 'string' ? body.repo.trim() : '';
       const base_branch = typeof body.base_branch === 'string' ? body.base_branch.trim() : '';
@@ -1418,7 +1419,7 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
       if (isHub) {
         let targetId = typeof body.machine_id === 'string' ? body.machine_id.trim() : '';
         if (body.queue === true || targetId === '__queue__') {
-          const item = await scheduler.enqueueItem({ ticket, prompt, repo, base_branch, autopilot, mode, priority: body.priority });
+          const item = await scheduler.enqueueItem({ ticket, group_name, prompt, repo, base_branch, autopilot, mode, priority: body.priority });
           const sweep = await scheduler.runAutoDispatch({ wait: true });
           const updated = (await scheduler.listQueue({ includeClosed: true })).find((x) => x.id === item.id) || item;
           return sendJson(res, 200, { ok: true, mode: updated.status === 'dispatched' ? 'auto_dispatched' : 'queued', item: updated, auto_dispatched: sweep.dispatched || [] });
@@ -1432,21 +1433,21 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
           machine_id: targetId,
           type: 'dispatch_mission',
           allowDraining: false,
-          payload: { ticket, prompt, repo, base_branch, start_at, autopilot, mode },
+          payload: { ticket, group_name, prompt, repo, base_branch, start_at, autopilot, mode },
         });
       }
       if (start_at) {
         const ms = Date.parse(start_at);
         if (Number.isNaN(ms)) return sendJson(res, 400, { error: 'bad_start_at' });
-        const schedule = await createSchedule({ home, ticket, prompt, repo, base_branch, start_at, autopilot, mode });
+        const schedule = await createSchedule({ home, ticket, group_name, prompt, repo, base_branch, start_at, autopilot, mode });
         return sendJson(res, 200, { ok: true, mode: 'scheduled', schedule });
       }
       if (!hasSender) return sendJson(res, 409, { error: NO_SENDER_ERROR });
-      const label = ticket || prompt.slice(0, 40);
+      const label = group_name || ticket || prompt.slice(0, 40);
       const result = await sendOutsideAsk({
         home,
         subject: 'Launch ' + label,
-        body: launchBody({ ticket, prompt, repo, base_branch, autopilot, mode }),
+        body: launchBody({ ticket, group_name, prompt, repo, base_branch, autopilot, mode }),
         ...deliverOpts,
       });
       if (!result.ok) return sendJson(res, 502, { ok: false, error: result.error });

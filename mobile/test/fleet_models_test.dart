@@ -473,4 +473,30 @@ void main() {
       expect(detail.events.single.text, 'Epic created');
     });
   });
+
+  group('MissionSummary multi-ticket bundle', () {
+    test('parses tickets, dropped_tickets, isBundle, and ticketLabel', () {
+      final m = MissionSummary.fromJson({
+        'repo_slug': 'APP',
+        'id': 'job-detail-fixes',
+        'ticket': 'WBS-101',
+        'tickets': ['WBS-101', 'WBS-102', 'WBS-103'],
+        'dropped_tickets': [
+          {
+            'ticket': 'WBS-104',
+            'at': '2026-12-15T10:00:00Z',
+            'reason': 'unclear at validate',
+          },
+        ],
+        'title': 'Job detail fixes',
+        'stage': 'build',
+      });
+      expect(m.isBundle, isTrue);
+      expect(m.tickets, ['WBS-101', 'WBS-102', 'WBS-103']);
+      expect(m.ticketLabel, 'WBS-101+2');
+      expect(m.droppedTickets, hasLength(1));
+      expect(m.droppedTickets.single.ticket, 'WBS-104');
+      expect(m.droppedTickets.single.reason, 'unclear at validate');
+    });
+  });
 }

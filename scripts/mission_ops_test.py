@@ -727,5 +727,32 @@ class FetchBaseTest(OpsCase):
         self.write(os.path.join(self.root, "app", "m1.json"), json.dumps(m))
         self.assertEqual(self.ops("fetch-base", "app", "m1").returncode, 3)
 
+
+class BundleOpsTest(OpsCase):
+    def test_bundle_docs_commit_and_pr_split_title(self):
+        self.mission()
+        m_path = os.path.join(self.root, "app", "m1.json")
+        m = json.loads(self.read(m_path))
+        m["ticket"] = "WBS-101"
+        m["tickets"] = ["WBS-101", "WBS-102"]
+        m["title"] = "Job detail fixes"
+        self.write(m_path, json.dumps(m))
+        fdir = os.path.join(self.root, "files", "app", "m1")
+        os.makedirs(fdir, exist_ok=True)
+        # Empty first line forces fallback title formatting via message()
+        self.write(os.path.join(fdir, "pr-body.md"), "\nBody line\n")
+        r = self.ops("pr-split", "app", "m1", "--scope", "jobs")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "feat(jobs): Job detail fixes (#WBS-101 #WBS-102)")
+
+    def test_confirm_count_named_per_ticket_qa_page(self):
+        self.mission()
+        fdir = os.path.join(self.root, "files", "app", "m1")
+        os.makedirs(fdir, exist_ok=True)
+        self.write(os.path.join(fdir, "qa-handoff-WBS-101.html"), "<span class='cf'>Check 1</span><span class='cf'>Check 2</span>")
+        r = self.ops("confirm-count", "app", "m1", "--name", "qa-handoff-WBS-101.html")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "2")
+
 if __name__ == "__main__":
     unittest.main()

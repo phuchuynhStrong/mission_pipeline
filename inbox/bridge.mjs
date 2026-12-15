@@ -642,12 +642,13 @@ export function createBridge({
           ok = true;
           result = { mode: 'scheduled', schedule };
         } else {
-          const label = p.ticket || String(p.prompt || '').slice(0, 40);
+          const label = p.group_name || p.ticket || String(p.prompt || '').slice(0, 40);
           const res = await sendOutsideAsk({
             home: resolvedHome,
             subject: 'Launch ' + label,
             body: launchBody({
               ticket: p.ticket || '',
+              group_name: p.group_name || '',
               prompt: p.prompt || '',
               repo: localRepo,
               base_branch: p.base_branch || '',

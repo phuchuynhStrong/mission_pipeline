@@ -72,7 +72,11 @@ def files_dir(a):
 
 
 def message(m, kind, scope, title):
-    ticket = m.get("ticket") or ""
+    tickets = state.mission_tickets(m)
+    if len(tickets) > 1:
+        tags = " ".join(f"#{t}" for t in tickets)
+        return f"{kind}({scope}): {title} ({tags})"
+    ticket = tickets[0] if tickets else ""
     return (f"#{ticket} " if ticket else "") + f"{kind}({scope}): {title}"
 
 
@@ -484,14 +488,18 @@ def _count_spec_confirms(spec_path):
 
 def cmd_confirm_count(a, m):
     fdir = files_dir(a)
-    for spec_name in ("qa-handoff.spec.yaml", "qa-handoff.spec.yml", "qa-handoff.spec.json"):
-        sp = os.path.join(fdir, spec_name)
+    name = getattr(a, "name", None) or "qa-handoff.html"
+    if os.path.basename(name) != name or "/" in name or "\\" in name:
+        raise Refused(f"bad confirm-count name: {name}")
+    stem = name[:-5] if name.endswith(".html") else os.path.splitext(name)[0]
+    for ext in (".spec.yaml", ".spec.yml", ".spec.json"):
+        sp = os.path.join(fdir, stem + ext)
         if os.path.isfile(sp):
             n = _count_spec_confirms(sp)
             if n is not None:
                 print(n)
                 return
-    p = os.path.join(fdir, "qa-handoff.html")
+    p = os.path.join(fdir, name)
     try:
         with open(p) as f:
             html = f.read()
@@ -639,7 +647,10 @@ def cmd_diff_check(a, m):
     wt, base = stage(m, "worktree", "path"), m.get("base_branch") or ""
     if not wt or not base:
         raise Refused("mission has no worktree path or base_branch")
-    res = quality_gates.check_diff(wt, base, stage(m, "spec", "path"), stage(m, "plan", "path"))
+    res = quality_gates.check_diff(
+        wt, base, stage(m, "spec", "path"), stage(m, "plan", "path"),
+        tickets=state.mission_tickets(m),
+    )
     d = files_dir(a)
     os.makedirs(d, exist_ok=True)
     out_json = os.path.join(d, "diff-check.json")
@@ -728,6 +739,7 @@ def main():
     cmds["checkpoint"][1].add_argument("--stage", default="")
     cmds["checkpoint"][1].add_argument("--message", default="")
     cmds["comment-check"][1].add_argument("--name", default="ticket-comment.md")
+    cmds["confirm-count"][1].add_argument("--name", default="qa-handoff.html")
     for flag, req in (("--gate", True), ("--line", True), ("--report", False), ("--user-text", False)):
         cmds["gate-block"][1].add_argument(flag, required=req)
     cmds["gate"][1].add_argument("stage")

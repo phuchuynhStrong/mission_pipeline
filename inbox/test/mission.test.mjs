@@ -176,3 +176,35 @@ test('missionDetail: includes git branch, base_branch, worktree_path, and repo',
     repo: '/repos/APP',
   });
 });
+
+test('missionDetail: surfaces multi-ticket bundle fields and per-ticket QA/precheck artifacts', async () => {
+  const fdir = join(home, 'files', 'APP', 'bundle-1');
+  mkdirSync(fdir, { recursive: true });
+  writeFileSync(join(fdir, 'qa-handoff-WBS-101.html'), '<h1>WBS-101</h1>');
+  writeFileSync(join(fdir, 'qa-handoff-WBS-102.html'), '<h1>WBS-102</h1>');
+  writeFileSync(join(fdir, 'ticket-comment-WBS-101.md'), '## Dev check results');
+  putMission('APP', {
+    id: 'bundle-1',
+    ticket: 'WBS-101',
+    tickets: ['WBS-101', 'WBS-102'],
+    dropped_tickets: [{ ticket: 'WBS-103', at: T('13:00'), reason: 'unclear at validate' }],
+    title: 'Job detail fixes',
+    repo: '/repos/APP',
+    repo_slug: 'APP',
+    stage: 'merged',
+    updated: T('14:30'),
+    stages: {
+      precheck: { status: 'done', gate: 'GREEN', posts: { 'WBS-101': 'https://linear.app/comment/1' } },
+      qa: { status: 'done', pages: {} },
+    },
+    events: [],
+  });
+  const d = await missionDetail('APP', 'bundle-1', { home, listItems: async () => [] });
+  assert.deepEqual(d.mission.tickets, ['WBS-101', 'WBS-102']);
+  assert.equal(d.mission.dropped_tickets.length, 1);
+  assert.equal(d.mission.dropped_tickets[0].ticket, 'WBS-103');
+  const labels = d.artifacts.map((a) => a.label);
+  assert.ok(labels.includes('QA handoff (WBS-101)'), labels.join(', '));
+  assert.ok(labels.includes('QA handoff (WBS-102)'), labels.join(', '));
+  assert.ok(labels.includes('Precheck comment (WBS-101)'), labels.join(', '));
+});

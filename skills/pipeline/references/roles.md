@@ -56,7 +56,12 @@ Reads the ticket before any design work. Two verdicts, nothing else:
 
 ```
 Target: {repo}, current worktree. Mission text: {mission_path}. Readings: {readings_paths}.
-Change: decide if the ticket is clear enough to design without the user. Answer 5 questions,
+Change: decide if the ticket is clear enough to design without the user. (For a multi-ticket bundle
+in {mission_path}, evaluate each `## <TICKET>` section independently and emit a per-ticket verdict
+table `<TICKET>: CLEAR [tier: fast|full]` or `<TICKET>: UNCLEAR — <questions>` at the top of
+{validate_path} and {validate_page}; overall verdict is `CLEAR [tier: fast]` only if EVERY ticket is
+`CLEAR [tier: fast]`, `CLEAR [tier: full]` if all are clear and any is full, else `UNCLEAR: <k>/<n>
+tickets need answers (<list>)`.) Answer 5 questions,
 each from the mission text or a reading (cite the file and line), never from a guess:
   Q1 What changes: what the user sees or what the code does differently after the work.
   Q2 Expected result: a worked example, a rule, or a check that says when the work is right.
@@ -92,6 +97,11 @@ Validation: {validate_path}. User answers: {answers_path} (empty when the ticket
 Change: design the solution alone and write the spec to {spec_path} with these sections:
 Goal, Scope and non-goals, Acceptance criteria, Current behaviour with citations, Design,
 Data contract, UI, Edge cases, Test list, Assumptions.
+- Multi-ticket bundle (when {mission_path} contains multiple `## <TICKET>` sections): ignore any
+  ticket marked dropped in {answers_path}; include shared area context plus one `## <TICKET>`
+  subsection per active ticket with ticket-tagged ACs (`AC-<TICKET>-1`, ...) and per-ticket
+  Assumptions. When `risk_tier=fast`, every task in `## Tasks` MUST specify `ticket: <TICKET>`
+  (never mix two tickets in one task).
 - Fast lane (`{risk_tier}` = `fast`): also include a concise numbered `## Tasks` section in {spec_path} so the spec doubles as the plan (the `planner` worker is skipped), and include `tasks: <N>; parallel: no; spec-is-plan: yes` in your `worker_done` body.
 - Acceptance criteria: numbered traceable scenarios (`AC-1`, `AC-2`, ...) in Given / When / Then
   form, covering the main path, every mode/toggle/filter combination, and error/empty/permission
@@ -146,7 +156,9 @@ exact interfaces between tasks, task order, AC-to-Task Traceability table (every
 mapped to its implementing task and unit test), Review Focus (unspecified inputs, mode combinations,
 and UI layout invariants likely to break), unit test list (no widget tests), and a spec-coverage
 check. Each task must name its files, what to change, which `AC-N` it satisfies, and how to verify
-with `flutter analyze` and unit tests. Say whether tasks touch disjoint files (parallel-safe).
+with `flutter analyze` and unit tests. For a multi-ticket bundle, every task MUST belong to exactly
+one `ticket: <TICKET>` (no mixed-ticket tasks; tasks for different tickets with disjoint files may
+run in parallel, overlapping files run serially). Say whether tasks touch disjoint files (parallel-safe).
 Ownership: only {plan_path}. No code changes.
 Observable acceptance: worker_done --outcome succeeded --report-path <plan or spec path>, and
 the FIRST line of its body is exactly:
@@ -195,7 +207,9 @@ Before committing, run a Pre-Commit Self-Audit on `git diff`:
   4. Hygiene: zero leftover debug prints, TODOs, dead code, or unintended edits outside Task {n}.
 Run `flutter analyze` on the touched package (filter with grep 'error •', never head). Add or
 update unit tests that actually assert the decision/behavior (not tautologies) and verify they pass.
-Commit with message `#{TICKET} {type}({scope}): <what>`; one commit per task, no push. If the plan
+Commit with message `#{TICKET} {type}({scope}): <what>`; one commit per task, no push. (For a
+multi-ticket bundle, use Task {n}'s own `#<TASK_TICKET>` prefix and never mix two tickets in one
+commit.) If the plan
 has a gap you cannot close without guessing, stop and send worker_done --outcome failed with the
 gap in the body.
 Ownership: only the files Task {n} names.
@@ -262,8 +276,10 @@ FIX (a bug, a logic hole, a spec item not implemented, a wrong guard; no decisio
 DECISION (the spec and the code disagree, or two readings of the spec lead to different code).
 Make no code changes.
 When the verdict is APPROVED, also write {pr_body_path}: line 1 is the PR title
-`#{TICKET} {type}({scope}): <what>` (under 70 characters); then a blank line; then the body
-with sections Summary (plain language, what a technician sees), What changed (per package),
+`#{TICKET} {type}({scope}): <what>` (under 70 characters; for a multi-ticket bundle:
+`{type}({scope}): <group title> (#T1 #T2 ...)` under 70 characters); then a blank line; then the body
+with sections Summary (plain language, what a technician sees; for a bundle, grouped per ticket and
+ending with `Closes T1, Closes T2, ...`), What changed (per package),
 Choices made without the ticket (each "not mentioned" assumption, one plain line each; omit the
 section when there are none), Review (rounds, LOW items left), Testing (analyze, tests, what
 was not run). No links to
@@ -289,15 +305,19 @@ This role may run unit tests and `flutter run` through the method's skill: the c
 `flutter run` ban does not apply to it.
 
 ```
-Target: worktree {worktree_path}, branch {branch}, PR #{pr_number}. Ticket: {TICKET}. Method: {precheck_method}.
+Target: worktree {worktree_path}, branch {branch}, PR #{pr_number}. Ticket(s): {TICKET} (or bundle `{TICKETS}`, spec `{spec_path}`). Method: {precheck_method}.
 Change: first look at `git diff {base_branch}...HEAD --stat`. When it changes no app code (only
 docs, specs, plans, tests, scripts or CI files), do nothing else and finish with body
 `SKIPPED: no app code`. Otherwise run the method {precheck_method}:
 - autogate: load the autogate skill and run `/autogate {TICKET} --app {worktree_path} --no-save-tests`
-  (env local). Your role for the skill's first question: "I am a developer" (do not ask it).
+  (env local; for a multi-ticket bundle pass `--tickets {TICKETS} --spec {spec_path}` so it boots
+  the app once, walks all active tickets in one session, and tags every case in `autogate.json` with
+  `ticket`). Your role for the skill's first question: "I am a developer" (do not ask it).
 - wb-ai-check: load the `/dev-check` skill of /Users/phuc134/orca/WB_AI_DevCheck (`/dev-check-feature`
-  for a feature ticket) and run it with `--auto --app {worktree_path}` (add `--web <JMSNEXT worktree>`
-  when the ticket needs the web). Drive Flutter widgets with Marionette and OS dialogs (permissions,
+  for a feature ticket) and run it with `{TICKETS_SPACE_SEPARATED} --auto --app {worktree_path}`
+  (for a single ticket, `{TICKET}`; for a multi-ticket bundle pass all active tickets space-separated
+  so it boots the app once, walks all active tickets in one session, and tags every case/expected/walk
+  in `precheck.json` with `ticket`; add `--web <JMSNEXT worktree>` when the ticket needs the web). Drive Flutter widgets with Marionette and OS dialogs (permissions,
   system sheets, background and reopen) with mobile-mcp. Let the devcheck CLI boot, lock and release the
   iOS simulator and the Android emulator. Keep secret isolation on (the default): never read or type a
   password yourself. Unit tests follow TDD: red on base, green on head. The run writes precheck.json
@@ -333,10 +353,10 @@ Posts the dev precheck results to the ticket as one new comment, with no stop (P
 comment needs no yes; edit and delete still do). Readers: testers and the product owner.
 
 ```
-Target: ticket {TICKET}. Precheck report: {report_path}; its folder holds precheck.json (wb-ai-check) or
+Target: ticket(s) {TICKET} (or bundle `{TICKETS}`). Precheck report: {report_path}; its folder holds precheck.json (wb-ai-check) or
 autogate.json (autogate), and shots/marked/ (wb-ai-check may also have annotated shots and composites).
-Comment file: {comment_path}. Post record: {post_path}.
-Change: if {post_path} exists, do nothing and finish with its url (one post per precheck run). Else read
+Comment file: {comment_path} (for a bundle: `ticket-comment-<T>.md` per ticket). Post record: {post_path} (for a bundle: `ticket-post-<T>.json` per ticket).
+Change: for a multi-ticket bundle, loop over each ticket `T` in `{TICKETS}`, filtering `precheck.json` / `autogate.json` cases and screenshots strictly to `case.ticket == T` (never leak another ticket's cases or shots into `T`'s comment), running `mission_ops.py comment-check {slug} {id} --name ticket-comment-<T>.md` and posting to `T`. If {post_path} (or `ticket-post-<T>.json`) exists, skip that ticket and keep its url (one post per precheck run). Else read
 precheck.json, or autogate.json when there is no precheck.json (cases, unit, walks, notVerified or not
 covered, gate) and write {comment_path} in tester words:
 - "## Dev check results", then one plain line for the gate: all checks passed / some checks failed /
@@ -475,9 +495,15 @@ The tester handoff, written after the merge, published as a Claude artifact, wit
 ticket (Phuc, 2026-12-10: publish and comment need no yes). Open CONFIRM boxes stop it for Phuc.
 
 ```
-Target: worktree {worktree_path}, branch {branch} (merged), PR #{pr_number}. Ticket: {TICKET}.
+Target: worktree {worktree_path}, branch {branch} (merged), PR #{pr_number}. Ticket(s): {TICKET} (or bundle `{TICKETS}`).
 Answers: {answers} (empty on the first run; Phuc's answers to the CONFIRM boxes in finish mode).
-Change: first run (no answers): follow the content rules of the repo's make-handoff-document skill
+Change: for a multi-ticket bundle, repeat the steps below for each active ticket `T` in `{TICKETS}`
+producing N separate `<files>/qa-handoff-<T>.html` pages and `<files>/qa-comment-<T>.md` comments
+(filtering the diff, spec ACs, and precheck walk artifacts strictly to `T`; using
+`mission_ops.py confirm-count {slug} {id} --name qa-handoff-<T>.html` and
+`mission_ops.py comment-check {slug} {id} --name qa-comment-<T>.md`; publishing and commenting every
+ticket with 0 open CONFIRM boxes immediately and reporting `CONFIRM: <total> (<T1:n1, ...>)` if any
+ticket still has open CONFIRM boxes; in finish mode re-run only the pending tickets). First run (no answers): follow the content rules of the repo's make-handoff-document skill
 (.claude/skills/) for {TICKET} (no review round), write the Page Spec using the `qa-handoff`
 ak-render recipe to {qa_path} with `.html` replaced by `.spec.yaml` (putting every open CONFIRM
 item in the `confirm-boxes` checklist with `done: false`), and compile to {qa_path} via `python3 -I

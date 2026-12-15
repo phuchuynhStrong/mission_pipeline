@@ -2,11 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/fleet_models.dart';
-import '../screens/artifact_viewer_screen.dart';
+import '../screens/escalation_review_screen.dart';
 import '../state/fleet_store.dart';
 import '../theme/fleet_theme.dart';
 import 'linear_primitives.dart';
 import 'status_badges.dart';
+import 'visual_options.dart';
 
 /// Finds the first open/claimable escalation matching [mission], if any.
 EscalationItem? findOpenEscalationForMission(
@@ -206,7 +207,7 @@ class CompactMissionRow extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 Text(
-                  mission.ticket ?? mission.id,
+                  mission.ticketLabel,
                   style: TextStyle(
                     fontSize: 11.5,
                     fontFamily: FleetTheme.monoFont,
@@ -546,7 +547,8 @@ class _CompactEscalationCardState extends State<CompactEscalationCard> {
 
   Future<void> _sendAnswer(String text) async {
     final trimmed = text.trim();
-    if (trimmed.isEmpty) {
+    final drafts = widget.store.draftAnnotationsFor(widget.item.id);
+    if (trimmed.isEmpty && drafts.isEmpty) {
       setState(() {
         _expanded = true;
         _showCustomInput = true;
@@ -559,13 +561,20 @@ class _CompactEscalationCardState extends State<CompactEscalationCard> {
         widget.item.id,
         trimmed,
         machineId: widget.item.machineId,
+        annotations: drafts,
       );
       if (mounted) {
         _replyController.clear();
         setState(() => _showCustomInput = false);
         widget.onAnswered?.call();
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Answer sent to coordinator')),
+          SnackBar(
+            content: Text(
+              drafts.isNotEmpty
+                  ? 'Answer + ${drafts.length} annotation(s) sent'
+                  : 'Answer sent to coordinator',
+            ),
+          ),
         );
       }
     } catch (e) {
@@ -681,22 +690,25 @@ class _CompactEscalationCardState extends State<CompactEscalationCard> {
   void _openDetail() {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => ArtifactViewerScreen(
-          title: widget.item.missionTicket ?? widget.item.station,
-          loader: () => widget.store.fetchItemDetail(
-            widget.item.id,
-            machineId: widget.item.machineId,
-          ),
+        builder: (_) => EscalationReviewScreen(
+          store: widget.store,
+          item: widget.item,
         ),
       ),
     );
   }
 
-  String _primaryActionLabel(String pendingAnswer) {
-    if (_replyController.text.trim().isNotEmpty) return 'Send';
-    if (pendingAnswer.isEmpty) return 'Reply';
-    if (pendingAnswer.length <= 18) return pendingAnswer;
-    return '${pendingAnswer.substring(0, 17)}…';
+  String _primaryActionLabel(String pendingAnswer, int draftCount) {
+    if (_replyController.text.trim().isNotEmpty) {
+      return draftCount > 0 ? 'Send (+$draftCount)' : 'Send';
+    }
+    if (pendingAnswer.isEmpty) {
+      return draftCount > 0 ? 'Send (+$draftCount)' : 'Reply';
+    }
+    final base = pendingAnswer.length <= 18
+        ? pendingAnswer
+        : '${pendingAnswer.substring(0, 17)}…';
+    return draftCount > 0 ? '$base (+$draftCount)' : base;
   }
 
   @override
@@ -704,6 +716,7 @@ class _CompactEscalationCardState extends State<CompactEscalationCard> {
     final item = widget.item;
     final p = FleetPalette.of(context);
     final waitAge = formatIsoAge(item.created);
+    final drafts = widget.store.draftAnnotationsFor(item.id);
     final pendingAnswer = _replyController.text.trim().isNotEmpty
         ? _replyController.text.trim()
         : (_selectedOption ?? item.recommendation ?? '');
@@ -823,88 +836,63 @@ class _CompactEscalationCardState extends State<CompactEscalationCard> {
                       style: TextStyle(fontSize: 12, color: p.textTertiary),
                     ),
                   ],
+                  if (drafts.isNotEmpty ||
+                      item.discussion.isNotEmpty ||
+                      item.discussing ||
+                      item.hasVisualOptions) ...[
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        if (drafts.isNotEmpty)
+                          _CardMetaPill(
+                            icon: Icons.rate_review_outlined,
+                            label:
+                                '${drafts.length} draft ${drafts.length == 1 ? 'note' : 'notes'}',
+                            color: p.signalAmber,
+                          ),
+                        if (item.discussing)
+                          _CardMetaPill(
+                            icon: Icons.chat_bubble_outline_rounded,
+                            label: 'Waiting reply',
+                            color: p.signalViolet,
+                          )
+                        else if (item.discussion.isNotEmpty)
+                          _CardMetaPill(
+                            icon: Icons.chat_bubble_outline_rounded,
+                            label:
+                                '${item.discussion.length} ${item.discussion.length == 1 ? 'msg' : 'msgs'}',
+                            color: p.textSecondary,
+                          ),
+                        if (item.hasVisualOptions && !_expanded)
+                          _CardMetaPill(
+                            icon: Icons.photo_library_outlined,
+                            label: 'Visual options',
+                            color: p.textSecondary,
+                          ),
+                      ],
+                    ),
+                  ],
                 ],
               ),
             ),
 
-            // Expanded options + custom reply
+            // Expanded options + draft annotations + thread + custom reply
             if (_expanded) ...[
-              if (item.options.isNotEmpty) ...[
+              if (item.structuredOptions.isNotEmpty) ...[
                 const SizedBox(height: 10),
-                LinearGroup(
-                  children: item.options.map((opt) {
-                    final selected = _selectedOption == opt;
-                    final isRec = item.recommendation == opt;
-                    return InkWell(
-                      onTap: item.isClaimable
-                          ? () {
-                              HapticFeedback.selectionClick();
-                              setState(() {
-                                _selectedOption = opt;
-                                _replyController.clear();
-                              });
-                            }
-                          : null,
-                      child: Container(
-                        color: selected ? p.surfaceRaised : Colors.transparent,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 9,
-                        ),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 14,
-                              height: 14,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: selected
-                                    ? p.primaryBg
-                                    : Colors.transparent,
-                                border: Border.all(
-                                  color: selected ? p.primaryBg : p.border,
-                                  width: 1.4,
-                                ),
-                              ),
-                              child: selected
-                                  ? Icon(
-                                      Icons.check,
-                                      size: 9,
-                                      color: p.primaryFg,
-                                    )
-                                  : null,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                opt,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: selected
-                                      ? FontWeight.w500
-                                      : FontWeight.w400,
-                                  color: selected
-                                      ? p.textPrimary
-                                      : p.textSecondary,
-                                ),
-                              ),
-                            ),
-                            if (isRec) ...[
-                              const SizedBox(width: 8),
-                              Text(
-                                'Recommended',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w500,
-                                  color: p.signalGreen,
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    );
-                  }).toList(),
+                EscalationOptionsList(
+                  item: item,
+                  store: widget.store,
+                  selectedOption: _selectedOption,
+                  enabled: item.isClaimable,
+                  onSelect: (label) {
+                    setState(() {
+                      _selectedOption = label;
+                      _replyController.clear();
+                    });
+                  },
                 ),
               ] else if (item.recommendation != null &&
                   item.recommendation!.isNotEmpty) ...[
@@ -916,6 +904,23 @@ class _CompactEscalationCardState extends State<CompactEscalationCard> {
                     fontWeight: FontWeight.w500,
                     color: p.signalGreen,
                   ),
+                ),
+              ],
+              if (drafts.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                DraftAnnotationsList(
+                  annotations: drafts,
+                  onRemove: (id) =>
+                      widget.store.removeDraftAnnotation(item.id, id),
+                  onClearAll: () =>
+                      widget.store.clearDraftAnnotations(item.id),
+                ),
+              ],
+              if (item.discussion.isNotEmpty || item.discussing) ...[
+                const SizedBox(height: 10),
+                EscalationThreadList(
+                  messages: item.discussion,
+                  discussing: item.discussing,
                 ),
               ],
               if (item.isClaimable && _showCustomInput) ...[
@@ -941,6 +946,13 @@ class _CompactEscalationCardState extends State<CompactEscalationCard> {
                 'Answered: ${item.answerText!}',
                 style: TextStyle(fontSize: 12.5, color: p.textSecondary),
               ),
+              if (item.answerAnnotations.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  '${item.answerAnnotations.length} inline annotation(s) attached',
+                  style: TextStyle(fontSize: 11.5, color: p.textTertiary),
+                ),
+              ],
             ],
 
             // Action bar
@@ -953,7 +965,7 @@ class _CompactEscalationCardState extends State<CompactEscalationCard> {
                 children: [
                   LinearButton(
                     key: Key('inbox_answer_btn_${item.id}'),
-                    label: _primaryActionLabel(pendingAnswer),
+                    label: _primaryActionLabel(pendingAnswer, drafts.length),
                     compact: true,
                     onPressed: widget.store.actionBusy
                         ? null
@@ -987,7 +999,8 @@ class _CompactEscalationCardState extends State<CompactEscalationCard> {
                     if (item.hasDetail)
                       LinearButton(
                         key: Key('inbox_detail_btn_${item.id}'),
-                        label: 'Detail',
+                        label: 'Review',
+                        icon: Icons.rate_review_outlined,
                         variant: LinearButtonVariant.ghost,
                         compact: true,
                         onPressed: _openDetail,
@@ -1021,7 +1034,8 @@ class _CompactEscalationCardState extends State<CompactEscalationCard> {
                     if (item.hasDetail)
                       LinearButton(
                         key: Key('inbox_detail_btn_${item.id}'),
-                        label: 'Detail',
+                        label: 'Review',
+                        icon: Icons.rate_review_outlined,
                         variant: LinearButtonVariant.ghost,
                         compact: true,
                         onPressed: _openDetail,
@@ -1032,7 +1046,9 @@ class _CompactEscalationCardState extends State<CompactEscalationCard> {
             ] else if (item.hasDetail) ...[
               const SizedBox(height: 6),
               LinearButton(
-                label: 'View detail',
+                key: Key('inbox_detail_btn_${item.id}'),
+                label: 'Review artifact',
+                icon: Icons.rate_review_outlined,
                 variant: LinearButtonVariant.ghost,
                 compact: true,
                 onPressed: _openDetail,
@@ -1040,6 +1056,44 @@ class _CompactEscalationCardState extends State<CompactEscalationCard> {
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _CardMetaPill extends StatelessWidget {
+  const _CardMetaPill({
+    required this.icon,
+    required this.label,
+    required this.color,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(5),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 11.5, color: color),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w500,
+              color: color,
+            ),
+          ),
+        ],
       ),
     );
   }

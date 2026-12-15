@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -143,6 +144,9 @@ class FleetStore extends ChangeNotifier {
   bool _updateBusy = false;
   int? _updateProgress;
   String? _updateMessage;
+  final Map<String, List<DraftAnnotation>> _draftAnnotations = {};
+  final Map<String, Uint8List> _optionImageCache = {};
+  int _draftAnnotationSeq = 0;
 
   ConnectionConfig? get config => _config;
   BootstrapInfo? get bootstrap => _bootstrap;
@@ -169,6 +173,77 @@ class FleetStore extends ChangeNotifier {
   String? get updateMessage => _updateMessage;
   PushNotificationTarget? get pendingNotificationTap =>
       _pendingNotificationTap;
+
+  List<DraftAnnotation> draftAnnotationsFor(String itemId) {
+    return List.unmodifiable(_draftAnnotations[itemId] ?? const []);
+  }
+
+  DraftAnnotation addDraftAnnotation(String itemId, DraftAnnotation annotation) {
+    final list = _draftAnnotations.putIfAbsent(itemId, () => []);
+    _draftAnnotationSeq++;
+    final id = annotation.id.isNotEmpty
+        ? annotation.id
+        : 'ann_$_draftAnnotationSeq';
+    int? pin = annotation.pin;
+    if (annotation.isImagePin && (pin == null || pin <= 0)) {
+      pin = list.where((a) => a.isImagePin).length + 1;
+    }
+    final stored = DraftAnnotation(
+      id: id,
+      kind: annotation.kind,
+      file: annotation.file,
+      lineStart: annotation.lineStart,
+      lineEnd: annotation.lineEnd,
+      quote: annotation.quote,
+      xPct: annotation.xPct,
+      yPct: annotation.yPct,
+      pin: pin,
+      comment: annotation.comment.trim(),
+      version: annotation.version,
+    );
+    list.add(stored);
+    notifyListeners();
+    return stored;
+  }
+
+  void removeDraftAnnotation(String itemId, String annotationId) {
+    final list = _draftAnnotations[itemId];
+    if (list == null) return;
+    final before = list.length;
+    list.removeWhere((a) => a.id == annotationId);
+    if (list.length == before) return;
+    if (list.isEmpty) {
+      _draftAnnotations.remove(itemId);
+    } else {
+      // Renumber remaining image pins sequentially.
+      var pinNum = 0;
+      for (var i = 0; i < list.length; i++) {
+        final a = list[i];
+        if (a.isImagePin) {
+          pinNum++;
+          if (a.pin != pinNum) {
+            list[i] = DraftAnnotation(
+              id: a.id,
+              kind: a.kind,
+              file: a.file,
+              xPct: a.xPct,
+              yPct: a.yPct,
+              pin: pinNum,
+              comment: a.comment,
+              version: a.version,
+            );
+          }
+        }
+      }
+    }
+    notifyListeners();
+  }
+
+  void clearDraftAnnotations(String itemId) {
+    if (_draftAnnotations.remove(itemId) != null) {
+      notifyListeners();
+    }
+  }
 
   PushNotificationTarget? consumePendingNotificationTap() {
     final target = _pendingNotificationTap;
@@ -361,6 +436,8 @@ class FleetStore extends ChangeNotifier {
     _lastUpdateCheckAt = null;
     _lastSyncedPushToken = null;
     _pendingNotificationTap = null;
+    _draftAnnotations.clear();
+    _optionImageCache.clear();
     await _storage.clear();
     notifyListeners();
   }
@@ -627,17 +704,39 @@ class FleetStore extends ChangeNotifier {
     String itemId,
     String text, {
     String? machineId,
-  }) => _runAction(
-    (c) => c.answerEscalation(itemId, text, machineId: machineId),
-  );
+    List<DraftAnnotation>? annotations,
+  }) async {
+    final effectiveAnns = annotations ?? draftAnnotationsFor(itemId);
+    await _runAction(
+      (c) => c.answerEscalation(
+        itemId,
+        text,
+        machineId: machineId,
+        annotations: effectiveAnns,
+      ),
+    );
+    _draftAnnotations.remove(itemId);
+    notifyListeners();
+  }
 
   Future<void> discussEscalation(
     String itemId,
     String text, {
     String? machineId,
-  }) => _runAction(
-    (c) => c.discussEscalation(itemId, text, machineId: machineId),
-  );
+    List<DraftAnnotation>? annotations,
+  }) async {
+    final effectiveAnns = annotations ?? draftAnnotationsFor(itemId);
+    await _runAction(
+      (c) => c.discussEscalation(
+        itemId,
+        text,
+        machineId: machineId,
+        annotations: effectiveAnns,
+      ),
+    );
+    _draftAnnotations.remove(itemId);
+    notifyListeners();
+  }
 
   Future<void> closeEscalation(
     String itemId, {
@@ -650,6 +749,7 @@ class FleetStore extends ChangeNotifier {
   Future<Map<String, dynamic>> launchMission({
     required String machineId,
     String ticket = '',
+    String groupName = '',
     String prompt = '',
     required String repo,
     String baseBranch = '',
@@ -659,6 +759,7 @@ class FleetStore extends ChangeNotifier {
     (c) => c.launchMission(
       machineId: machineId,
       ticket: ticket,
+      groupName: groupName,
       prompt: prompt,
       repo: repo,
       baseBranch: baseBranch,
@@ -825,8 +926,9 @@ class FleetStore extends ChangeNotifier {
     ),
   );
 
-  Future<ArtifactContent> fetchItemDetail(
+  Future<ItemDetailMeta> fetchItemDetailMeta(
     String itemId, {
+    String version = 'current',
     String? machineId,
   }) {
     final client = _client;
@@ -839,7 +941,80 @@ class FleetStore extends ChangeNotifier {
         ),
       );
     }
-    return client.fetchItemDetail(itemId, machineId: machineId);
+    return client.fetchItemDetailMeta(
+      itemId,
+      version: version,
+      machineId: machineId,
+    );
+  }
+
+  Future<ArtifactContent> fetchItemDetail(
+    String itemId, {
+    String? version,
+    String? machineId,
+  }) {
+    final client = _client;
+    if (client == null) {
+      return Future.error(
+        const HubApiException(
+          statusCode: 0,
+          error: 'not_connected',
+          message: 'Not connected to Hub',
+        ),
+      );
+    }
+    return client.fetchItemDetail(
+      itemId,
+      version: version,
+      machineId: machineId,
+    );
+  }
+
+  Future<GuidedReviewResponse> fetchItemGuidedReview(
+    String itemId, {
+    String version = 'current',
+    String? machineId,
+  }) {
+    final client = _client;
+    if (client == null) {
+      return Future.error(
+        const HubApiException(
+          statusCode: 0,
+          error: 'not_connected',
+          message: 'Not connected to Hub',
+        ),
+      );
+    }
+    return client.fetchItemGuidedReview(
+      itemId,
+      version: version,
+      machineId: machineId,
+    );
+  }
+
+  Future<Uint8List> fetchOptionImage(
+    String itemId,
+    int index, {
+    String? machineId,
+  }) async {
+    final cacheKey = '$itemId:$index:${machineId ?? ''}';
+    final cached = _optionImageCache[cacheKey];
+    if (cached != null) return cached;
+    final client = _client;
+    if (client == null) {
+      throw const HubApiException(
+        statusCode: 0,
+        error: 'not_connected',
+        message: 'Not connected to Hub',
+      );
+    }
+    final bytes = await client.fetchOptionImage(
+      itemId,
+      index,
+      machineId: machineId,
+    );
+    _optionImageCache[cacheKey] = bytes;
+    return bytes;
   }
 
   Future<void> clearNotice(String noticeId, {String? machineId}) => _runAction(

@@ -1584,6 +1584,80 @@ class ReviewUxEscalateTest(unittest.TestCase):
         lines = [json.loads(x) for x in r_ml.stdout.splitlines() if x.strip()]
         self.assertEqual(lines[-1]["risk_tier"], "fast")
 
+    def test_multi_ticket_bundle_and_drop_ticket(self):
+        # Create a multi-ticket bundle (deduping case-insensitively and preserving order)
+        r = subprocess.run(
+            [sys.executable, STATE, "new", "APP", "job-detail-fixes", "--run-id", "run_b",
+             "--tickets", "WBS-101, WBS-102, wbs-101, WBS-103", "--title", "Job detail fixes"],
+            env=self.env, capture_output=True, text=True, check=True,
+        )
+        m_path = r.stdout.strip()
+        with open(m_path, encoding="utf-8") as f:
+            m = json.load(f)
+        self.assertEqual(m["ticket"], "WBS-101")
+        self.assertEqual(m["tickets"], ["WBS-101", "WBS-102", "WBS-103"])
+        self.assertEqual(m["dropped_tickets"], [])
+        self.assertEqual(m["stages"]["precheck"]["posts"], {})
+        self.assertEqual(m["stages"]["qa"]["pages"], {})
+
+        # Escalation carries mission.tickets
+        r_es = subprocess.run(
+            [sys.executable, STATE, "escalate", "APP", "job-detail-fixes",
+             "--station", "validate", "--question", "WBS-102 unclear"],
+            env=self.env, capture_output=True, text=True, check=True,
+        )
+        iid = r_es.stdout.strip()
+        with open(os.path.join(self.root, "escalations", f"{iid}.json"), encoding="utf-8") as f:
+            item = json.load(f)
+        self.assertEqual(item["mission"]["tickets"], ["WBS-101", "WBS-102", "WBS-103"])
+
+        # Drop primary ticket (case-insensitive) shifts primary ticket to next active ticket
+        r_drop = subprocess.run(
+            [sys.executable, STATE, "drop-ticket", "APP", "job-detail-fixes", "wbs-101", "--reason", "unclear at validate"],
+            env=self.env, capture_output=True, text=True, check=True,
+        )
+        out = json.loads(r_drop.stdout)
+        self.assertEqual(out, {"dropped": "WBS-101", "tickets": ["WBS-102", "WBS-103"]})
+        with open(m_path, encoding="utf-8") as f:
+            m = json.load(f)
+        self.assertEqual(m["ticket"], "WBS-102")
+        self.assertEqual(m["tickets"], ["WBS-102", "WBS-103"])
+        self.assertEqual(len(m["dropped_tickets"]), 1)
+        self.assertEqual(m["dropped_tickets"][0]["ticket"], "WBS-101")
+        self.assertEqual(m["dropped_tickets"][0]["reason"], "unclear at validate")
+
+        # Drop second ticket leaves 1 active ticket
+        subprocess.run(
+            [sys.executable, STATE, "drop-ticket", "APP", "job-detail-fixes", "WBS-103"],
+            env=self.env, capture_output=True, text=True, check=True,
+        )
+        # Cannot drop the last remaining ticket (exit 3)
+        r_last = subprocess.run(
+            [sys.executable, STATE, "drop-ticket", "APP", "job-detail-fixes", "WBS-102"],
+            env=self.env, capture_output=True, text=True,
+        )
+        self.assertEqual(r_last.returncode, 3)
+
+        # Unknown ticket exits 3
+        r_unk = subprocess.run(
+            [sys.executable, STATE, "drop-ticket", "APP", "job-detail-fixes", "WBS-999"],
+            env=self.env, capture_output=True, text=True,
+        )
+        self.assertEqual(r_unk.returncode, 3)
+
+        # Metrics line carries active tickets
+        subprocess.run(
+            [sys.executable, STATE, "metrics", "add", "APP", "job-detail-fixes",
+             "--merged-at", "2026-12-15T02:00:00Z", "--merge-sha", "def456"],
+            env=self.env, check=True, capture_output=True,
+        )
+        r_ml = subprocess.run(
+            [sys.executable, STATE, "metrics", "list"],
+            env=self.env, capture_output=True, text=True, check=True,
+        )
+        lines = [json.loads(x) for x in r_ml.stdout.splitlines() if x.strip()]
+        self.assertEqual(lines[-1]["mission"]["tickets"], ["WBS-102"])
+
 
 if __name__ == "__main__":
     unittest.main()

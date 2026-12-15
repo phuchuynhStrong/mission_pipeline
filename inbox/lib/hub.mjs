@@ -1021,6 +1021,7 @@ export function createFleetScheduler(hubHome, relay, { now = Date.now, offlineAf
 
   async function enqueueItem(spec = {}) {
     const ticket = typeof spec.ticket === 'string' ? spec.ticket.trim() : '';
+    const group_name = typeof spec.group_name === 'string' ? spec.group_name.trim() : '';
     const prompt = typeof spec.prompt === 'string' ? spec.prompt.trim() : '';
     const repo = typeof spec.repo === 'string' ? spec.repo.trim() : '';
     const base_branch = typeof spec.base_branch === 'string' ? spec.base_branch.trim() : '';
@@ -1033,6 +1034,7 @@ export function createFleetScheduler(hubHome, relay, { now = Date.now, offlineAf
     const item = {
       id: 'q_' + now() + '_' + crypto.randomBytes(4).toString('hex'),
       ticket,
+      ...(group_name ? { group_name } : {}),
       prompt,
       repo,
       base_branch,
@@ -1091,6 +1093,7 @@ export function createFleetScheduler(hubHome, relay, { now = Date.now, offlineAf
       allowDraining: false,
       payload: {
         ticket: claimed.ticket,
+        ...(claimed.group_name ? { group_name: claimed.group_name } : {}),
         prompt: claimed.prompt,
         repo: claimed.repo,
         base_branch: claimed.base_branch,

@@ -180,7 +180,7 @@ export async function listSchedules({ home = defaultHome(), now = Date.now } = {
 }
 
 export async function createSchedule({
-  home = defaultHome(), ticket = '', prompt = '', repo, base_branch = '', start_at, autopilot = false, mode = 'normal',
+  home = defaultHome(), ticket = '', group_name = '', prompt = '', repo, base_branch = '', start_at, autopilot = false, mode = 'normal',
 }) {
   const at = isoNow();
   const id = `sched-${compactStamp()}-${crypto.randomBytes(2).toString('hex')}`;
@@ -188,6 +188,7 @@ export async function createSchedule({
   const sched = {
     id,
     ticket: String(ticket || '').trim(),
+    ...(String(group_name || '').trim() ? { group_name: String(group_name).trim() } : {}),
     prompt: String(prompt || '').trim(),
     repo: String(repo || '').trim(),
     repo_slug: path.basename(String(repo || '').trim()),
@@ -300,9 +301,39 @@ export async function updateSchedule(id, patch, { home = defaultHome(), now = Da
   });
 }
 
-export function launchBody({ id = '', ticket = '', prompt = '', repo = '', base_branch = '', autopilot = false, mode = 'normal' }) {
+export function parseTicketList(rawTicket = '', rawTickets = null) {
+  const tokens = [];
+  if (Array.isArray(rawTickets)) {
+    for (const t of rawTickets) if (typeof t === 'string') tokens.push(...t.split(/[\s,]+/));
+  } else if (typeof rawTickets === 'string' && rawTickets.trim()) {
+    tokens.push(...rawTickets.split(/[\s,]+/));
+  }
+  if (typeof rawTicket === 'string' && rawTicket.trim()) {
+    tokens.push(...rawTicket.split(/[\s,]+/));
+  }
+  const seen = new Set();
+  const out = [];
+  for (const tok of tokens) {
+    const clean = tok.trim();
+    if (!clean) continue;
+    const key = clean.toUpperCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+export function launchBody({ id = '', ticket = '', tickets = null, group_name = '', prompt = '', repo = '', base_branch = '', autopilot = false, mode = 'normal' }) {
   const lines = [id ? `Start pipeline from schedule ${id}:` : 'Start pipeline from Factory Inbox:'];
-  if (ticket) lines.push(`ticket: ${ticket}`);
+  const list = parseTicketList(ticket, tickets);
+  if (list.length > 1) {
+    lines.push(`tickets: ${list.join(', ')}`);
+    if (typeof group_name === 'string' && group_name.trim()) lines.push(`group_name: ${group_name.trim()}`);
+  } else if (list.length === 1) {
+    lines.push(`ticket: ${list[0]}`);
+  }
   if (prompt) lines.push(`prompt: ${prompt}`);
   if (repo) lines.push(`repo: ${repo}`);
   if (base_branch) lines.push(`base_branch: ${base_branch}`);
