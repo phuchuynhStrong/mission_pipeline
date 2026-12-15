@@ -858,53 +858,8 @@ def _is_temp_pipeline_home(home_path):
 
 
 def maybe_autostart_inbox():
-    """Best-effort, non-blocking background auto-start of inbox/server.mjs on first escalation write."""
-    try:
-        no_auto = os.environ.get("INBOX_NO_AUTOSTART", "").strip().lower()
-        if no_auto in ("1", "true", "yes"):
-            return False
-        force_auto = os.environ.get("INBOX_FORCE_AUTOSTART", "").strip().lower() in ("1", "true", "yes")
-        if not force_auto and _is_temp_pipeline_home(ROOT):
-            return False
-        port_raw = os.environ.get("INBOX_PORT") or str(DEFAULT_INBOX_PORT)
-        try:
-            port = int(port_raw)
-            if port <= 0 or port > 65535:
-                return False
-        except ValueError:
-            return False
-        # Quick probe (~200ms) to check if the local inbox server is already reachable.
-        try:
-            with socket.create_connection(("127.0.0.1", port), timeout=0.2):
-                return False
-        except OSError:
-            pass
-        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        server_mjs = os.path.join(repo_root, "inbox", "server.mjs")
-        if not os.path.isfile(server_mjs):
-            return False
-        node_bin = os.environ.get("INBOX_NODE_BIN") or shutil.which("node")
-        if not node_bin:
-            return False
-        os.makedirs(ROOT, exist_ok=True)
-        log_path = os.path.join(ROOT, "inbox-server.log")
-        child_env = os.environ.copy()
-        child_env["PIPELINE_HOME"] = ROOT
-        child_env["INBOX_PORT"] = str(port)
-        child_env["INBOX_AUTOSTART"] = "1"
-        with open(log_path, "ab") as log_f:
-            subprocess.Popen(
-                [node_bin, server_mjs],
-                stdin=subprocess.DEVNULL,
-                stdout=log_f,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-                close_fds=True,
-                env=child_env,
-            )
-        return True
-    except Exception:
-        return False
+    """Disabled: local Factory Inbox is no longer auto-started (Fleet Hub + Bridge is used instead)."""
+    return False
 
 
 def write_item(p, item):

@@ -158,10 +158,9 @@ All extensions are 100% backwards-compatible with existing item JSON files and F
 - `scripts/state.py escalate` supports `--option-json '<json object or array>'` alongside `--option`.
 - `GET /api/items/<id>/option-image?idx=<n>` serves option `n`'s image enforcing `allowedRoots`, image MIME allowlist (`415` otherwise), size limit (`<= 10 MB`), `nosniff`, and strict sandbox CSP.
 
-### 5. Auto-Start Inbox Server on First Escalation Write
-- `scripts/state.py escalate` probes `127.0.0.1:<INBOX_PORT or 47380>` (~200 ms timeout) after writing an open item; if unreachable, spawns `inbox/server.mjs` detached with `INBOX_AUTOSTART=1`, logging to `<PIPELINE_HOME>/inbox-server.log`.
-- Disabled when `INBOX_NO_AUTOSTART=1` or when `PIPELINE_HOME` is inside a temp directory (unless `INBOX_FORCE_AUTOSTART=1`). Never blocks or fails `state.py escalate`.
-- When `INBOX_AUTOSTART=1`, `inbox/server.mjs` uses `deliver.mjs` `resolveSenderTerminal()` as a fallback for headless `outside_ask` sends.
+### 5. Auto-Start Inbox Server (Disabled)
+- `scripts/state.py escalate` no longer auto-starts a local `inbox/server.mjs` (`maybe_autostart_inbox()` returns `False`); Fleet Hub + Mac Bridge is used instead.
+- When `INBOX_AUTOSTART=1` is passed explicitly to `inbox/server.mjs`, it still uses `deliver.mjs` `resolveSenderTerminal()` as a fallback for headless `outside_ask` sends.
 
 ## Inkdrop-Inspired UX Extensions (Phases 1–4)
 All extensions are 100% backwards-compatible with existing item JSON files, `scripts/state.py`, `deliver.mjs`, and Flutter mobile clients.
