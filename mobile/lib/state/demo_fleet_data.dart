@@ -846,7 +846,12 @@ class DemoFleetHub {
           headers: {'content-type': 'text/plain; charset=utf-8'},
         );
       }
-      if (path.startsWith('/api/missions/') && !path.endsWith('/transfer') && !path.endsWith('/retry')) {
+      if (path.startsWith('/api/missions/') &&
+          !path.endsWith('/transfer') &&
+          !path.endsWith('/retry') &&
+          !path.endsWith('/fix') &&
+          !path.endsWith('/message') &&
+          !path.endsWith('/action')) {
         final parts = path.split('/');
         final slug = parts.length > 3 ? parts[3] : 'mission_pipeline';
         final id = parts.length > 4 ? parts[4] : 'm-auth-15469';

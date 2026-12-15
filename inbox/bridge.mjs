@@ -16,7 +16,9 @@ import { getItem, listItems, claimAnswer, recordDelivery, closeItem, appendDiscu
 import { deliver, deliverDiscuss, resolveSenderTerminal } from './lib/deliver.mjs';
 import { createDiscussReplyPoller, DEFAULT_DISCUSS_POLL_MS } from './lib/discuss_replies.mjs';
 import { createSchedule, launchBody, sendOutsideAsk, defaultRepoList } from './lib/schedules.mjs';
-import { missionDetail } from './lib/mission.mjs';
+import {
+  missionDetail, appendMissionMessage, recordMissionMessageDelivery, missionMessageBody,
+} from './lib/mission.mjs';
 import { epicDetail } from './lib/epic.mjs';
 import { fetchLinearIssue, fetchLinearList, fetchLinearSearch } from './lib/linear.mjs';
 import { parseGuidedReview, verifyGuidedReviewCoverage } from './lib/guided_review.mjs';
@@ -434,8 +436,12 @@ export function createBridge({
     senderHandle: (process.env.ORCA_TERMINAL_HANDLE || '').trim() || null,
     ...(replyRun ? { run: replyRun } : {}),
     intervalMs: discussPollMs,
-    onUpdated: async (updatedIds) => {
-      await syncDelta(updatedIds.map((id) => 'escalations/' + id + '.json')).catch(() => {});
+    onUpdated: async (updatedIds, res) => {
+      const rels = [
+        ...updatedIds.map((id) => 'escalations/' + id + '.json'),
+        ...((res && Array.isArray(res.updatedMissions)) ? res.updatedMissions : []),
+      ];
+      if (rels.length) await syncDelta(rels).catch(() => {});
     },
     log,
   });
@@ -684,6 +690,80 @@ export function createBridge({
         });
         if (!res.ok) error = res.error || 'retry_failed';
         else { ok = true; result = { message_id: res.message_id, stage }; }
+      } else if (cmd.type === 'fix_mission') {
+        const text = String(p.text || '').trim();
+        if (!text) {
+          error = 'feedback_required';
+        } else {
+          const res = await sendOutsideAsk({
+            home: resolvedHome,
+            subject: `Fix mission ${p.id}`,
+            body: `Request fix for mission ${p.slug}/${p.id}\n\nFeedback:\n${text}`,
+            ...(await getDeliverOpts()),
+          });
+          if (!res.ok) error = res.error || 'fix_failed';
+          else { ok = true; result = { message_id: res.message_id }; }
+        }
+      } else if (cmd.type === 'message_mission') {
+        const text = String(p.text || '').trim();
+        const mode = p.mode === 'instruct' ? 'instruct' : 'ask';
+        const app = await appendMissionMessage(p.slug, p.id, text, { home: resolvedHome, mode });
+        if (!app.ok) {
+          error = app.reason;
+          result = { statusCode: app.reason === 'not_found' ? 404 : 409, reason: app.reason };
+        } else {
+          const dOpts = await getDeliverOpts();
+          const res = await sendOutsideAsk({
+            home: resolvedHome,
+            subject: mode === 'instruct' ? `Message mission ${p.id}` : `Discuss mission ${p.id}`,
+            body: missionMessageBody(p.slug, p.id, text, { mode, thread: app.mission.thread }),
+            ...dOpts,
+          });
+          const sender = dOpts.from || (process.env.ORCA_TERMINAL_HANDLE || '').trim() || null;
+          const updated = await recordMissionMessageDelivery(p.slug, p.id, app.message.id, {
+            home: resolvedHome,
+            ok: res.ok,
+            message_id: res.message_id || null,
+            error: res.error || null,
+            sender_handle: sender,
+          });
+          await syncDelta([`${p.slug}/${p.id}.json`]).catch(() => {});
+          if (!res.ok) {
+            error = res.error || 'message_failed';
+            result = { message: app.message, thread: updated?.thread || [], discussing: Boolean(updated?.discussing) };
+          } else {
+            ok = true;
+            result = { message_id: res.message_id, message: app.message, thread: updated?.thread || [], discussing: Boolean(updated?.discussing) };
+          }
+        }
+      } else if (cmd.type === 'mission_action') {
+        const action = String(p.action || '').trim();
+        const reason = String(p.reason || '').trim();
+        const method = ['squash', 'merge', 'rebase'].includes(p.method) ? p.method : 'squash';
+        let subject = '';
+        let bodyText = '';
+        if (action === 'merge') {
+          subject = `Merge PR for ${p.id}`;
+          bodyText = `Merge PR for mission ${p.slug}/${p.id} (method: ${method}). User explicitly requested merge from dashboard.`;
+        } else if (action === 'close') {
+          subject = `Close mission ${p.id}`;
+          bodyText = `Close mission ${p.slug}/${p.id}. Reason: ${reason || 'closed from dashboard'}`;
+        } else if (action === 'abort') {
+          subject = `Abort mission ${p.id}`;
+          bodyText = `Abort mission ${p.slug}/${p.id}. Reason: ${reason || 'aborted from dashboard'}`;
+        } else {
+          error = 'bad_action';
+        }
+        if (!error) {
+          const res = await sendOutsideAsk({
+            home: resolvedHome,
+            subject,
+            body: bodyText,
+            ...(await getDeliverOpts()),
+          });
+          if (!res.ok) error = res.error || 'action_failed';
+          else { ok = true; result = { message_id: res.message_id, action, method: action === 'merge' ? method : undefined }; }
+        }
       } else if (cmd.type === 'resume_watchdog') {
         const res = await resumeWatchdog(resolvedHome);
         await syncDelta(['watchdog.json', 'notices.jsonl']).catch(() => {});

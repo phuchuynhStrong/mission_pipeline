@@ -13,7 +13,9 @@ import { deliver, deliverDiscuss, resolveSenderTerminal } from './lib/deliver.mj
 import { createDiscussReplyPoller, DEFAULT_DISCUSS_POLL_MS } from './lib/discuss_replies.mjs';
 import { parseGuidedReview, verifyGuidedReviewCoverage } from './lib/guided_review.mjs';
 import { overview, defaultWorkerList, clearNotice, resumeWatchdog } from './lib/overview.mjs';
-import { missionDetail } from './lib/mission.mjs';
+import {
+  missionDetail, appendMissionMessage, recordMissionMessageDelivery, missionMessageBody,
+} from './lib/mission.mjs';
 import { epicDetail } from './lib/epic.mjs';
 import {
   health, setMetric, listProposals, decideProposal, evalsDir,
@@ -24,7 +26,7 @@ import {
   launchBody, sendOutsideAsk, defaultRepoList,
 } from './lib/schedules.mjs';
 import { fetchLinearIssue, fetchLinearList, fetchLinearSearch } from './lib/linear.mjs';
-import { focusTerminal, peekTerminalScreen } from './lib/terminals.mjs';
+import { focusTerminal, peekTerminalScreen, openWorktreeTerminal } from './lib/terminals.mjs';
 import { readDefaults, updateDefault, listStaleWorktrees, removeStaleWorktree, defaultWorktreeRmRun } from './lib/qol.mjs';
 import {
   DEFAULT_OFFLINE_AFTER_MS, ingestHeartbeat, ingestSync, listMachines,
@@ -290,6 +292,7 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
   workerList = defaultWorkerList,
   repoList = defaultRepoList, linearIssue = fetchLinearIssue, linearList = fetchLinearList,
   linearSearch = fetchLinearSearch, terminalFocus = focusTerminal, terminalPeek = peekTerminalScreen,
+  terminalOpen = openWorktreeTerminal,
   worktreeRmRun = defaultWorktreeRmRun, workspacesRoot,
   senderHandle = process.env.ORCA_TERMINAL_HANDLE, autoResolveSender = process.env.INBOX_AUTOSTART === '1', evals = evalsDir(),
   trustProxy = process.env.TRUST_PROXY === '1',
@@ -1604,6 +1607,144 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
       });
       if (!result.ok) return sendJson(res, 502, { ok: false, error: result.error });
       return sendJson(res, 200, { ok: true, message_id: result.message_id, stage });
+    }
+    const fx = /^\/api\/missions\/([^/]+)\/([^/]+)\/fix$/.exec(p);
+    if (fx) {
+      if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+      let slug, tid;
+      try {
+        slug = decodeURIComponent(fx[1]);
+        tid = decodeURIComponent(fx[2]);
+      } catch {
+        return sendJson(res, 404, { error: 'not_found' });
+      }
+      const body = await readBody(req);
+      const text = typeof body.text === 'string' ? body.text.trim() : '';
+      if (!text) return sendJson(res, 400, { error: 'feedback_required' });
+      if (isHub) {
+        const owner = body.machine_id ? { id: String(body.machine_id) } : await findMachineForMission(home, slug, tid, hubOpts);
+        if (!owner) return sendJson(res, 404, { error: 'not_found' });
+        return dispatchHubCommand(res, { machine_id: owner.id, type: 'fix_mission', payload: { slug, id: tid, text } });
+      }
+      if (!hasSender) return sendJson(res, 409, { error: NO_SENDER_ERROR });
+      const result = await sendOutsideAsk({
+        home,
+        subject: `Fix mission ${tid}`,
+        body: `Request fix for mission ${slug}/${tid}\n\nFeedback:\n${text}`,
+        ...deliverOpts,
+      });
+      if (!result.ok) return sendJson(res, 502, { ok: false, error: result.error });
+      return sendJson(res, 200, { ok: true, message_id: result.message_id });
+    }
+    const mmsg = /^\/api\/missions\/([^/]+)\/([^/]+)\/message$/.exec(p);
+    if (mmsg) {
+      if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+      let slug, tid;
+      try {
+        slug = decodeURIComponent(mmsg[1]);
+        tid = decodeURIComponent(mmsg[2]);
+      } catch {
+        return sendJson(res, 404, { error: 'not_found' });
+      }
+      const body = await readBody(req);
+      const text = typeof body.text === 'string' ? body.text.trim() : '';
+      if (!text) return sendJson(res, 400, { error: 'text_required' });
+      const mode = body.mode === 'instruct' ? 'instruct' : 'ask';
+      if (isHub) {
+        const owner = body.machine_id ? { id: String(body.machine_id) } : await findMachineForMission(home, slug, tid, hubOpts);
+        if (!owner) return sendJson(res, 404, { error: 'not_found' });
+        return dispatchHubCommand(res, { machine_id: owner.id, type: 'message_mission', payload: { slug, id: tid, text, mode } });
+      }
+      if (!hasSender) return sendJson(res, 409, { error: NO_SENDER_ERROR });
+      const app = await appendMissionMessage(slug, tid, text, { home, mode });
+      if (!app.ok) {
+        return sendJson(res, app.reason === 'not_found' ? 404 : 409, { ok: false, error: app.reason });
+      }
+      const result = await sendOutsideAsk({
+        home,
+        subject: mode === 'instruct' ? `Message mission ${tid}` : `Discuss mission ${tid}`,
+        body: missionMessageBody(slug, tid, text, { mode, thread: app.mission.thread }),
+        ...deliverOpts,
+      });
+      const updated = await recordMissionMessageDelivery(slug, tid, app.message.id, {
+        home,
+        ok: result.ok,
+        message_id: result.message_id || null,
+        error: result.error || null,
+        sender_handle: hasSender ? senderHandle.trim() : null,
+      });
+      scheduleChange();
+      if (!result.ok) return sendJson(res, 502, { ok: false, error: result.error, thread: updated?.thread || [], discussing: Boolean(updated?.discussing) });
+      return sendJson(res, 200, { ok: true, message_id: result.message_id, message: app.message, thread: updated?.thread || [], discussing: Boolean(updated?.discussing) });
+    }
+    const mact = /^\/api\/missions\/([^/]+)\/([^/]+)\/action$/.exec(p);
+    if (mact) {
+      if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+      let slug, tid;
+      try {
+        slug = decodeURIComponent(mact[1]);
+        tid = decodeURIComponent(mact[2]);
+      } catch {
+        return sendJson(res, 404, { error: 'not_found' });
+      }
+      const body = await readBody(req);
+      const action = typeof body.action === 'string' ? body.action.trim() : '';
+      if (!['merge', 'close', 'abort'].includes(action)) {
+        return sendJson(res, 400, { error: 'bad_action', allowed: ['merge', 'close', 'abort'] });
+      }
+      const methodName = ['squash', 'merge', 'rebase'].includes(body.method) ? body.method : 'squash';
+      const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+      if (isHub) {
+        const owner = body.machine_id ? { id: String(body.machine_id) } : await findMachineForMission(home, slug, tid, hubOpts);
+        if (!owner) return sendJson(res, 404, { error: 'not_found' });
+        return dispatchHubCommand(res, { machine_id: owner.id, type: 'mission_action', payload: { slug, id: tid, action, method: methodName, reason } });
+      }
+      if (!hasSender) return sendJson(res, 409, { error: NO_SENDER_ERROR });
+      let subject = '';
+      let bodyText = '';
+      if (action === 'merge') {
+        subject = `Merge PR for ${tid}`;
+        bodyText = `Merge PR for mission ${slug}/${tid} (method: ${methodName}). User explicitly requested merge from dashboard.`;
+      } else if (action === 'close') {
+        subject = `Close mission ${tid}`;
+        bodyText = `Close mission ${slug}/${tid}. Reason: ${reason || 'closed from dashboard'}`;
+      } else {
+        subject = `Abort mission ${tid}`;
+        bodyText = `Abort mission ${slug}/${tid}. Reason: ${reason || 'aborted from dashboard'}`;
+      }
+      const result = await sendOutsideAsk({
+        home,
+        subject,
+        body: bodyText,
+        ...deliverOpts,
+      });
+      if (!result.ok) return sendJson(res, 502, { ok: false, error: result.error });
+      return sendJson(res, 200, { ok: true, message_id: result.message_id, action, method: action === 'merge' ? methodName : undefined });
+    }
+    const ow = /^\/api\/missions\/([^/]+)\/([^/]+)\/open-worktree$/.exec(p);
+    if (ow) {
+      if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+      if (isHub) return sendJson(res, 501, { error: 'local_only' });
+      let slug, tid;
+      try {
+        slug = decodeURIComponent(ow[1]);
+        tid = decodeURIComponent(ow[2]);
+      } catch {
+        return sendJson(res, 404, { error: 'not_found' });
+      }
+      const det = await missionDetail(slug, tid, { home });
+      if (!det) return sendJson(res, 404, { error: 'not_found' });
+      try {
+        const opened = await terminalOpen({
+          worktreePath: det.git?.worktree_path || null,
+          missionId: tid,
+          title: det.mission?.ticket || tid,
+        });
+        return sendJson(res, 200, opened);
+      } catch (err) {
+        const code = err?.code === 'BAD_WORKTREE' ? 400 : 502;
+        return sendJson(res, code, { ok: false, error: err?.code || 'open_failed', message: String(err?.message || err) });
+      }
     }
     if (method === 'GET' && p === '/api/events') return handleEvents(req, res);
 

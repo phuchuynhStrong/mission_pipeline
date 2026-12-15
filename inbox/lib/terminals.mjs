@@ -70,3 +70,25 @@ export async function peekTerminalScreen(rawHandle, { run = defaultTerminalRun, 
     fetched_at: new Date(now).toISOString(),
   };
 }
+
+/** Open a new interactive Orca shell terminal inside a mission's worktree. */
+export async function openWorktreeTerminal({ worktreePath = null, missionId = null, title = null, run = defaultTerminalRun } = {}) {
+  const selector = (typeof worktreePath === 'string' && worktreePath.trim())
+    ? 'path:' + worktreePath.trim()
+    : (typeof missionId === 'string' && missionId.trim() ? 'name:' + missionId.trim() : '');
+  if (!selector) {
+    const e = new Error('worktree selector missing');
+    e.code = 'BAD_WORKTREE';
+    throw e;
+  }
+  const args = ['terminal', 'create', '--worktree', selector];
+  if (typeof title === 'string' && title.trim()) {
+    args.push('--title', title.trim());
+  }
+  args.push('--focus', '--keep-open', '--json');
+  const result = await run(args);
+  const handle = typeof result?.handle === 'string'
+    ? result.handle
+    : (typeof result?.terminal === 'string' ? result.terminal : null);
+  return { ok: true, selector, handle, result };
+}

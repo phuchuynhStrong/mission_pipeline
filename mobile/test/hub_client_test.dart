@@ -109,6 +109,9 @@ void main() {
         fromMachineId: 'mac-1',
       );
       await client.retryMission('app', 'm1', stage: 'build');
+      await client.fixMission('app', 'm1', text: 'Fix edge case', machineId: 'mac-1');
+      await client.messageMission('app', 'm1', text: 'Did tests pass?', mode: 'ask', machineId: 'mac-1');
+      await client.missionAction('app', 'm1', action: 'merge', method: 'squash', machineId: 'mac-1');
       await client.setMachineDrain('mac-1', draining: true, checkpoint: true);
       await client.assignQueuedMission('q_1', machineId: 'mac-2');
       await client.cancelQueuedMission('q_2');
@@ -119,6 +122,9 @@ void main() {
         'POST /api/launch',
         'POST /api/missions/app/m1/transfer',
         'POST /api/missions/app/m1/retry',
+        'POST /api/missions/app/m1/fix',
+        'POST /api/missions/app/m1/message',
+        'POST /api/missions/app/m1/action',
         'POST /api/fleet/machines/mac-1/drain',
         'POST /api/fleet/queue/q_1/assign',
         'POST /api/fleet/queue/q_2/cancel',
@@ -130,9 +136,12 @@ void main() {
       expect(calls[1].body['ticket'], 'WBS-10');
       expect(calls[2].body, {'to_machine_id': 'mac-2', 'from_machine_id': 'mac-1'});
       expect(calls[3].body, {'stage': 'build'});
-      expect(calls[4].body, {'draining': true, 'checkpoint': true});
-      expect(calls[5].body, {'machine_id': 'mac-2'});
-      expect(calls[7].body, {'enabled': true, 'policy': 'least_loaded'});
+      expect(calls[4].body, {'text': 'Fix edge case', 'machine_id': 'mac-1'});
+      expect(calls[5].body, {'text': 'Did tests pass?', 'mode': 'ask', 'machine_id': 'mac-1'});
+      expect(calls[6].body, {'action': 'merge', 'method': 'squash', 'machine_id': 'mac-1'});
+      expect(calls[7].body, {'draining': true, 'checkpoint': true});
+      expect(calls[8].body, {'machine_id': 'mac-2'});
+      expect(calls[10].body, {'enabled': true, 'policy': 'least_loaded'});
     });
 
     test('throws HubApiException on 403 / 409 responses', () async {

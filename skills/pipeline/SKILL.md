@@ -868,6 +868,34 @@ and do what it asks, as if the user typed it, then `orca orchestration reply --i
      `python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py escalate-reply <item id> --role agent --file <reply_path>`,
      plus `events+="discussed <station>"`. On `failed`: run `escalate-reply <item id> --role agent
      --text 'Could not answer: <error line>'`.
+- **Mission interactions (from the Mission page / mobile app).** A user can interact with any open
+  mission (especially `ready` / "merge when you like" missions with no open escalation) via these
+  outside asks:
+  1. **Request fix** (subject `Fix mission <id>`, body starts `Request fix for mission <slug>/<id>`):
+     reply immediately (`fix requested for <slug>/<id>`) and `handled answer`, then run step **8c
+     (Back to build)** with `--gate user_review --line 'User requested fix' --user-text '<feedback>'`.
+  2. **Mission discussion** (subject `Discuss mission <id>`, body starts `Discuss mission: <slug>/<id>`):
+     do **not** change `stage` or start a build. Reply immediately (`discussing mission <slug>/<id>`)
+     and `handled answer`, then start or reuse the mission's read-only `discuss` worker (`roles.md
+     "discuss"`, `--keep-open`, in `--worktree name:<id>` or `path:<repo>`, recording
+     `discuss.terminal=<handle>`). On `worker_done` (`REPLIED:`): write the reply straight into the
+     mission thread so SSE pushes it live to the Mission page:
+     `python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py mission-reply <slug> <id> --role agent --file <reply_path>`,
+     plus `events+="discussed mission"`. On `failed`: run `mission-reply <slug> <id> --role agent
+     --text 'Could not answer: <error line>'`.
+  3. **Mission instruction** (subject `Message mission <id>`, body starts `Mission instruction for <slug>/<id>`):
+     treat the text as a direct user instruction scoped to `<slug>/<id>`. Act on it, reply via
+     `orca orchestration reply`, AND record the summary with `state.py mission-reply <slug> <id>
+     --role agent --text '<summary>'` so it appears in the mission thread.
+  4. **Explicit user-triggered Merge PR** (subject `Merge PR for <id>`, body starts `Merge PR for
+     mission <slug>/<id>`): this is an explicit user merge command from the dashboard (you still
+     never merge autonomously). Reply immediately (`merging PR for <slug>/<id>`) and `handled answer`,
+     then merge the PR with `gh pr merge <number> --repo <owner_repo> --<method> --delete-branch`
+     (default `--squash`). On success, run the merged path (QA draft, then step 9 **Finish**). On
+     failure, record the error with `state.py mission-reply <slug> <id> --role agent --text 'Merge
+     failed: <error>'` and leave the mission in `ready`.
+  5. **Close / Abort** (subject `Close mission <id>` or `Abort mission <id>`): run step **9 (Close)**
+     or step **10 (Abort)** with the given reason and reply with the outcome.
 - **Inbox answers.** An ask whose subject starts with `Inbox ` comes from the factory inbox
   page. Its body starts with the line `Inbox item: <item id>`, then names the mission, the
   station and the user's decision (plus any `Discussion thread before final decision:` block —

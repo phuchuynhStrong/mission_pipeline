@@ -513,6 +513,54 @@ class HubClient {
     });
   }
 
+  Future<Map<String, dynamic>> fixMission(
+    String slug,
+    String missionId, {
+    required String text,
+    String? machineId,
+  }) async {
+    final encodedSlug = Uri.encodeComponent(slug);
+    final encodedId = Uri.encodeComponent(missionId);
+    return _postJson('/api/missions/$encodedSlug/$encodedId/fix', {
+      'text': text.trim(),
+      if (machineId != null && machineId.isNotEmpty) 'machine_id': machineId,
+    });
+  }
+
+  Future<Map<String, dynamic>> messageMission(
+    String slug,
+    String missionId, {
+    required String text,
+    String mode = 'ask',
+    String? machineId,
+  }) async {
+    final encodedSlug = Uri.encodeComponent(slug);
+    final encodedId = Uri.encodeComponent(missionId);
+    return _postJson('/api/missions/$encodedSlug/$encodedId/message', {
+      'text': text.trim(),
+      'mode': mode == 'instruct' ? 'instruct' : 'ask',
+      if (machineId != null && machineId.isNotEmpty) 'machine_id': machineId,
+    });
+  }
+
+  Future<Map<String, dynamic>> missionAction(
+    String slug,
+    String missionId, {
+    required String action,
+    String method = 'squash',
+    String? reason,
+    String? machineId,
+  }) async {
+    final encodedSlug = Uri.encodeComponent(slug);
+    final encodedId = Uri.encodeComponent(missionId);
+    return _postJson('/api/missions/$encodedSlug/$encodedId/action', {
+      'action': action,
+      if (action == 'merge') 'method': method,
+      if (reason != null && reason.trim().isNotEmpty) 'reason': reason.trim(),
+      if (machineId != null && machineId.isNotEmpty) 'machine_id': machineId,
+    });
+  }
+
   Future<Map<String, dynamic>> setMachineDrain(
     String machineId, {
     required bool draining,

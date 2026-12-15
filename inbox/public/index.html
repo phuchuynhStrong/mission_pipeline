@@ -918,6 +918,90 @@ button.m-qchip:hover { border-color: var(--border-bright); transform: translateY
   font: 700 11.5px var(--mono); text-transform: uppercase; letter-spacing: .07em; color: var(--warn);
 }
 
+/* Mission Session Controls & Conversation Bar */
+.m-controls {
+  padding: 10px 22px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg2);
+}
+.m-controls[hidden] { display: none; }
+.m-controls.ready-glow {
+  background: linear-gradient(180deg, rgba(52, 211, 153, .08), var(--bg2) 100%);
+  border-bottom-color: rgba(52, 211, 153, .28);
+}
+.m-ctrl-bar {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; flex-wrap: wrap;
+}
+.m-ctrl-group {
+  display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+}
+.m-ctrl-lbl {
+  font: 700 11px var(--mono); text-transform: uppercase; letter-spacing: .07em;
+  color: var(--mute); margin-right: 4px;
+}
+.m-ctrl-lbl.ok { color: var(--ok); }
+.m-ctrl-select {
+  height: 28px; padding: 0 8px; border-radius: 6px;
+  border: 1px solid var(--line2); background: var(--bg); color: var(--ink);
+  font: 500 12px var(--sans);
+}
+.m-ctrl-panel {
+  margin-top: 10px; padding: 12px 14px;
+  border: 1px solid var(--line2); border-radius: 10px;
+  background: var(--bg);
+  display: flex; flex-direction: column; gap: 10px;
+}
+.m-ctrl-panel-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+}
+.m-ctrl-mode {
+  display: inline-flex; border: 1px solid var(--line2); border-radius: 7px; overflow: hidden;
+  background: var(--bg2);
+}
+.m-ctrl-mode button {
+  border: 0; background: transparent; color: var(--mute);
+  padding: 5px 10px; font: 600 12px var(--sans); cursor: pointer;
+}
+.m-ctrl-mode button.on {
+  background: var(--acc-dim); color: var(--acc);
+}
+.m-ctrl-row {
+  display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap;
+}
+.m-ctrl-input {
+  flex: 1 1 280px; min-height: 58px; padding: 8px 10px;
+  border-radius: 8px; border: 1px solid var(--line2);
+  background: var(--bg2); color: var(--ink); font: 400 13px/1.45 var(--sans);
+  resize: vertical;
+}
+.m-ctrl-input:focus { outline: none; border-color: var(--acc); }
+.m-ctrl-hint {
+  font-size: 11.5px; color: var(--mute);
+}
+.m-ctrl-confirm {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 8px 10px; border-radius: 8px;
+  border: 1px solid rgba(251, 191, 36, .35); background: var(--warn-dim);
+  font-size: 12.5px;
+}
+.m-ctrl-confirm.danger {
+  border-color: rgba(248, 113, 113, .4); background: rgba(248, 113, 113, .08);
+}
+.m-ctrl-confirm input {
+  flex: 1 1 200px; min-width: 160px; height: 28px; padding: 0 8px;
+  border-radius: 6px; border: 1px solid var(--line2); background: var(--bg); color: var(--ink);
+  font: 400 12.5px var(--sans);
+}
+.btn.ok {
+  background: var(--ok); color: #052e16; border-color: var(--ok); font-weight: 600;
+}
+.btn.ok:hover:not(:disabled) { filter: brightness(1.06); }
+.btn.danger {
+  border-color: rgba(248, 113, 113, .45); color: var(--err);
+}
+.btn.danger:hover:not(:disabled) { background: rgba(248, 113, 113, .12); }
+
 /* Main Mission Workspace Split */
 .m-workspace {
   display: grid;
@@ -1175,7 +1259,7 @@ button.m-qchip:hover { border-color: var(--border-bright); transform: translateY
   .m-workspace { grid-template-columns: minmax(0, 1fr); min-height: 0; }
   .m-activity { position: static; max-height: 420px; border-right: 0; border-bottom: 1px solid var(--border); }
   .m-hero { padding: 12px 14px; }
-  .m-stepper, .m-qdock, .m-gate-drawer, .m-stops-top, .m-pane { padding-left: 14px; padding-right: 14px; }
+  .m-stepper, .m-qdock, .m-gate-drawer, .m-stops-top, .m-controls, .m-pane { padding-left: 14px; padding-right: 14px; }
 }
 
 /* Health & Improve */
@@ -2013,6 +2097,7 @@ body.modal-open { overflow: hidden; }
     <p class="m-stops-head" id="stops-head"></p>
     <div id="stopcards"></div>
   </div>
+  <div class="m-controls" id="m-controls" hidden></div>
   <div class="m-workspace" id="msplit">
     <aside class="m-activity" id="m-activity" aria-label="Mission activity">
       <div class="m-act-head">
@@ -3967,6 +4052,16 @@ body.modal-open { overflow: hidden; }
   let actSearch = "";
   let actCollapsed = false;
   let gateDrawerOpen = null;   // null = auto (open if active & has gate blocks), true/false = user override
+  let mCtrlPanel = null;       // null | "fix" | "message"
+  let mCtrlMode = "ask";       // "ask" | "instruct"
+  let mCtrlMergeMethod = "squash"; // "squash" | "merge" | "rebase"
+  let mCtrlConfirm = null;     // null | "merge" | "close" | "abort"
+  let mCtrlBusy = false;
+  const mCtrlDrafts = new Map(); // key -> { fix, message, reason }
+  function getMCtrlDraft(key) {
+    if (!mCtrlDrafts.has(key)) mCtrlDrafts.set(key, { fix: "", message: "", reason: "" });
+    return mCtrlDrafts.get(key);
+  }
   let artSearchQ = "";
   let artViewMode = "rendered"; // rendered | raw (for markdown)
   let lastHandoffKey = "";     // prevent iframe flicker on SSE re-renders
@@ -4681,11 +4776,283 @@ body.modal-open { overflow: hidden; }
     }));
   }
 
+  function renderMissionControls(r, m, d) {
+    const host = $("m-controls");
+    if (!host) return;
+    const thread = Array.isArray(d && d.thread) ? d.thread : [];
+    const discussing = Boolean(d && d.discussing);
+    const hasThread = thread.length > 0 || discussing;
+    if (m.terminal && !hasThread) {
+      host.hidden = true;
+      host.replaceChildren();
+      return;
+    }
+
+    const key = mkey(r.slug, r.id);
+    const draft = getMCtrlDraft(key);
+    const isReady = m.stage === "ready";
+    const isPrStage = m.stage === "pr";
+    const canFix = !m.terminal && (isReady || isPrStage || m.stage === "review" || m.stage === "build");
+    const canMerge = !m.terminal && Boolean(m.pr && m.pr.number) && (isReady || isPrStage);
+    const git = (d && d.git) || {};
+    const hasWorktree = Boolean(git.worktree_path);
+    const isHubMode = Boolean(state && state.mode === "hub");
+    const machinePayload = m.machine_id ? { machine_id: m.machine_id } : {};
+
+    host.hidden = false;
+    host.className = "m-controls" + (isReady ? " ready-glow" : "");
+
+    // Preserve focus & selection if user is typing in our controls during SSE refresh
+    const activeEl = document.activeElement;
+    const keepId = activeEl && host.contains(activeEl) ? activeEl.id : null;
+    const selStart = keepId && typeof activeEl.selectionStart === "number" ? activeEl.selectionStart : null;
+    const selEnd = keepId && typeof activeEl.selectionEnd === "number" ? activeEl.selectionEnd : null;
+
+    const sendFix = async () => {
+      const text = draft.fix.trim();
+      if (!text || mCtrlBusy) return;
+      mCtrlBusy = true; render();
+      try {
+        const res = await api("/api/missions/" + encodeURIComponent(r.slug) + "/" + encodeURIComponent(r.id) + "/fix", {
+          method: "POST",
+          body: JSON.stringify({ text, ...machinePayload }),
+        });
+        if (res.ok) {
+          draft.fix = "";
+          mCtrlPanel = null;
+          toast("Fix requested — sent back to build");
+          load(); loadDetail(true);
+        } else {
+          toast("Fix request failed: " + str(res.body && (res.body.message || res.body.error) || res.status), "err");
+        }
+      } finally { mCtrlBusy = false; render(); }
+    };
+
+    const sendMessage = async () => {
+      const text = draft.message.trim();
+      if (!text || mCtrlBusy) return;
+      mCtrlBusy = true; render();
+      try {
+        const res = await api("/api/missions/" + encodeURIComponent(r.slug) + "/" + encodeURIComponent(r.id) + "/message", {
+          method: "POST",
+          body: JSON.stringify({ text, mode: mCtrlMode, ...machinePayload }),
+        });
+        if (res.ok) {
+          draft.message = "";
+          if (detail && detail.data && res.body) {
+            if (Array.isArray(res.body.thread)) detail.data.thread = res.body.thread;
+            if (typeof res.body.discussing === "boolean") detail.data.discussing = res.body.discussing;
+          }
+          toast(mCtrlMode === "instruct" ? "Instruction sent to coordinator" : "Question sent to discuss worker");
+          loadDetail(true);
+        } else {
+          toast("Message failed: " + str(res.body && (res.body.message || res.body.error) || res.status), "err");
+        }
+      } finally { mCtrlBusy = false; render(); }
+    };
+
+    const runLifecycleAction = async (action) => {
+      if (mCtrlBusy) return;
+      mCtrlBusy = true; render();
+      try {
+        const payload = {
+          action,
+          ...(action === "merge" ? { method: mCtrlMergeMethod } : { reason: draft.reason.trim() || undefined }),
+          ...machinePayload,
+        };
+        const res = await api("/api/missions/" + encodeURIComponent(r.slug) + "/" + encodeURIComponent(r.id) + "/action", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        if (res.ok) {
+          mCtrlConfirm = null;
+          draft.reason = "";
+          toast(action === "merge" ? "Merge PR requested (" + mCtrlMergeMethod + ")" : action === "close" ? "Close mission requested" : "Abort mission requested");
+          load(); loadDetail(true);
+        } else {
+          toast("Action failed: " + str(res.body && (res.body.message || res.body.error) || res.status), "err");
+        }
+      } finally { mCtrlBusy = false; render(); }
+    };
+
+    const openWorktree = async () => {
+      if (mCtrlBusy) return;
+      mCtrlBusy = true; render();
+      try {
+        const res = await api("/api/missions/" + encodeURIComponent(r.slug) + "/" + encodeURIComponent(r.id) + "/open-worktree", {
+          method: "POST",
+          body: JSON.stringify({}),
+        });
+        if (res.ok) toast("Opened shell in worktree");
+        else toast("Open shell failed: " + str(res.body && (res.body.message || res.body.error) || res.status), "err");
+      } finally { mCtrlBusy = false; render(); }
+    };
+
+    const leftGroup = h("div", { class: "m-ctrl-group" },
+      h("span", { class: "m-ctrl-lbl" + (isReady ? " ok" : "") },
+        isReady ? "Ready to merge" : m.terminal ? "Session thread" : "Session"),
+      canMerge ? h("button", {
+        type: "button",
+        class: "btn sm ok",
+        disabled: mCtrlBusy,
+        title: "Merge PR #" + str(m.pr.number) + " via coordinator",
+        onclick: () => { mCtrlConfirm = mCtrlConfirm === "merge" ? null : "merge"; render(); },
+      }, "Merge PR #" + str(m.pr.number)) : null,
+      canFix ? h("button", {
+        type: "button",
+        class: "btn sm" + (mCtrlPanel === "fix" ? " pri" : ""),
+        disabled: mCtrlBusy,
+        title: "Send feedback to implementer and run another fix round",
+        onclick: () => { mCtrlPanel = mCtrlPanel === "fix" ? null : "fix"; mCtrlConfirm = null; render(); },
+      }, "Request fix") : null,
+      !m.terminal ? h("button", {
+        type: "button",
+        class: "btn sm" + (mCtrlPanel === "message" ? " pri" : ""),
+        disabled: mCtrlBusy,
+        title: "Ask the read-only discuss worker or send an instruction to the coordinator",
+        onclick: () => { mCtrlPanel = mCtrlPanel === "message" ? null : "message"; mCtrlConfirm = null; render(); },
+      }, IC.chat(), thread.length ? "Ask / Message (" + thread.length + ")" : "Ask / Message") : null,
+      d && d.discuss_terminal && !isHubMode ? h("button", {
+        type: "button", class: "btn sm ghost",
+        title: "Focus discuss worker terminal",
+        onclick: () => focusOrcaTerminal(d.discuss_terminal, "discuss " + str(m.ticket || m.id)),
+      }, "Focus discuss") : null);
+
+    const rightGroup = h("div", { class: "m-ctrl-group" },
+      hasWorktree && !isHubMode ? h("button", {
+        type: "button", class: "btn sm ghost", disabled: mCtrlBusy,
+        title: "Open an interactive Orca shell in " + str(git.worktree_path),
+        onclick: openWorktree,
+      }, "Open shell") : null,
+      hasWorktree ? h("button", {
+        type: "button", class: "btn sm ghost",
+        title: "Copy worktree path: " + str(git.worktree_path),
+        onclick: () => copyText(git.worktree_path, "Copied worktree path"),
+      }, "Copy worktree") : null,
+      !m.terminal ? h("button", {
+        type: "button", class: "btn sm ghost", disabled: mCtrlBusy,
+        title: "Mark mission done and clean up worktree",
+        onclick: () => { mCtrlConfirm = mCtrlConfirm === "close" ? null : "close"; mCtrlPanel = null; render(); },
+      }, "Close") : null,
+      !m.terminal ? h("button", {
+        type: "button", class: "btn sm danger", disabled: mCtrlBusy,
+        title: "Abort mission and release workers",
+        onclick: () => { mCtrlConfirm = mCtrlConfirm === "abort" ? null : "abort"; mCtrlPanel = null; render(); },
+      }, "Abort") : null);
+
+    const children = [h("div", { class: "m-ctrl-bar" }, leftGroup, rightGroup)];
+
+    if (mCtrlConfirm === "merge" && canMerge) {
+      const sel = h("select", {
+        class: "m-ctrl-select",
+        "aria-label": "Merge method",
+        onchange: (e) => { mCtrlMergeMethod = e.target.value; },
+      },
+        h("option", { value: "squash", selected: mCtrlMergeMethod === "squash" }, "Squash & merge"),
+        h("option", { value: "merge", selected: mCtrlMergeMethod === "merge" }, "Create merge commit"),
+        h("option", { value: "rebase", selected: mCtrlMergeMethod === "rebase" }, "Rebase & merge"));
+      children.push(h("div", { class: "m-ctrl-confirm" },
+        h("span", null, "Merge PR #" + str(m.pr.number) + " and run Finish?"),
+        sel,
+        h("button", { type: "button", class: "btn sm ok", disabled: mCtrlBusy, onclick: () => runLifecycleAction("merge") }, mCtrlBusy ? "Sending…" : "Confirm merge"),
+        h("button", { type: "button", class: "btn sm ghost", disabled: mCtrlBusy, onclick: () => { mCtrlConfirm = null; render(); } }, "Cancel")));
+    } else if (mCtrlConfirm === "close" || mCtrlConfirm === "abort") {
+      const isAbort = mCtrlConfirm === "abort";
+      const rIn = h("input", {
+        id: "m-ctrl-reason",
+        type: "text",
+        value: draft.reason,
+        placeholder: isAbort ? "Optional abort reason…" : "Optional close reason…",
+        oninput: (e) => { draft.reason = e.target.value; },
+        onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); runLifecycleAction(mCtrlConfirm); } },
+      });
+      children.push(h("div", { class: "m-ctrl-confirm" + (isAbort ? " danger" : "") },
+        h("span", null, isAbort ? "Abort mission " + str(m.ticket || m.id) + "?" : "Close mission " + str(m.ticket || m.id) + "?"),
+        rIn,
+        h("button", {
+          type: "button", class: "btn sm " + (isAbort ? "danger" : "pri"), disabled: mCtrlBusy,
+          onclick: () => runLifecycleAction(mCtrlConfirm),
+        }, mCtrlBusy ? "Sending…" : (isAbort ? "Confirm abort" : "Confirm close")),
+        h("button", { type: "button", class: "btn sm ghost", disabled: mCtrlBusy, onclick: () => { mCtrlConfirm = null; render(); } }, "Cancel")));
+    }
+
+    if (mCtrlPanel === "fix" && canFix) {
+      const ta = h("textarea", {
+        id: "m-ctrl-fix-in",
+        class: "m-ctrl-input",
+        placeholder: "Describe what failed in manual testing or what to change (⌘/Ctrl+Enter to send)…",
+        value: draft.fix,
+        oninput: (e) => { draft.fix = e.target.value; },
+        onkeydown: (e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); sendFix(); } },
+      });
+      children.push(h("div", { class: "m-ctrl-panel" },
+        h("div", { class: "m-ctrl-panel-head" },
+          h("strong", { style: "font-size:12.5px" }, "Request fix (Back to build)"),
+          h("span", { class: "m-ctrl-hint" }, "Sends feedback to the implementer in this worktree, pushes to the same PR, and re-runs gates.")),
+        h("div", { class: "m-ctrl-row" },
+          ta,
+          h("button", { type: "button", class: "btn sm pri", disabled: mCtrlBusy, onclick: sendFix }, mCtrlBusy ? "Sending…" : "Send back to build"))));
+    }
+
+    if (mCtrlPanel === "message" || hasThread) {
+      const threadEl = hasThread ? h("div", { class: "thread", "aria-label": "Mission thread" },
+        ...thread.map((tm) => h("div", { class: "tmsg " + (tm.role === "user" ? "user" : "agent") },
+          h("div", { class: "tmeta" },
+            h("span", null, tm.role === "user" ? (tm.mode === "instruct" ? "You · instruct" : "You · ask") : "Agent"),
+            tm.at ? h("span", null, age(tm.at)) : null,
+            tm.status === "failed" ? h("span", { class: "err" }, "failed: " + str(tm.error || "delivery error")) : null),
+          h("div", { class: "tbody" }, str(tm.text)))),
+        discussing ? h("div", { class: "tmsg agent thinking" }, "Thinking…") : null) : null;
+
+      let composer = null;
+      if (!m.terminal && (mCtrlPanel === "message" || hasThread)) {
+        const ta = h("textarea", {
+          id: "m-ctrl-msg-in",
+          class: "m-ctrl-input",
+          placeholder: mCtrlMode === "instruct"
+            ? "Send a scoped instruction to the coordinator for this mission (⌘/Ctrl+Enter)…"
+            : "Ask about the diff, test results, edge cases, or implementation (⌘/Ctrl+Enter)…",
+          value: draft.message,
+          oninput: (e) => { draft.message = e.target.value; },
+          onkeydown: (e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); sendMessage(); } },
+        });
+        composer = h("div", { style: "display:flex;flex-direction:column;gap:8px" },
+          h("div", { class: "m-ctrl-panel-head" },
+            h("div", { class: "m-ctrl-mode", role: "tablist" },
+              h("button", { type: "button", class: mCtrlMode === "ask" ? "on" : "", onclick: () => { mCtrlMode = "ask"; render(); } }, "Ask (read-only)"),
+              h("button", { type: "button", class: mCtrlMode === "instruct" ? "on" : "", onclick: () => { mCtrlMode = "instruct"; render(); } }, "Instruct coordinator")),
+            h("span", { class: "m-ctrl-hint" },
+              mCtrlMode === "ask"
+                ? "Answers via the read-only discuss worker without starting a build."
+                : "Sends a safe Orca outside-ask scoped to this mission.")),
+          h("div", { class: "m-ctrl-row" },
+            ta,
+            h("button", { type: "button", class: "btn sm pri", disabled: mCtrlBusy, onclick: sendMessage }, mCtrlBusy ? "Sending…" : (mCtrlMode === "instruct" ? "Send instruction" : "Ask"))));
+      }
+
+      children.push(h("div", { class: "m-ctrl-panel" }, threadEl, composer));
+    }
+
+    host.replaceChildren(...children);
+
+    if (keepId) {
+      const next = $(keepId);
+      if (next) {
+        next.focus();
+        if (selStart != null && typeof next.setSelectionRange === "function") {
+          next.setSelectionRange(selStart, selEnd ?? selStart);
+        }
+      }
+    }
+  }
+
   function renderMission(r, workers) {
     const key = mkey(r.slug, r.id);
     if (!detail || detail.key !== key) {
       detail = { key, data: null, error: null, loading: false };
       gateDrawerOpen = null;
+      mCtrlPanel = null;
+      mCtrlConfirm = null;
       lastHandoffKey = "";
       lastTabKey = "";
       loadDetail(false);
@@ -4699,7 +5066,7 @@ body.modal-open { overflow: hidden; }
 
     if (!d) {
       $("feed").replaceChildren(h("p", { class: detail.error ? "msg err" : "empty", style: "padding:10px 0" }, detail.error || "Loading…"));
-      $("stops").hidden = true; $("tabs").replaceChildren(); $("tabbody").replaceChildren();
+      $("stops").hidden = true; if ($("m-controls")) $("m-controls").hidden = true; $("tabs").replaceChildren(); $("tabbody").replaceChildren();
       lastHandoffKey = ""; lastTabKey = "";
       return;
     }
@@ -4713,6 +5080,8 @@ body.modal-open { overflow: hidden; }
       $("stops-head").replaceChildren(IC.warn(), "Action required · " + open.length + (open.length === 1 ? " decision waiting for you" : " decisions waiting for you"));
       renderWaiting(open, $("stopcards"));
     }
+
+    renderMissionControls(r, m, d);
 
     const htmlCount = (d.artifacts || []).filter((a) => a.previewable && a.format === "html").length;
     const itemsCount = (d.items || []).length;

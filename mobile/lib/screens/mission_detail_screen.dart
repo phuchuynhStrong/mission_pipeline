@@ -34,11 +34,23 @@ class _MissionDetailScreenState extends State<MissionDetailScreen> {
   String? _error;
   String? _selectedTransferMachineId;
   String _selectedRetryStage = 'current';
+  String _messageMode = 'ask';
+  String _mergeMethod = 'squash';
+  bool _showFixBox = false;
+  final TextEditingController _fixController = TextEditingController();
+  final TextEditingController _messageController = TextEditingController();
 
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _fixController.dispose();
+    _messageController.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -109,6 +121,181 @@ class _MissionDetailScreenState extends State<MissionDetailScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Retry failed: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _sendFixRequest(MissionSummary mission) async {
+    final text = _fixController.text.trim();
+    if (text.isEmpty) return;
+    HapticFeedback.mediumImpact();
+    try {
+      await widget.store.fixMission(
+        mission.repoSlug,
+        mission.id,
+        text: text,
+        machineId: mission.machineId,
+      );
+      if (mounted) {
+        _fixController.clear();
+        setState(() => _showFixBox = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Fix requested — sent back to build')),
+        );
+        await _load();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Fix request failed: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _sendMissionMessage(MissionSummary mission) async {
+    final text = _messageController.text.trim();
+    if (text.isEmpty) return;
+    HapticFeedback.selectionClick();
+    try {
+      await widget.store.messageMission(
+        mission.repoSlug,
+        mission.id,
+        text: text,
+        mode: _messageMode,
+        machineId: mission.machineId,
+      );
+      if (mounted) {
+        _messageController.clear();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              _messageMode == 'instruct'
+                  ? 'Instruction sent to coordinator'
+                  : 'Question sent to discuss worker',
+            ),
+          ),
+        );
+        await _load();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Message failed: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _confirmLifecycleAction(
+    MissionSummary mission,
+    String action,
+  ) async {
+    final reasonController = TextEditingController();
+    String selectedMethod = _mergeMethod;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final isMerge = action == 'merge';
+          final isAbort = action == 'abort';
+          return AlertDialog(
+            title: Text(
+              isMerge
+                  ? 'Merge PR #${mission.prNumber ?? ''}'
+                  : isAbort
+                      ? 'Abort ${mission.ticketLabel}?'
+                      : 'Close ${mission.ticketLabel}?',
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (isMerge) ...[
+                  const Text('Choose merge method and run Finish:'),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    initialValue: selectedMethod,
+                    items: const [
+                      DropdownMenuItem(value: 'squash', child: Text('Squash & merge')),
+                      DropdownMenuItem(value: 'merge', child: Text('Create merge commit')),
+                      DropdownMenuItem(value: 'rebase', child: Text('Rebase & merge')),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setDialogState(() => selectedMethod = v);
+                    },
+                  ),
+                ] else ...[
+                  Text(
+                    isAbort
+                        ? 'This releases all workers and marks the mission aborted.'
+                        : 'This marks the mission done and cleans up the worktree.',
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: reasonController,
+                    decoration: InputDecoration(
+                      hintText: isAbort
+                          ? 'Optional abort reason'
+                          : 'Optional close reason',
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: Text(
+                  isMerge
+                      ? 'Confirm merge'
+                      : isAbort
+                          ? 'Confirm abort'
+                          : 'Confirm close',
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    final reason = reasonController.text.trim();
+    reasonController.dispose();
+    if (confirmed != true || !mounted) return;
+    setState(() => _mergeMethod = selectedMethod);
+    HapticFeedback.mediumImpact();
+    try {
+      await widget.store.missionAction(
+        mission.repoSlug,
+        mission.id,
+        action: action,
+        method: selectedMethod,
+        reason: reason.isEmpty ? null : reason,
+        machineId: mission.machineId,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              action == 'merge'
+                  ? 'Merge PR requested ($selectedMethod)'
+                  : action == 'close'
+                      ? 'Close mission requested'
+                      : 'Abort mission requested',
+            ),
+          ),
+        );
+        await _load();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Action failed: $e')),
         );
       }
     }
@@ -431,6 +618,230 @@ class _MissionDetailScreenState extends State<MissionDetailScreen> {
           );
         }
 
+        Widget buildSessionSection() {
+          final thread = _detail?.thread ?? const <DiscussionMessage>[];
+          final discussing = _detail?.discussing ?? false;
+          if (mission.terminal && thread.isEmpty && !discussing) {
+            return const SizedBox.shrink();
+          }
+          final isReady = mission.stage == 'ready';
+          final isPrStage = mission.stage == 'pr';
+          final canMerge =
+              !mission.terminal && mission.prNumber != null && (isReady || isPrStage);
+          final canFix = !mission.terminal &&
+              (isReady || isPrStage || mission.stage == 'review' || mission.stage == 'build');
+          final worktreePath = _detail?.git.worktreePath;
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              LinearSectionHeader(
+                title: isReady ? 'Ready to Merge · Session' : 'Session & Actions',
+                count: thread.isNotEmpty ? thread.length : null,
+              ),
+              LinearGroup(
+                children: [
+                  if (!mission.terminal)
+                    Padding(
+                      padding: const EdgeInsets.all(13),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          if (canMerge)
+                            LinearButton(
+                              key: const Key('detail_merge_btn'),
+                              label: 'Merge PR #${mission.prNumber}',
+                              variant: LinearButtonVariant.primary,
+                              onPressed: widget.store.actionBusy
+                                  ? null
+                                  : () => _confirmLifecycleAction(mission, 'merge'),
+                            ),
+                          if (canFix)
+                            LinearButton(
+                              key: const Key('detail_fix_toggle_btn'),
+                              label: _showFixBox ? 'Hide fix box' : 'Request fix',
+                              variant: LinearButtonVariant.secondary,
+                              onPressed: widget.store.actionBusy
+                                  ? null
+                                  : () => setState(() => _showFixBox = !_showFixBox),
+                            ),
+                          if (worktreePath != null && worktreePath.isNotEmpty)
+                            LinearButton(
+                              key: const Key('detail_copy_worktree_btn'),
+                              label: 'Copy worktree',
+                              variant: LinearButtonVariant.secondary,
+                              onPressed: () {
+                                Clipboard.setData(ClipboardData(text: worktreePath));
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('Copied worktree path')),
+                                );
+                              },
+                            ),
+                          LinearButton(
+                            key: const Key('detail_close_btn'),
+                            label: 'Close',
+                            variant: LinearButtonVariant.secondary,
+                            onPressed: widget.store.actionBusy
+                                ? null
+                                : () => _confirmLifecycleAction(mission, 'close'),
+                          ),
+                          LinearButton(
+                            key: const Key('detail_abort_btn'),
+                            label: 'Abort',
+                            variant: LinearButtonVariant.destructive,
+                            onPressed: widget.store.actionBusy
+                                ? null
+                                : () => _confirmLifecycleAction(mission, 'abort'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (_showFixBox && canFix)
+                    Padding(
+                      padding: const EdgeInsets.all(13),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          TextField(
+                            key: const Key('detail_fix_input'),
+                            controller: _fixController,
+                            minLines: 2,
+                            maxLines: 4,
+                            decoration: const InputDecoration(
+                              hintText: 'Describe what failed or needs fixing…',
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: LinearButton(
+                              key: const Key('detail_fix_send_btn'),
+                              label: 'Send back to build',
+                              variant: LinearButtonVariant.primary,
+                              onPressed: widget.store.actionBusy
+                                  ? null
+                                  : () => _sendFixRequest(mission),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (thread.isNotEmpty || discussing)
+                    Padding(
+                      padding: const EdgeInsets.all(13),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          ...thread.map((msg) {
+                            final isUser = msg.isUser;
+                            final roleLabel = isUser
+                                ? (msg.mode == 'instruct'
+                                    ? 'You · instruct'
+                                    : 'You · ask')
+                                : 'Agent';
+                            return Container(
+                              margin: const EdgeInsets.only(bottom: 8),
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: isUser ? p.surfaceRaised : p.surface,
+                                borderRadius:
+                                    BorderRadius.circular(FleetTheme.radiusSm),
+                                border: Border.all(color: p.border),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    roleLabel,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontFamily: FleetTheme.monoFont,
+                                      fontWeight: FontWeight.w600,
+                                      color: isUser
+                                          ? p.signalViolet
+                                          : p.textSecondary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    msg.text,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      color: p.textPrimary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }),
+                          if (discussing)
+                            Text(
+                              'Thinking…',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontStyle: FontStyle.italic,
+                                color: p.textSecondary,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  if (!mission.terminal)
+                    Padding(
+                      padding: const EdgeInsets.all(13),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          SegmentedButton<String>(
+                            segments: const [
+                              ButtonSegment(value: 'ask', label: Text('Ask (read-only)')),
+                              ButtonSegment(value: 'instruct', label: Text('Instruct')),
+                            ],
+                            selected: {_messageMode},
+                            onSelectionChanged: (sel) {
+                              if (sel.isNotEmpty) {
+                                setState(() => _messageMode = sel.first);
+                              }
+                            },
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  key: const Key('detail_message_input'),
+                                  controller: _messageController,
+                                  minLines: 1,
+                                  maxLines: 3,
+                                  decoration: InputDecoration(
+                                    hintText: _messageMode == 'instruct'
+                                        ? 'Send instruction to coordinator…'
+                                        : 'Ask about diff, tests, or behavior…',
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              LinearButton(
+                                key: const Key('detail_message_send_btn'),
+                                label: _messageMode == 'instruct' ? 'Send' : 'Ask',
+                                variant: LinearButtonVariant.primary,
+                                onPressed: widget.store.actionBusy
+                                    ? null
+                                    : () => _sendMissionMessage(mission),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          );
+        }
+
         Widget buildActivitySection() {
           if (_detail == null || _detail!.events.isEmpty) {
             return const SizedBox.shrink();
@@ -717,6 +1128,8 @@ class _MissionDetailScreenState extends State<MissionDetailScreen> {
                         ),
                       ],
 
+                      const SizedBox(height: 18),
+                      buildSessionSection(),
                       const SizedBox(height: 22),
 
                       if (isTwoCol)

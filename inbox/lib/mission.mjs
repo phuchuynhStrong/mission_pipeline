@@ -1,6 +1,7 @@
 // Mission page data for the factory inbox: one mission, its events, agent lanes, waits and timeline layout.
 // Contract: inbox/CONTRACT.md "inbox/lib/mission.mjs". Plan: inbox/PLAN-missions.md. Node built-ins only.
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pipelineHome, missionView } from './overview.mjs';
 
@@ -356,11 +357,144 @@ export async function missionDetail(slug, id, { home = pipelineHome(), listItems
     worktree_path: typeof st.worktree?.path === 'string' && st.worktree.path ? st.worktree.path : null,
     repo: typeof m.repo === 'string' && m.repo ? m.repo : null,
   };
+  const thread = Array.isArray(m.thread) ? m.thread : [];
+  const discussing = Boolean(m.discussing);
+  const discuss_terminal = typeof m.discuss?.terminal === 'string' && m.discuss.terminal ? m.discuss.terminal : null;
   return {
     mission: view, events, lanes, waits, items,
     artifacts,
     quality,
     git,
+    thread,
+    discussing,
+    discuss_terminal,
     timeline: layoutTimeline({ lanes, waits, to }),
   };
+}
+
+function missionFilePath(home, slug, id) {
+  if (!SAFE_NAME.test(String(slug)) || !SAFE_NAME.test(String(id)) || String(slug).includes('..') || String(id).includes('..')) return null;
+  if (slug === 'files' || slug === 'escalations' || slug === 'proposals' || slug === 'epics' || slug === 'schedules') return null;
+  return join(home, slug, id + '.json');
+}
+
+async function atomicWriteJson(p, data) {
+  const tmp = p + '.tmp-' + process.pid + '-' + randomBytes(4).toString('hex');
+  await writeFile(tmp, JSON.stringify(data, null, 2));
+  try {
+    await rename(tmp, p);
+  } catch (err) {
+    await unlink(tmp).catch(() => {});
+    throw err;
+  }
+}
+
+async function mutateMissionFile(slug, id, fn, { home = pipelineHome() } = {}) {
+  const p = missionFilePath(home, slug, id);
+  if (!p) return null;
+  let m;
+  try {
+    m = JSON.parse(await readFile(p, 'utf8'));
+  } catch {
+    return null;
+  }
+  if (!m || typeof m !== 'object' || Array.isArray(m)) return null;
+  const next = fn(m);
+  if (!next) return null;
+  await atomicWriteJson(p, next);
+  return next;
+}
+
+/** Append a user message to a mission's thread and mark it discussing. */
+export async function appendMissionMessage(slug, id, text, { home = pipelineHome(), mode = 'ask' } = {}) {
+  const clean = String(text ?? '').trim();
+  if (!clean) return { ok: false, reason: 'empty_text' };
+  const normMode = mode === 'instruct' ? 'instruct' : 'ask';
+  const at = new Date().toISOString();
+  const msg = {
+    id: 'msg-' + randomBytes(3).toString('hex'),
+    role: 'user',
+    mode: normMode,
+    text: clean,
+    at,
+    status: 'pending',
+  };
+  let found = false;
+  let terminal = false;
+  const updated = await mutateMissionFile(slug, id, (m) => {
+    found = true;
+    if (m.stage === 'done' || m.stage === 'aborted') {
+      terminal = true;
+      return null;
+    }
+    if (!Array.isArray(m.thread)) m.thread = [];
+    m.thread.push(msg);
+    m.discussing = true;
+    m.updated = at;
+    return m;
+  }, { home });
+  if (!found) return { ok: false, reason: 'not_found' };
+  if (terminal) return { ok: false, reason: 'mission_terminal' };
+  return { ok: true, mission: updated, message: msg };
+}
+
+/** Record delivery outcome for a user message in mission.thread. */
+export async function recordMissionMessageDelivery(slug, id, msgId, { home = pipelineHome(), ok, message_id = null, error = null, sender_handle = null } = {}) {
+  return mutateMissionFile(slug, id, (m) => {
+    const thread = Array.isArray(m.thread) ? m.thread : [];
+    const msg = thread.find((x) => x && x.id === msgId);
+    if (!msg) return null;
+    msg.status = ok ? 'sent' : 'failed';
+    if (ok) {
+      msg.message_id = message_id || null;
+      if (sender_handle) msg.sender_handle = sender_handle;
+      delete msg.error;
+    } else {
+      msg.error = error || 'delivery failed';
+      m.discussing = false;
+    }
+    m.updated = new Date().toISOString();
+    return m;
+  }, { home });
+}
+
+/** Append an agent (or user) reply directly to mission.thread. Deduplicates by message_id when provided. */
+export async function appendMissionThreadReply(slug, id, { home = pipelineHome(), role = 'agent', text, message_id = null, in_reply_to = null } = {}) {
+  const clean = String(text ?? '').trim();
+  if (!clean) return null;
+  return mutateMissionFile(slug, id, (m) => {
+    if (!Array.isArray(m.thread)) m.thread = [];
+    if (message_id && m.thread.some((x) => x && x.message_id === message_id)) {
+      return m;
+    }
+    const at = new Date().toISOString();
+    const entry = {
+      id: 'msg-' + randomBytes(3).toString('hex'),
+      role: role === 'user' ? 'user' : 'agent',
+      text: clean,
+      at,
+      status: 'sent',
+    };
+    if (message_id) entry.message_id = message_id;
+    if (in_reply_to) entry.in_reply_to = in_reply_to;
+    m.thread.push(entry);
+    if (entry.role === 'agent') m.discussing = false;
+    m.updated = at;
+    return m;
+  }, { home });
+}
+
+/** Format outside_ask body for a mission-level ask or instruction. */
+export function missionMessageBody(slug, id, text, { mode = 'ask', thread = [] } = {}) {
+  const clean = String(text ?? '').trim();
+  const prior = (Array.isArray(thread) ? thread : [])
+    .filter((t) => t && t.text && t.status !== 'failed')
+    .slice(-10);
+  const priorBlock = prior.length > 1
+    ? '\n\nPrior mission thread:\n' + prior.slice(0, -1).map((t) => `${t.role === 'agent' ? 'Agent' : 'User'}: ${t.text}`).join('\n')
+    : '';
+  if (mode === 'instruct') {
+    return `Mission instruction for ${slug}/${id}:${priorBlock}\n\nInstruction:\n${clean}`;
+  }
+  return `Discuss mission: ${slug}/${id}${priorBlock}\n\nUser question:\n${clean}`;
 }

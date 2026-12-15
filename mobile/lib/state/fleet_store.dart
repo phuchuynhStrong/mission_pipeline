@@ -796,6 +796,54 @@ class FleetStore extends ChangeNotifier {
     ),
   );
 
+  Future<void> fixMission(
+    String slug,
+    String missionId, {
+    required String text,
+    String? machineId,
+  }) => _runAction(
+    (c) => c.fixMission(
+      slug,
+      missionId,
+      text: text,
+      machineId: machineId,
+    ),
+  );
+
+  Future<void> messageMission(
+    String slug,
+    String missionId, {
+    required String text,
+    String mode = 'ask',
+    String? machineId,
+  }) => _runAction(
+    (c) => c.messageMission(
+      slug,
+      missionId,
+      text: text,
+      mode: mode,
+      machineId: machineId,
+    ),
+  );
+
+  Future<void> missionAction(
+    String slug,
+    String missionId, {
+    required String action,
+    String method = 'squash',
+    String? reason,
+    String? machineId,
+  }) => _runAction(
+    (c) => c.missionAction(
+      slug,
+      missionId,
+      action: action,
+      method: method,
+      reason: reason,
+      machineId: machineId,
+    ),
+  );
+
   Future<void> setMachineDrain(
     String machineId, {
     required bool draining,

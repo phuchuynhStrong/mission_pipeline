@@ -213,6 +213,23 @@ class LessonsAndCliTest(unittest.TestCase):
             self.assertEqual(item["thread"][0]["role"], "agent")
             self.assertIn("Verified line 42", item["thread"][0]["text"])
 
+            # mission-reply multi-turn thread on the mission itself
+            m_reply_file = os.path.join(home, "mission-reply.md")
+            with open(m_reply_file, "w") as f:
+                f.write("Precheck ran all 12 tests; zero flakes.")
+            r_mr = subprocess.run(
+                [sys.executable, "-I", os.path.join(SCRIPTS, "state.py"), "mission-reply", "APP", "wbs-9",
+                 "--role", "agent", "--file", m_reply_file],
+                env=env, capture_output=True, text=True, check=True,
+            )
+            self.assertTrue(r_mr.stdout.strip().startswith("msg-"))
+            with open(os.path.join(home, "APP", "wbs-9.json")) as f:
+                m_after = json.load(f)
+            self.assertFalse(m_after["discussing"])
+            self.assertEqual(len(m_after["thread"]), 1)
+            self.assertEqual(m_after["thread"][0]["role"], "agent")
+            self.assertIn("zero flakes", m_after["thread"][0]["text"])
+
     def test_fast_lane_evaluate_and_auto_promotion(self):
         # Under limits and no protected path -> stays fast
         ok = quality_gates.evaluate_fast_lane([

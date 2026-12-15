@@ -1154,6 +1154,49 @@ def cmd_escalate_reply(a):
             pass
 
 
+def cmd_mission_reply(a):
+    """Append a conversational reply to a mission's thread (triggers live SSE update)."""
+    p = path_of(a.slug, a.id)
+    if not os.path.isfile(p):
+        sys.exit(f"mission not found: {a.slug}/{a.id}")
+    if a.file:
+        with open(a.file, encoding="utf-8") as f:
+            text = f.read().strip()
+    elif a.stdin:
+        text = sys.stdin.read().strip()
+    elif a.text is not None:
+        text = a.text.strip()
+    else:
+        sys.exit("provide --text, --file, or --stdin")
+    if not text:
+        sys.exit("empty reply text")
+    lock = lock_item(p)
+    if lock is None:
+        sys.exit(4)
+    try:
+        m = load(a.slug, a.id)
+        thread = m.get("thread")
+        if not isinstance(thread, list):
+            thread = []
+        at = now()
+        mid = f"msg-{os.urandom(3).hex()}"
+        entry = {"id": mid, "role": a.role, "text": text, "at": at, "status": "sent"}
+        if getattr(a, "mode", None):
+            entry["mode"] = a.mode
+        thread.append(entry)
+        m["thread"] = thread
+        if a.role == "agent":
+            m["discussing"] = False
+        m["updated"] = at
+        write_json(p, m)
+        print(mid)
+    finally:
+        try:
+            os.remove(lock)
+        except OSError:
+            pass
+
+
 def cmd_owner(a):
     hits = []
     for s, m in open_missions():
@@ -2066,6 +2109,11 @@ def main():
     er.add_argument("--role", default="agent", choices=["agent", "user"])
     er.add_argument("--text"); er.add_argument("--file"); er.add_argument("--stdin", action="store_true")
     er.set_defaults(fn=cmd_escalate_reply)
+    mr = sub.add_parser("mission-reply"); mr.add_argument("slug"); mr.add_argument("id")
+    mr.add_argument("--role", default="agent", choices=["agent", "user"])
+    mr.add_argument("--mode", choices=["ask", "instruct"])
+    mr.add_argument("--text"); mr.add_argument("--file"); mr.add_argument("--stdin", action="store_true")
+    mr.set_defaults(fn=cmd_mission_reply)
     ln = sub.add_parser("lane"); ln.add_argument("slug"); ln.add_argument("id"); ln.add_argument("action", choices=["start", "end"])
     ln.add_argument("--role"); ln.add_argument("--name"); ln.add_argument("--dispatch")
     ln.add_argument("--outcome", choices=["succeeded", "failed"]); ln.set_defaults(fn=cmd_lane)

@@ -1069,6 +1069,7 @@ class DiscussionMessage {
     required this.text,
     this.at,
     this.from,
+    this.mode,
     this.status,
     this.error,
     this.annotations = const [],
@@ -1078,6 +1079,7 @@ class DiscussionMessage {
   final String text;
   final String? at;
   final String? from; // 'user' | 'agent' | ...
+  final String? mode; // 'ask' | 'instruct'
   final String? status; // 'sending' | 'sent' | 'failed'
   final String? error;
   final List<DraftAnnotation> annotations;
@@ -1092,6 +1094,7 @@ class DiscussionMessage {
       text: _asString(json['text']),
       at: _asNullableString(json['at']),
       from: _asNullableString(json['role']) ?? _asNullableString(json['from']),
+      mode: _asNullableString(json['mode']),
       status: _asNullableString(json['status']),
       error: _asNullableString(json['error']),
       annotations: _parseAnnotations(json['annotations']),
@@ -1735,6 +1738,9 @@ class MissionDetail {
     this.artifacts = const [],
     this.timeline = const TimelineLayout(),
     this.git = const MissionGitInfo(),
+    this.thread = const [],
+    this.discussing = false,
+    this.discussTerminal,
     this.machineId,
     this.machineName,
     this.machineStatus,
@@ -1747,6 +1753,9 @@ class MissionDetail {
   final List<ArtifactRef> artifacts;
   final TimelineLayout timeline;
   final MissionGitInfo git;
+  final List<DiscussionMessage> thread;
+  final bool discussing;
+  final String? discussTerminal;
   final String? machineId;
   final String? machineName;
   final String? machineStatus;
@@ -1772,6 +1781,12 @@ class MissionDetail {
       artifacts: artifacts,
       timeline: TimelineLayout.fromJson(json['timeline']),
       git: MissionGitInfo.fromJson(json['git']),
+      thread: _asList(json['thread'])
+          .map(DiscussionMessage.fromJson)
+          .where((m) => m.text.isNotEmpty)
+          .toList(growable: false),
+      discussing: _asBool(json['discussing']),
+      discussTerminal: _asNullableString(json['discuss_terminal']),
       machineId: _asNullableString(json['machine_id']) ?? mission.machineId,
       machineName: _asNullableString(json['machine_name']) ?? mission.machineName,
       machineStatus:
