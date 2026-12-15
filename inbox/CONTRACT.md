@@ -162,3 +162,29 @@ All extensions are 100% backwards-compatible with existing item JSON files and F
 - `scripts/state.py escalate` probes `127.0.0.1:<INBOX_PORT or 47380>` (~200 ms timeout) after writing an open item; if unreachable, spawns `inbox/server.mjs` detached with `INBOX_AUTOSTART=1`, logging to `<PIPELINE_HOME>/inbox-server.log`.
 - Disabled when `INBOX_NO_AUTOSTART=1` or when `PIPELINE_HOME` is inside a temp directory (unless `INBOX_FORCE_AUTOSTART=1`). Never blocks or fails `state.py escalate`.
 - When `INBOX_AUTOSTART=1`, `inbox/server.mjs` uses `deliver.mjs` `resolveSenderTerminal()` as a fallback for headless `outside_ask` sends.
+
+## Inkdrop-Inspired UX Extensions (Phases 1–4)
+All extensions are 100% backwards-compatible with existing item JSON files, `scripts/state.py`, `deliver.mjs`, and Flutter mobile clients.
+
+### 1. Direct-Edit + Auto-Diff Handoff (`inbox/lib/doc_edit.mjs`)
+- Editable-doc allowlist: only Markdown files (`.md`, `.markdown`, `.mdx`) inside `allowedMissionRoots` (never `.diff`, `.patch`, raw code, HTML, or images).
+- `GET /api/items/<id>/detail?meta=1` adds `editable: true|false`, `checklist: { done, total, items } | null`, and `owner_meta: { risk?, verdict? } | null`. Content responses include header `X-Detail-Editable: "1"|"0"`.
+- `POST /api/items/<id>/detail-edit` (token-protected via `X-Inbox-Token`) accepts `{ content, base_sha256, note?, action: "save" | "answer" | "discuss", annotations? }`:
+  - Rejects non-Markdown (`403 not_editable`), paths outside `allowedMissionRoots` (`403 forbidden_path`), and stale `base_sha256` (`409 conflict` with `current_sha256`).
+  - Atomically writes the updated Markdown file and saves `<PIPELINE_HOME>/escalations/<id>.rev-<n>.md`.
+  - Computes a unified diff (`detail_snapshot` → edited doc) and, for `answer` / `discuss`, persists `doc_diff` and formats it via `deliver.mjs` `formatDocDiff()` in `bodyText()` / `discussBody()`.
+
+### 2. Triage Status & Pinning (`inbox/lib/items.mjs`)
+- Optional item JSON fields (defaulting cleanly when absent, leaving `status` untouched):
+  - `triage_status`: `"active"` (default) | `"on_hold"`
+  - `pinned`: `boolean` (`listItems()` sorts pinned items first, then newest `created` first).
+- `PATCH /api/items/<id>/triage` (token-protected via `X-Inbox-Token`) accepts `{ triage_status?, pinned? }` → `200 { item }` | `400` | `404`.
+
+### 3. Interactive Owner Page Checklists (`inbox/lib/doc_edit.mjs`, `inbox/lib/overview.mjs`)
+- `overview()` enriches Markdown-backed items inside allowed roots with `checklist: { done, total }` when `total > 0`.
+- `POST /api/items/<id>/checklist-toggle` (token-protected via `X-Inbox-Token`) accepts `{ line_index, checked, base_sha256 }`:
+  - Verifies `base_sha256` (`409` on mismatch) and exact GFM task line outside fenced code blocks (`400` otherwise), flipping only `[ ]` ↔ `[x]` without reformatting the rest of the file.
+
+### 4. Workspace Search & Qualifiers (`inbox/lib/search.mjs`)
+- `GET /api/search?q=...` (token-protected) parses Inkdrop-style qualifiers (`station:<name>`, `repo:<slug>`, `status:<open|active|on_hold|answered|closed|delivery_failed>`) plus free-text terms across items, missions, and Markdown artifact headings strictly inside `allowedMissionRoots`.
+

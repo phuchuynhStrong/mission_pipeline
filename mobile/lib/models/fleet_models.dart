@@ -835,12 +835,69 @@ List<DraftAnnotation> _parseAnnotations(dynamic raw) {
       .toList(growable: false);
 }
 
+class ChecklistItem {
+  const ChecklistItem({
+    required this.lineIndex,
+    required this.checked,
+    required this.text,
+    this.indent = 0,
+  });
+
+  final int lineIndex;
+  final bool checked;
+  final String text;
+  final int indent;
+
+  factory ChecklistItem.fromJson(dynamic raw) {
+    final json = _asMap(raw);
+    return ChecklistItem(
+      lineIndex: _asInt(json['line_index'], 0),
+      checked: _asBool(json['checked']),
+      text: _asString(json['text']),
+      indent: _asInt(json['indent'], 0),
+    );
+  }
+}
+
+class ChecklistSummary {
+  const ChecklistSummary({
+    required this.done,
+    required this.total,
+    this.items = const [],
+  });
+
+  final int done;
+  final int total;
+  final List<ChecklistItem> items;
+
+  bool get isComplete => total > 0 && done >= total;
+  double get progress => total > 0 ? (done / total).clamp(0.0, 1.0) : 0.0;
+
+  static ChecklistSummary? tryParse(dynamic raw) {
+    if (raw is! Map) return null;
+    final json = _asMap(raw);
+    final total = _asInt(json['total'], 0);
+    final done = _asInt(json['done'], 0);
+    final items = _asList(json['items'])
+        .map(ChecklistItem.fromJson)
+        .toList(growable: false);
+    if (total <= 0 && items.isEmpty) return null;
+    return ChecklistSummary(
+      done: done,
+      total: total > 0 ? total : items.length,
+      items: items,
+    );
+  }
+}
+
 class ItemDetailMeta {
   const ItemDetailMeta({
     this.detailPath,
     required this.filename,
     required this.kind,
     required this.contentType,
+    this.editable = false,
+    this.checklist,
     this.stale = false,
     this.snapshotAvailable = false,
     this.liveExists = true,
@@ -854,6 +911,8 @@ class ItemDetailMeta {
   final String filename;
   final String kind; // html | image | guided_review | diff | markdown | json | text
   final String contentType;
+  final bool editable;
+  final ChecklistSummary? checklist;
   final bool stale;
   final bool snapshotAvailable;
   final bool liveExists;
@@ -873,6 +932,8 @@ class ItemDetailMeta {
       filename: _asString(json['filename'], 'artifact'),
       kind: _asString(json['kind'], 'text'),
       contentType: _asString(json['content_type'], 'text/plain'),
+      editable: _asBool(json['editable']),
+      checklist: ChecklistSummary.tryParse(json['checklist']),
       stale: _asBool(json['stale']),
       snapshotAvailable: _asBool(json['snapshot_available']),
       liveExists: _asBool(json['live_exists'], true),
@@ -1158,6 +1219,9 @@ class EscalationItem {
     this.detailPath,
     this.detailSnapshot,
     required this.status,
+    this.triageStatus = 'active',
+    this.pinned = false,
+    this.checklist,
     this.answerText,
     this.answerAt,
     this.answerAnnotations = const [],
@@ -1184,6 +1248,9 @@ class EscalationItem {
   final String? detailPath;
   final DetailSnapshotInfo? detailSnapshot;
   final String status; // open | sending | answered | delivery_failed | closed
+  final String triageStatus; // active | on_hold
+  final bool pinned;
+  final ChecklistSummary? checklist;
   final String? answerText;
   final String? answerAt;
   final List<DraftAnnotation> answerAnnotations;
@@ -1195,6 +1262,8 @@ class EscalationItem {
   final String? machineStatus;
 
   bool get isClaimable => status == 'open' || status == 'delivery_failed';
+  bool get isOnHold => triageStatus == 'on_hold';
+  bool get hasChecklist => checklist != null && checklist!.total > 0;
   bool get hasDetail => detailPath != null && detailPath!.isNotEmpty;
   bool get hasSnapshot => detailSnapshot != null;
   bool get hasVisualOptions => structuredOptions.any((o) => o.hasImage);
@@ -1223,6 +1292,11 @@ class EscalationItem {
       detailPath: _asNullableString(json['detail_path']),
       detailSnapshot: DetailSnapshotInfo.tryParse(json['detail_snapshot']),
       status: _asString(json['status'], 'open'),
+      triageStatus: _asString(json['triage_status'], 'active') == 'on_hold'
+          ? 'on_hold'
+          : 'active',
+      pinned: _asBool(json['pinned']),
+      checklist: ChecklistSummary.tryParse(json['checklist']),
       answerText: _asNullableString(answer['text']),
       answerAt: _asNullableString(answer['at']),
       answerAnnotations: _parseAnnotations(answer['annotations']),

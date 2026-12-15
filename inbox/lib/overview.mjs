@@ -1,10 +1,11 @@
 // Overview of the line for the factory inbox: open missions, workers, open notices, items.
 // Contract: inbox/CONTRACT.md "inbox/lib/overview.mjs". Node built-ins only.
 import { execFile } from 'node:child_process';
-import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join, relative } from 'node:path';
 import crypto from 'node:crypto';
+import { isEditableMarkdownPath, parseChecklist } from './doc_edit.mjs';
 
 const TERMINAL = ['done', 'aborted']; // scripts/state.py TERMINAL
 const NOT_MISSION_DIRS = new Set(['files', 'escalations', 'proposals', 'epics', 'schedules']); // state.py NOT_SLUGS
@@ -262,7 +263,47 @@ export async function overview({ workerList = defaultWorkerList, listItems, home
 
   const notices = await readOpenNotices(home);
   const li = listItems || (await import('./items.mjs')).listItems;
-  const items = await li();
+  const rawItems = await li();
+
+  // Best-effort checklist progress enrichment for Markdown detail artifacts inside allowed roots.
+  const filesRoot = await realpath(join(home, 'files')).catch(() => null);
+  const brainRoot = await realpath(join(homedir(), 'brain')).catch(() => null);
+  const wsRoot = await realpath(join(homedir(), 'orca', 'workspaces')).catch(() => null);
+  const isInsideRoot = (child, parent) => {
+    if (!child || !parent) return false;
+    const rel = relative(parent, child);
+    return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+  };
+  const items = await Promise.all(rawItems.map(async (it) => {
+    if (!it || typeof it.detail_path !== 'string' || !isEditableMarkdownPath(it.detail_path)) return it;
+    const real = await realpath(it.detail_path).catch(() => null);
+    if (!real) return it;
+    let allowed = isInsideRoot(real, filesRoot) || isInsideRoot(real, brainRoot);
+    if (!allowed && it.mission?.id) {
+      const m = raw.find((rm) => (rm.repo_slug || rm.__slug) === it.mission.repo_slug && rm.id === it.mission.id);
+      if (m) {
+        if (typeof m.repo === 'string' && m.repo) {
+          const rRepo = await realpath(m.repo).catch(() => null);
+          if (isInsideRoot(real, rRepo)) allowed = true;
+        }
+        if (!allowed && typeof m.stages?.worktree?.path === 'string' && m.stages.worktree.path) {
+          const rWt = await realpath(m.stages.worktree.path).catch(() => null);
+          if (rWt && wsRoot && isInsideRoot(rWt, wsRoot) && rWt !== wsRoot && isInsideRoot(real, rWt)) allowed = true;
+        }
+      }
+    }
+    if (!allowed) return it;
+    try {
+      const st = await stat(real);
+      if (!st.isFile() || st.size > 512 * 1024) return it;
+      const text = await readFile(real, 'utf8');
+      const cl = parseChecklist(text);
+      if (cl.total > 0) return { ...it, checklist: { done: cl.done, total: cl.total } };
+    } catch {
+      // ignore unreadable detail files
+    }
+    return it;
+  }));
 
   const { readEpics, epicView } = await import('./epic.mjs');
   const rawEpics = await readEpics(home, now());

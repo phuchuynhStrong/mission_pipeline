@@ -1618,6 +1618,177 @@ body.modal-open { overflow: hidden; }
 .opt-card-lbl { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--text); }
 .opt-card-cap { font-size: 11.5px; color: var(--text-dim); line-height: 1.35; }
 
+/* ---------- Inkdrop-inspired 3-pane Inbox, Direct-Edit, Checklists & Telescope ---------- */
+.ink-shell {
+  display: grid;
+  grid-template-columns: 205px 330px minmax(0, 1fr);
+  gap: 0;
+  border: 1px solid var(--border-bright);
+  border-radius: var(--r3);
+  background: var(--surface);
+  min-height: 68vh;
+  max-height: calc(100vh - 155px);
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+  margin-bottom: 16px;
+}
+.ink-shell.rail-collapsed { grid-template-columns: 0px 330px minmax(0, 1fr); }
+.ink-shell.rail-collapsed .ink-rail { overflow: hidden; border-right: 0; padding: 0; }
+.ink-shell.focus-mode { grid-template-columns: 0px 0px minmax(0, 1fr); }
+.ink-shell.focus-mode .ink-rail,
+.ink-shell.focus-mode .ink-mid { overflow: hidden; border-right: 0; padding: 0; }
+@media (max-width: 1020px) {
+  .ink-shell, .ink-shell.rail-collapsed {
+    grid-template-columns: 1fr;
+    max-height: none;
+  }
+  .ink-rail, .ink-mid { border-right: 0 !important; border-bottom: 1px solid var(--border); max-height: 320px; }
+}
+.ink-rail {
+  border-right: 1px solid var(--border);
+  background: var(--bg-subtle);
+  padding: 12px 10px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.ink-rail-sec { display: flex; flex-direction: column; gap: 3px; }
+.ink-rail-h {
+  font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em;
+  color: var(--text-dim); padding: 0 7px 3px; margin: 0;
+}
+.ink-rail-btn {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  width: 100%; border: 0; background: transparent; color: var(--text-sec);
+  font: 500 12.5px var(--font); padding: 6px 8px; border-radius: var(--r1);
+  cursor: pointer; text-align: left;
+}
+.ink-rail-btn:hover { background: var(--surface-hover); color: var(--text); }
+.ink-rail-btn.on { background: var(--accent-dim); color: var(--accent-hi); font-weight: 600; }
+.ink-rail-cnt {
+  font: 600 11px var(--mono); color: var(--text-dim); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 999px; padding: 0 6px; min-width: 20px; text-align: center;
+}
+.ink-mid {
+  border-right: 1px solid var(--border);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.ink-mid-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 9px 11px; border-bottom: 1px solid var(--border); background: var(--bg-subtle);
+  font-size: 12px; font-weight: 600; color: var(--text-sec); flex-shrink: 0;
+}
+.ink-mid-list { overflow-y: auto; flex: 1; padding: 6px; display: flex; flex-direction: column; gap: 5px; }
+.ink-row {
+  border: 1px solid var(--border); border-radius: var(--r2); background: var(--surface);
+  padding: 9px 10px; cursor: pointer; display: flex; flex-direction: column; gap: 5px;
+  transition: border-color .1s, background .1s; text-align: left;
+}
+.ink-row:hover { border-color: var(--border-bright); background: var(--surface-hover); }
+.ink-row.sel, .ink-row.kb-sel { border-color: var(--accent); background: var(--accent-dim); }
+.ink-row.on-hold { opacity: .78; }
+.ink-row-top { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; font-size: 11.5px; }
+.ink-row-ticket { font: 700 12px var(--mono); color: var(--text); }
+.ink-row-time { margin-left: auto; font-size: 11px; color: var(--text-dim); }
+.ink-row-q {
+  font-size: 12.5px; color: var(--text-sec); line-height: 1.4;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.ink-row-foot { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ink-pin-btn {
+  border: 0; background: transparent; cursor: pointer; padding: 1px 4px; border-radius: 4px;
+  font-size: 12px; color: var(--text-dim); line-height: 1;
+}
+.ink-pin-btn:hover { background: var(--bg-subtle); color: var(--text); }
+.ink-pin-btn.pinned { color: var(--warn); }
+.ink-cl-pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  font: 600 11px var(--mono); color: var(--text-sec);
+  background: var(--bg-subtle); border: 1px solid var(--border);
+  border-radius: 999px; padding: 2px 7px;
+}
+.ink-cl-pill.done { border-color: var(--ok); color: var(--ok); background: var(--ok-dim); }
+.ink-cl-bar {
+  width: 38px; height: 4px; border-radius: 999px; background: var(--border-bright); overflow: hidden; display: inline-block;
+}
+.ink-cl-bar i { display: block; height: 100%; background: var(--ok); border-radius: 999px; }
+
+.ink-work {
+  display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--surface);
+}
+.ink-work-bar {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--bg-subtle); flex-shrink: 0;
+}
+.ink-work-title { font-size: 13.5px; font-weight: 700; color: var(--text); margin-right: 4px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ink-work-acts { margin-left: auto; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.ink-work-body {
+  display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(300px, 0.9fr);
+  flex: 1; min-height: 0; overflow: hidden;
+}
+.ink-work-body.no-art { grid-template-columns: 1fr; }
+@media (max-width: 1180px) {
+  .ink-work-body { grid-template-columns: 1fr; overflow-y: auto; }
+}
+.ink-art-pane {
+  border-right: 1px solid var(--border); display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--bg);
+}
+.ink-art-tools {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  padding: 7px 10px; border-bottom: 1px solid var(--border); background: var(--bg-subtle); flex-shrink: 0;
+}
+.ink-art-stage { flex: 1; min-height: 0; overflow: auto; }
+.ink-dec-pane {
+  padding: 12px 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; min-width: 0;
+}
+
+/* Direct-Edit Markdown Editor + Side-by-Side + Diff Preview */
+.ink-edit-wrap { display: flex; flex-direction: column; height: 100%; min-height: 360px; }
+.ink-edit-split { display: grid; grid-template-columns: 1fr 1fr; height: 100%; min-height: 360px; }
+.ink-edit-split .ink-editor { border-right: 1px solid var(--border); }
+.ink-edit-split .md-render { overflow: auto; max-width: none; }
+.ink-editor {
+  width: 100%; height: 100%; min-height: 320px; resize: none; border: 0; outline: 0;
+  padding: 14px 16px; background: var(--bg); color: var(--text);
+  font: 12.5px/1.6 var(--mono); tab-size: 2;
+}
+.ink-edit-bar {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  padding: 8px 10px; border-top: 1px solid var(--border); background: var(--bg-subtle); flex-shrink: 0;
+}
+.ink-diff-pre {
+  margin: 0; padding: 10px 0; font: 12px/1.55 var(--mono); background: var(--bg); overflow: auto;
+}
+.ink-diff-ln { padding: 1px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ink-diff-ln.add { background: rgba(34, 197, 94, .14); color: var(--ok); }
+.ink-diff-ln.del { background: rgba(239, 68, 68, .14); color: var(--err); }
+.ink-diff-ln.hunk { background: var(--accent-dim); color: var(--accent-hi); font-weight: 600; }
+
+/* Interactive GFM Checkboxes */
+.md-task-list { list-style: none; padding-left: 4px !important; }
+.md-task-item {
+  display: flex; align-items: flex-start; gap: 8px; padding: 3px 6px; border-radius: 5px;
+  transition: background .1s;
+}
+.md-task-item:hover { background: var(--bg-subtle); }
+.md-task-item input[type="checkbox"] { margin-top: 4px; width: 15px; height: 15px; accent-color: var(--ok); cursor: pointer; flex-shrink: 0; }
+.md-task-item.checked > span { text-decoration: line-through; color: var(--text-dim); }
+
+/* Owner Page quick override bar */
+.ink-owner-bar {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  padding: 6px 10px; border-bottom: 1px solid var(--border); background: var(--surface);
+  font-size: 12px; color: var(--text-sec);
+}
+.ink-cmdk-snip { font-size: 11px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.ink-cmdk-left { display: flex; flex-direction: column; gap: 2px; min-width: 0; text-align: left; }
+
+
 /* Screenshot Pin Annotations */
 .img-pin-wrap {
   padding: 16px; display: flex; flex-direction: column; align-items: center; gap: 10px; min-height: 100%;
@@ -2047,26 +2218,39 @@ body.modal-open { overflow: hidden; }
     <span class="pill acc" id="c-miss">0 missions moving</span>
     <span class="pill ok" id="c-agents">0 agents live</span>
     <span class="pill dim" id="c-notices">0 notices</span>
+    <div style="margin-left:auto;display:flex;align-items:center;gap:6px">
+      <button type="button" class="btn sm ghost" id="ink-hist-back" title="Back (⌘[)" disabled>←</button>
+      <button type="button" class="btn sm ghost" id="ink-hist-fwd" title="Forward (⌘])" disabled>→</button>
+      <button type="button" class="btn sm ghost" id="ink-toggle-rail" title="Toggle filter rail (⌘/)">Rail</button>
+      <button type="button" class="btn sm ghost" id="ink-toggle-focus" title="Distraction-free focus mode (⌘⇧D)">Focus</button>
+    </div>
   </header>
   <div class="digest-bar" id="digest-bar" hidden></div>
   <div class="agents-strip" id="agents-strip" hidden></div>
-  <div class="grid">
-    <section class="col" aria-labelledby="h-wait">
-      <p class="label" id="h-wait">Waiting for you</p>
-      <div id="wait"></div>
+  <div class="ink-shell" id="ink-shell">
+    <aside class="ink-rail" id="ink-rail" aria-label="Inbox filters"></aside>
+    <section class="ink-mid" aria-labelledby="h-wait">
+      <div class="ink-mid-head">
+        <span id="h-wait">Queue</span>
+        <span class="pill dim" id="ink-queue-cnt">0</span>
+      </div>
+      <div class="ink-mid-list" id="wait"></div>
     </section>
+    <section class="ink-work" id="ink-work" aria-label="Active escalation workspace"></section>
+  </div>
+  <div class="grid">
     <section class="col">
       <div class="nt-head"><p class="label">Answered / closed</p><span class="pill dim" id="done-cnt" hidden></span></div>
       <div id="done"></div>
-      <div class="sec">
-        <div class="nt-head">
-          <p class="label">Notices</p>
-          <button type="button" class="btn sm ghost" id="nt-clear-all" hidden>Clear visible</button>
-        </div>
-        <div class="nt-tools" id="nt-tools" hidden></div>
-        <p class="banner" id="werr" hidden></p>
-        <div id="notices"></div>
+    </section>
+    <section class="col">
+      <div class="nt-head">
+        <p class="label">Notices</p>
+        <button type="button" class="btn sm ghost" id="nt-clear-all" hidden>Clear visible</button>
       </div>
+      <div class="nt-tools" id="nt-tools" hidden></div>
+      <p class="banner" id="werr" hidden></p>
+      <div id="notices"></div>
     </section>
   </div>
 </section>
@@ -2250,14 +2434,15 @@ body.modal-open { overflow: hidden; }
   </form>
 </div>
 
-<!-- Command palette modal -->
-<div class="modal-bg" id="cmdk-modal" hidden role="dialog" aria-modal="true" aria-label="Command palette">
+<!-- Command palette / Telescope modal -->
+<div class="modal-bg" id="cmdk-modal" hidden role="dialog" aria-modal="true" aria-label="Telescope switcher">
   <div class="modal cmdk-modal">
-    <input class="cmdk-in" id="cmdk-in" type="text" placeholder="Jump to mission, epic, view, or action…" autocomplete="off">
+    <input class="cmdk-in" id="cmdk-in" type="text" placeholder="Search missions, items, docs… (station:validate repo:web status:on_hold)" autocomplete="off">
     <div class="cmdk-list" id="cmdk-list"></div>
     <div class="cmdk-foot">
       <span><span class="kbd">↑↓</span> navigate</span>
       <span><span class="kbd">↵</span> open</span>
+      <span><span class="kbd">station:</span> <span class="kbd">repo:</span> <span class="kbd">status:</span></span>
       <span><span class="kbd">esc</span> close</span>
     </div>
   </div>
@@ -2306,7 +2491,13 @@ body.modal-open { overflow: hidden; }
       <dt><span class="kbd">g</span> then <span class="kbd">h</span></dt><dd>Go to Health</dd>
       <dt><span class="kbd">g</span> then <span class="kbd">p</span></dt><dd>Go to Improve</dd>
       <dt><span class="kbd">r</span></dt><dd>Refresh data</dd>
-      <dt><span class="kbd">j</span> / <span class="kbd">k</span></dt><dd>Next / previous waiting card in Inbox</dd>
+      <dt><span class="kbd">j</span> / <span class="kbd">k</span></dt><dd>Next / previous item in Inbox queue</dd>
+      <dt><span class="kbd">⌘E</span></dt><dd>Toggle Preview ↔ Edit on Markdown doc</dd>
+      <dt><span class="kbd">⌘P</span></dt><dd>Toggle Side-by-Side Edit + Preview</dd>
+      <dt><span class="kbd">⌘J</span></dt><dd>Toggle Inline Diff preview</dd>
+      <dt><span class="kbd">⌘/</span></dt><dd>Toggle left triage rail</dd>
+      <dt><span class="kbd">⌘⇧D</span></dt><dd>Toggle Distraction-Free Focus Mode</dd>
+      <dt><span class="kbd">⌘[</span> / <span class="kbd">⌘]</span></dt><dd>Back / Forward navigation history</dd>
       <dt><span class="kbd">⌘↵</span></dt><dd>Submit answer in focused decision card</dd>
       <dt><span class="kbd">Esc</span></dt><dd>Close modal</dd>
     </dl>
@@ -2538,12 +2729,86 @@ body.modal-open { overflow: hidden; }
   }
 
   let state = null;
+  const DRAFT_STORE_KEY = "factory-inbox-drafts-v1";
   const drafts = new Map();
   const draftAnnotations = new Map(); // itemId -> [{ id, kind, file, line_start, line_end, quote, x_pct, y_pct, pin, comment, version }]
+  const docEditDrafts = new Map(); // itemId -> string (unsent edited Markdown content)
   const pending = new Map();
   const notes = new Map();
   const previewCollapsed = new Set(); // HTML detail previews default to OPEN; track only collapsed ones
   const previewTextOpen = new Set();  // non-HTML detail previews default to collapsed
+
+  function loadDraftStore() {
+    try {
+      const raw = sessionStorage.getItem(DRAFT_STORE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        if (parsed.drafts && typeof parsed.drafts === "object") {
+          for (const [k, v] of Object.entries(parsed.drafts)) if (typeof v === "string") drafts.set(k, v);
+        }
+        if (parsed.annotations && typeof parsed.annotations === "object") {
+          for (const [k, v] of Object.entries(parsed.annotations)) if (Array.isArray(v)) draftAnnotations.set(k, v);
+        }
+        if (parsed.docEdits && typeof parsed.docEdits === "object") {
+          for (const [k, v] of Object.entries(parsed.docEdits)) if (typeof v === "string") docEditDrafts.set(k, v);
+        }
+      }
+    } catch { /* ignore storage errors */ }
+  }
+  function saveDraftStore() {
+    try {
+      const obj = {
+        drafts: Object.fromEntries([...drafts.entries()].filter(([, v]) => v && v.trim())),
+        annotations: Object.fromEntries([...draftAnnotations.entries()].filter(([, v]) => Array.isArray(v) && v.length)),
+        docEdits: Object.fromEntries([...docEditDrafts.entries()].filter(([, v]) => typeof v === "string")),
+      };
+      sessionStorage.setItem(DRAFT_STORE_KEY, JSON.stringify(obj));
+    } catch { /* ignore quota errors */ }
+  }
+  loadDraftStore();
+
+  function setDraft(itemId, val) {
+    drafts.set(itemId, val);
+    saveDraftStore();
+  }
+  function setDocEditDraft(itemId, val) {
+    if (val === null || val === undefined) docEditDrafts.delete(itemId);
+    else docEditDrafts.set(itemId, val);
+    saveDraftStore();
+  }
+
+  function clientUnifiedDiff(oldText, newText, filename = "doc.md") {
+    const oldLines = String(oldText || "").replace(/\r\n/g, "\n").split("\n");
+    const newLines = String(newText || "").replace(/\r\n/g, "\n").split("\n");
+    if (oldLines.length === newLines.length && oldLines.every((l, i) => l === newLines[i])) return "";
+    let s = 0;
+    const minL = Math.min(oldLines.length, newLines.length);
+    while (s < minL && oldLines[s] === newLines[s]) s++;
+    let eo = oldLines.length, en = newLines.length;
+    while (eo > s && en > s && oldLines[eo - 1] === newLines[en - 1]) { eo--; en--; }
+    const ctxStart = Math.max(0, s - 3);
+    const ctxEndO = Math.min(oldLines.length, eo + 3);
+    const ctxEndN = Math.min(newLines.length, en + 3);
+    const out = [`--- a/${filename}`, `+++ b/${filename}`, `@@ -${ctxStart + 1},${ctxEndO - ctxStart} +${ctxStart + 1},${ctxEndN - ctxStart} @@`];
+    for (let i = ctxStart; i < s; i++) out.push(" " + oldLines[i]);
+    for (let i = s; i < eo; i++) out.push("-" + oldLines[i]);
+    for (let i = s; i < en; i++) out.push("+" + newLines[i]);
+    for (let i = eo; i < ctxEndO; i++) out.push(" " + oldLines[i]);
+    return out.join("\n");
+  }
+
+  function renderDiffPreview(diffText) {
+    if (!diffText || !diffText.trim()) {
+      return h("p", { class: "empty", style: "padding:18px" }, "No pending edits vs baseline.");
+    }
+    const lines = diffText.split("\n");
+    return h("div", { class: "ink-diff-pre" },
+      ...lines.map((ln) => {
+        const cls = ln.startsWith("@@") ? "hunk" : ln.startsWith("+") && !ln.startsWith("+++") ? "add" : ln.startsWith("-") && !ln.startsWith("---") ? "del" : "";
+        return h("div", { class: "ink-diff-ln " + cls }, ln || " ");
+      }));
+  }
 
   function getDraftAnns(itemId) {
     if (!draftAnnotations.has(itemId)) draftAnnotations.set(itemId, []);
@@ -2737,19 +3002,37 @@ body.modal-open { overflow: hidden; }
     renderReviewArtifact();
   }
 
-  function renderSimpleMarkdown(text) {
+  function renderSimpleMarkdown(text, { onToggleCheckbox = null } = {}) {
     const lines = String(text || "").replace(/\r\n/g, "\n").split("\n");
     const out = [];
     let inCode = false;
     let codeBuf = [];
     let ulBuf = [];
+    let taskBuf = [];
     const flushUl = () => {
-      if (!ulBuf.length) return;
-      out.push(h("ul", {}, ulBuf.map((li) => h("li", {}, li))));
-      ulBuf = [];
+      if (ulBuf.length) {
+        out.push(h("ul", {}, ulBuf.map((li) => h("li", {}, li))));
+        ulBuf = [];
+      }
+      if (taskBuf.length) {
+        out.push(h("ul", { class: "md-task-list" }, taskBuf.map((t) => {
+          const cb = h("input", {
+            type: "checkbox",
+            checked: t.checked,
+            disabled: !onToggleCheckbox,
+            "aria-label": t.text || "Checklist item",
+          });
+          if (onToggleCheckbox) {
+            cb.addEventListener("change", () => onToggleCheckbox(t.lineIndex, cb.checked, cb));
+          }
+          return h("li", { class: "md-task-item" + (t.checked ? " checked" : "") }, cb, h("span", {}, t.text));
+        })));
+        taskBuf = [];
+      }
     };
-    for (const line of lines) {
-      if (line.trim().startsWith("```")) {
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (line.trim().startsWith("```") || line.trim().startsWith("~~~")) {
         flushUl();
         if (inCode) { out.push(h("pre", {}, codeBuf.join("\n"))); codeBuf = []; inCode = false; }
         else inCode = true;
@@ -2758,8 +3041,18 @@ body.modal-open { overflow: hidden; }
       if (inCode) { codeBuf.push(line); continue; }
       const hm = /^(#{1,3})\s+(.*)$/.exec(line);
       if (hm) { flushUl(); out.push(h("h" + hm[1].length, {}, hm[2])); continue; }
+      const tm = /^\s*(?:[-*+]|\d+\.)\s+\[([ xX])\]\s*(.*)$/.exec(line);
+      if (tm) {
+        if (ulBuf.length) flushUl();
+        taskBuf.push({ lineIndex: i, checked: tm[1].toLowerCase() === "x", text: tm[2] });
+        continue;
+      }
       const lm = /^\s*[-*]\s+(.*)$/.exec(line);
-      if (lm) { ulBuf.push(lm[1]); continue; }
+      if (lm) {
+        if (taskBuf.length) flushUl();
+        ulBuf.push(lm[1]);
+        continue;
+      }
       flushUl();
       if (line.trim()) out.push(h("p", {}, line));
     }
@@ -2776,6 +3069,7 @@ body.modal-open { overflow: hidden; }
       next.pin = list.filter((x) => x.kind === "image_pin").length + 1;
     }
     list.push(next);
+    saveDraftStore();
     renderReviewArtifact();
     renderReviewRight();
     render();
@@ -2790,6 +3084,7 @@ body.modal-open { overflow: hidden; }
     for (const x of list) if (x.kind === "image_pin") x.pin = p++;
     if (reviewState.editingAnnId === annId) reviewState.editingAnnId = null;
     if (reviewState.activeAnnId === annId) reviewState.activeAnnId = null;
+    saveDraftStore();
     renderReviewArtifact();
     renderReviewRight();
     render();
@@ -3610,7 +3905,7 @@ body.modal-open { overflow: hidden; }
     if (r.view === "inbox") {
       renderDigest(missions, items, notices);
       renderAgentsStrip(liveWorkers, missions);
-      renderWaiting(waiting, $("wait"));
+      renderInboxWorkspace(items);
       renderDone(done);
       renderNotices(notices, missions);
       const we = $("werr");
@@ -3627,6 +3922,634 @@ body.modal-open { overflow: hidden; }
     }
     if (reviewState.open) renderReviewRight();
     checkNotifications(items, notices);
+  }
+
+  // ---------- Inkdrop-inspired 3-Pane Triage, Direct-Edit, Checklists & History ----------
+  const inkState = {
+    triageFilter: "active", // "active" | "on_hold" | "closed" | "all"
+    stationFilter: "",
+    repoFilter: "",
+    railCollapsed: localStorage.getItem("factory-ink-rail") === "1",
+    focusMode: false,
+    selectedId: null,
+    artVersion: "current", // "current" | "sent"
+    artMode: "rendered", // "rendered" | "edit" | "split" | "diff" | "lines"
+    artLoading: false,
+    artError: null,
+    artMeta: null,
+    artText: "",
+    artBaselineText: "", // snapshot text if available, else loaded text
+    artConflictSha: null,
+    artSaving: false,
+    artLoadedForId: null,
+  };
+
+  // Back / Forward navigation history stack (Cmd+[ / Cmd+])
+  const navHistory = [];
+  let navHistoryIdx = -1;
+  let navSuppressPush = false;
+
+  function syncHistoryBtns() {
+    const b = $("ink-hist-back"), f = $("ink-hist-fwd");
+    if (b) b.disabled = navHistoryIdx <= 0;
+    if (f) f.disabled = navHistoryIdx < 0 || navHistoryIdx >= navHistory.length - 1;
+  }
+
+  function pushNavHistory(entry) {
+    if (navSuppressPush) return;
+    const cur = navHistory[navHistoryIdx];
+    if (cur && cur.hash === entry.hash && cur.itemId === entry.itemId) return;
+    navHistory.splice(navHistoryIdx + 1);
+    navHistory.push(entry);
+    if (navHistory.length > 60) navHistory.shift();
+    navHistoryIdx = navHistory.length - 1;
+    syncHistoryBtns();
+  }
+
+  function stepNavHistory(delta) {
+    const nextIdx = navHistoryIdx + delta;
+    if (nextIdx < 0 || nextIdx >= navHistory.length) return;
+    navHistoryIdx = nextIdx;
+    syncHistoryBtns();
+    const target = navHistory[navHistoryIdx];
+    navSuppressPush = true;
+    try {
+      if (target.hash && location.hash !== target.hash) location.hash = target.hash;
+      if (target.itemId) selectInboxItem(target.itemId, { recordHistory: false });
+      else render();
+    } finally {
+      navSuppressPush = false;
+    }
+  }
+
+  function applyInkShellClasses() {
+    const shell = $("ink-shell");
+    if (!shell) return;
+    shell.classList.toggle("rail-collapsed", inkState.railCollapsed && !inkState.focusMode);
+    shell.classList.toggle("focus-mode", inkState.focusMode);
+    const rb = $("ink-toggle-rail");
+    if (rb) rb.classList.toggle("pri", !inkState.railCollapsed && !inkState.focusMode);
+    const fb = $("ink-toggle-focus");
+    if (fb) fb.classList.toggle("pri", inkState.focusMode);
+  }
+
+  function toggleInkRail() {
+    if (inkState.focusMode) inkState.focusMode = false;
+    inkState.railCollapsed = !inkState.railCollapsed;
+    localStorage.setItem("factory-ink-rail", inkState.railCollapsed ? "1" : "0");
+    applyInkShellClasses();
+  }
+
+  function toggleInkFocus() {
+    inkState.focusMode = !inkState.focusMode;
+    applyInkShellClasses();
+    toast(inkState.focusMode ? "Focus mode ON (⌘⇧D to exit)" : "Focus mode OFF");
+  }
+
+  if ($("ink-toggle-rail")) $("ink-toggle-rail").addEventListener("click", toggleInkRail);
+  if ($("ink-toggle-focus")) $("ink-toggle-focus").addEventListener("click", toggleInkFocus);
+  if ($("ink-hist-back")) $("ink-hist-back").addEventListener("click", () => stepNavHistory(-1));
+  if ($("ink-hist-fwd")) $("ink-hist-fwd").addEventListener("click", () => stepNavHistory(1));
+
+  function isItemOpenForTriage(it) {
+    return it.status === "open" || it.status === "delivery_failed" || it.status === "sending" || pending.has(it.id);
+  }
+
+  function filteredInboxItems(items) {
+    return items.filter((it) => {
+      const open = isItemOpenForTriage(it);
+      const onHold = it.triage_status === "on_hold";
+      if (inkState.triageFilter === "active" && (!open || onHold)) return false;
+      if (inkState.triageFilter === "on_hold" && (!open || !onHold)) return false;
+      if (inkState.triageFilter === "closed" && open) return false;
+      if (inkState.stationFilter) {
+        const st = str(it.station);
+        const dp = str(it.detail_path).toLowerCase();
+        if (inkState.stationFilter === "owner_page") {
+          if (st !== "qa_confirm" && !dp.includes("owner")) return false;
+        } else if (st !== inkState.stationFilter) {
+          return false;
+        }
+      }
+      if (inkState.repoFilter && str(it.mission && it.mission.repo_slug) !== inkState.repoFilter) return false;
+      return true;
+    });
+  }
+
+  async function patchItemTriage(itemId, patch) {
+    const r = await api("/api/items/" + encodeURIComponent(itemId) + "/triage", {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    });
+    if (!r.ok) {
+      toast("Triage update failed: " + str(r.body && r.body.error || r.status), "err");
+      return;
+    }
+    if (patch.pinned !== undefined) toast(patch.pinned ? "Pinned to top" : "Unpinned");
+    else if (patch.triage_status === "on_hold") toast("Moved to On Hold");
+    else if (patch.triage_status === "active") toast("Moved back to Active");
+    await load();
+  }
+
+  async function loadInboxArtifact(item, version = "current") {
+    if (!item || !item.detail_path) {
+      inkState.artMeta = null;
+      inkState.artText = "";
+      inkState.artBaselineText = "";
+      inkState.artError = null;
+      inkState.artLoading = false;
+      inkState.artLoadedForId = item ? item.id : null;
+      renderInboxRightWorkspace(item);
+      return;
+    }
+    const targetId = item.id;
+    inkState.artVersion = version;
+    inkState.artLoading = true;
+    inkState.artError = null;
+    inkState.artConflictSha = null;
+    inkState.artLoadedForId = targetId;
+    renderInboxRightWorkspace(item);
+    try {
+      const mRes = await fetch("/api/items/" + encodeURIComponent(targetId) + "/detail?meta=1&version=" + encodeURIComponent(version) + "&t=" + encodeURIComponent(token));
+      if (inkState.selectedId !== targetId) return;
+      if (!mRes.ok) {
+        inkState.artError = "Could not load artifact metadata (HTTP " + mRes.status + ")";
+        inkState.artLoading = false;
+        renderInboxRightWorkspace(item);
+        return;
+      }
+      const meta = await mRes.json();
+      inkState.artMeta = meta;
+      if (meta.kind !== "html" && meta.kind !== "image") {
+        const tRes = await fetch("/api/items/" + encodeURIComponent(targetId) + "/detail?version=" + encodeURIComponent(version) + "&t=" + encodeURIComponent(token));
+        if (inkState.selectedId !== targetId) return;
+        if (!tRes.ok) {
+          inkState.artError = "Could not load artifact (" + tRes.status + ")";
+        } else {
+          inkState.artText = await tRes.text();
+          // Fetch frozen snapshot baseline for accurate diff preview when available
+          if (meta.snapshot_available) {
+            const sRes = await fetch("/api/items/" + encodeURIComponent(targetId) + "/detail?version=sent&t=" + encodeURIComponent(token));
+            inkState.artBaselineText = sRes.ok ? await sRes.text() : inkState.artText;
+          } else {
+            inkState.artBaselineText = inkState.artText;
+          }
+        }
+      }
+      if (meta.kind === "markdown" && !["rendered", "edit", "split", "diff", "lines"].includes(inkState.artMode)) {
+        inkState.artMode = "rendered";
+      }
+    } catch (e) {
+      inkState.artError = String(e && e.message || e);
+    }
+    inkState.artLoading = false;
+    renderInboxRightWorkspace(item);
+  }
+
+  function selectInboxItem(itemId, { recordHistory = true } = {}) {
+    if (!itemId) return;
+    const prevId = inkState.selectedId;
+    inkState.selectedId = itemId;
+    if (recordHistory) {
+      pushNavHistory({ hash: "#/inbox", itemId });
+    }
+    const items = (state && Array.isArray(state.items)) ? state.items : [];
+    const it = items.find((x) => x.id === itemId) || null;
+    if (prevId !== itemId) {
+      inkState.artMode = "rendered";
+      inkState.artConflictSha = null;
+      loadInboxArtifact(it, "current");
+    }
+    renderInboxWorkspace(items);
+  }
+
+  async function toggleInboxChecklist(item, lineIndex, checked, cbEl) {
+    const meta = inkState.artMeta;
+    if (!item || !meta || !meta.current_sha256) return;
+    if (cbEl) cbEl.disabled = true;
+    const r = await api("/api/items/" + encodeURIComponent(item.id) + "/checklist-toggle", {
+      method: "POST",
+      body: JSON.stringify({ line_index: lineIndex, checked, base_sha256: meta.current_sha256 }),
+    });
+    if (r.status === 409) {
+      toast("Document changed on disk — reloading…", "err");
+      await loadInboxArtifact(item, "current");
+      return;
+    }
+    if (!r.ok || !r.body) {
+      if (cbEl) { cbEl.checked = !checked; cbEl.disabled = false; }
+      toast("Checkbox update failed: " + str(r.body && r.body.error || r.status), "err");
+      return;
+    }
+    inkState.artMeta = { ...meta, current_sha256: r.body.sha256, checklist: r.body.checklist };
+    // Update local text line to match without full reload flicker
+    const lines = String(inkState.artText || "").split("\n");
+    if (lines[lineIndex] !== undefined) {
+      lines[lineIndex] = lines[lineIndex].replace(/\[([ xX])\]/, checked ? "[x]" : "[ ]");
+      inkState.artText = lines.join("\n");
+    }
+    if (docEditDrafts.has(item.id)) {
+      const dLines = String(docEditDrafts.get(item.id)).split("\n");
+      if (dLines[lineIndex] !== undefined) {
+        dLines[lineIndex] = dLines[lineIndex].replace(/\[([ xX])\]/, checked ? "[x]" : "[ ]");
+        setDocEditDraft(item.id, dLines.join("\n"));
+      }
+    }
+    renderInboxRightWorkspace(item);
+    load(); // refresh row checklist progress badge
+  }
+
+  async function submitDocEdit(item, action, noteText) {
+    const meta = inkState.artMeta;
+    if (!item || !meta || !meta.current_sha256) return;
+    const content = docEditDrafts.has(item.id) ? docEditDrafts.get(item.id) : inkState.artText;
+    inkState.artSaving = true;
+    inkState.artConflictSha = null;
+    renderInboxRightWorkspace(item);
+    const r = await api("/api/items/" + encodeURIComponent(item.id) + "/detail-edit", {
+      method: "POST",
+      body: JSON.stringify({
+        content,
+        base_sha256: meta.current_sha256,
+        note: noteText || "",
+        action,
+        annotations: getDraftAnns(item.id),
+      }),
+    });
+    inkState.artSaving = false;
+    if (r.status === 409 && r.body && r.body.error === "conflict") {
+      inkState.artConflictSha = r.body.current_sha256 || "changed";
+      toast("Conflict: file changed underneath — click Reload latest", "err");
+      renderInboxRightWorkspace(item);
+      return;
+    }
+    if (!r.ok || !r.body) {
+      toast("Save failed: " + str(r.body && r.body.error || r.status), "err");
+      renderInboxRightWorkspace(item);
+      return;
+    }
+    inkState.artText = content;
+    inkState.artMeta = { ...meta, current_sha256: r.body.sha256, checklist: r.body.checklist };
+    setDocEditDraft(item.id, null);
+    if (action === "answer" || action === "discuss") {
+      setDraft(item.id, "");
+      draftAnnotations.delete(item.id);
+      saveDraftStore();
+      toast(action === "answer" ? "Saved & sent diff to mission!" : "Saved & sent diff to discussion thread!");
+    } else {
+      toast("Saved (" + str(r.body.revision || "rev") + ")");
+    }
+    await load();
+    renderInboxRightWorkspace(item);
+  }
+
+  function renderInboxRail(items) {
+    const rail = $("ink-rail");
+    if (!rail) return;
+    const activeCnt = items.filter((i) => isItemOpenForTriage(i) && i.triage_status !== "on_hold").length;
+    const holdCnt = items.filter((i) => isItemOpenForTriage(i) && i.triage_status === "on_hold").length;
+    const closedCnt = items.filter((i) => !isItemOpenForTriage(i)).length;
+
+    const statusBtns = [
+      { key: "active", label: "Active", cnt: activeCnt },
+      { key: "on_hold", label: "On Hold", cnt: holdCnt },
+      { key: "closed", label: "Answered / Closed", cnt: closedCnt },
+      { key: "all", label: "All items", cnt: items.length },
+    ];
+
+    const stationCounts = new Map();
+    const repoCounts = new Map();
+    for (const it of items) {
+      if (inkState.triageFilter === "active" && (!isItemOpenForTriage(it) || it.triage_status === "on_hold")) continue;
+      if (inkState.triageFilter === "on_hold" && (!isItemOpenForTriage(it) || it.triage_status !== "on_hold")) continue;
+      if (inkState.triageFilter === "closed" && isItemOpenForTriage(it)) continue;
+      const st = str(it.station || "other");
+      stationCounts.set(st, (stationCounts.get(st) || 0) + 1);
+      if (st === "qa_confirm" || str(it.detail_path).toLowerCase().includes("owner")) {
+        stationCounts.set("owner_page", (stationCounts.get("owner_page") || 0) + 1);
+      }
+      const rp = str(it.mission && it.mission.repo_slug);
+      if (rp) repoCounts.set(rp, (repoCounts.get(rp) || 0) + 1);
+    }
+
+    const stationOrder = ["validate", "owner_page", "escalation", "risk_gate", "precheck", "review", "greptile", "question"];
+    const stationsToShow = [...new Set([...stationOrder.filter((s) => stationCounts.has(s)), ...stationCounts.keys()])];
+
+    rail.replaceChildren(
+      h("div", { class: "ink-rail-sec" },
+        h("p", { class: "ink-rail-h" }, "Triage"),
+        ...statusBtns.map((s) => h("button", {
+          type: "button",
+          class: "ink-rail-btn" + (inkState.triageFilter === s.key ? " on" : ""),
+          onclick: () => { inkState.triageFilter = s.key; renderInboxWorkspace(items); },
+        }, h("span", {}, s.label), h("span", { class: "ink-rail-cnt" }, String(s.cnt))))),
+      h("div", { class: "ink-rail-sec" },
+        h("p", { class: "ink-rail-h" }, "Stations"),
+        h("button", {
+          type: "button",
+          class: "ink-rail-btn" + (!inkState.stationFilter ? " on" : ""),
+          onclick: () => { inkState.stationFilter = ""; renderInboxWorkspace(items); },
+        }, h("span", {}, "All stations")),
+        ...stationsToShow.map((st) => h("button", {
+          type: "button",
+          class: "ink-rail-btn" + (inkState.stationFilter === st ? " on" : ""),
+          onclick: () => { inkState.stationFilter = (inkState.stationFilter === st ? "" : st); renderInboxWorkspace(items); },
+        }, h("span", {}, st === "owner_page" ? "Owner Page" : (STATION[st] || st)),
+          h("span", { class: "ink-rail-cnt" }, String(stationCounts.get(st) || 0))))),
+      repoCounts.size ? h("div", { class: "ink-rail-sec" },
+        h("p", { class: "ink-rail-h" }, "Repos"),
+        h("button", {
+          type: "button",
+          class: "ink-rail-btn" + (!inkState.repoFilter ? " on" : ""),
+          onclick: () => { inkState.repoFilter = ""; renderInboxWorkspace(items); },
+        }, h("span", {}, "All repos")),
+        ...[...repoCounts.entries()].sort((a, b) => b[1] - a[1]).map(([rp, cnt]) => h("button", {
+          type: "button",
+          class: "ink-rail-btn" + (inkState.repoFilter === rp ? " on" : ""),
+          onclick: () => { inkState.repoFilter = (inkState.repoFilter === rp ? "" : rp); renderInboxWorkspace(items); },
+        }, h("span", {}, rp), h("span", { class: "ink-rail-cnt" }, String(cnt))))) : null,
+    );
+  }
+
+  function renderInboxQueue(filtered) {
+    const host = $("wait");
+    if (!host) return;
+    const cntEl = $("ink-queue-cnt");
+    if (cntEl) cntEl.textContent = String(filtered.length);
+    if (!filtered.length) {
+      host.replaceChildren(h("p", { class: "empty", style: "padding:16px" }, "No items in this view."));
+      return;
+    }
+    host.replaceChildren(...filtered.map((it) => {
+      const sel = it.id === inkState.selectedId;
+      const cl = it.checklist && it.checklist.total > 0 ? it.checklist : null;
+      const clPct = cl ? Math.round((cl.done / cl.total) * 100) : 0;
+      const hasDraft = Boolean((drafts.get(it.id) || "").trim() || docEditDrafts.has(it.id) || getDraftAnns(it.id).length);
+      const pinBtn = h("button", {
+        type: "button",
+        class: "ink-pin-btn" + (it.pinned ? " pinned" : ""),
+        title: it.pinned ? "Unpin item" : "Pin to top",
+        onclick: (e) => { e.stopPropagation(); patchItemTriage(it.id, { pinned: !it.pinned }); },
+      }, it.pinned ? "★" : "☆");
+      const row = h("div", {
+        class: "ink-row card" + (sel ? " sel kb-sel" : "") + (it.triage_status === "on_hold" ? " on-hold" : ""),
+        "data-item-id": it.id,
+        onclick: () => selectInboxItem(it.id),
+      },
+        h("div", { class: "ink-row-top" },
+          pinBtn,
+          h("span", { class: "ink-row-ticket" }, str(it.mission && (it.mission.ticket || it.mission.id) || it.id)),
+          h("span", { class: "chip" }, STATION[it.station] || str(it.station)),
+          it.triage_status === "on_hold" ? h("span", { class: "pill dim", style: "font-size:10px;padding:1px 6px" }, "On Hold") : null,
+          h("span", { class: "ink-row-time" }, age(it.created))),
+        h("div", { class: "ink-row-q" }, str(it.question)),
+        h("div", { class: "ink-row-foot" },
+          it.mission && it.mission.repo_slug ? h("span", { class: "chip" }, str(it.mission.repo_slug)) : null,
+          cl ? h("span", { class: "ink-cl-pill" + (cl.done === cl.total ? " done" : "") },
+            h("span", {}, `${cl.done}/${cl.total}`),
+            h("span", { class: "ink-cl-bar" }, h("i", { style: `width:${clPct}%` }))) : null,
+          hasDraft ? h("span", { class: "pill acc", style: "font-size:10px;padding:1px 6px" }, "Draft") : null,
+          it.status === "delivery_failed" ? h("span", { class: "pill err", style: "font-size:10px;padding:1px 6px" }, "Failed") : null));
+      return row;
+    }));
+  }
+
+  function renderInboxRightWorkspace(it) {
+    const host = $("ink-work");
+    if (!host) return;
+    if (!it) {
+      host.replaceChildren(h("div", { style: "padding:32px;text-align:center" },
+        h("p", { class: "empty" }, "Select an escalation or stopgate from the queue (j / k) or press ⌘K to jump.")));
+      return;
+    }
+
+    const label = STATION[it.station] || str(it.station) || "Stop";
+    const mTitle = str(it.mission && (it.mission.ticket || it.mission.id)) + " · " + str(it.mission && it.mission.title || label);
+    const onHold = it.triage_status === "on_hold";
+    const open = isItemOpenForTriage(it);
+
+    const topBar = h("div", { class: "ink-work-bar" },
+      h("span", { class: "ink-work-title", title: mTitle }, mTitle),
+      h("span", { class: "chip" }, label),
+      it.mission && it.mission.repo_slug ? h("a", { class: "btn sm ghost", href: mhref(it.mission) }, "Mission →") : null,
+      h("div", { class: "ink-work-acts" },
+        h("button", {
+          type: "button", class: "btn sm" + (it.pinned ? " pri" : " ghost"),
+          onclick: () => patchItemTriage(it.id, { pinned: !it.pinned }),
+        }, it.pinned ? "★ Pinned" : "☆ Pin"),
+        open ? h("button", {
+          type: "button", class: "btn sm" + (onHold ? " pri" : " ghost"),
+          onclick: () => patchItemTriage(it.id, { triage_status: onHold ? "active" : "on_hold" }),
+        }, onHold ? "Resume Active" : "On Hold") : null,
+        it.detail_path ? h("button", {
+          type: "button", class: "btn sm ghost",
+          onclick: () => openReviewModal(it),
+        }, "Modal") : null));
+
+    // Left artifact pane (when detail_path exists)
+    let artPane = null;
+    if (it.detail_path) {
+      const meta = inkState.artMeta || {};
+      const editable = Boolean(meta.editable && inkState.artVersion === "current");
+      const currentDraft = docEditDrafts.has(it.id) ? docEditDrafts.get(it.id) : inkState.artText;
+      const isDirty = editable && currentDraft !== inkState.artText;
+      const diffVsBaseline = editable ? clientUnifiedDiff(inkState.artBaselineText, currentDraft, meta.filename || "doc.md") : "";
+
+      const modePills = [];
+      if (meta.kind === "markdown") {
+        modePills.push(
+          h("button", { type: "button", class: "hpill" + (inkState.artMode === "rendered" ? " on" : ""), onclick: () => { inkState.artMode = "rendered"; renderInboxRightWorkspace(it); } }, "Preview"),
+          editable ? h("button", { type: "button", class: "hpill" + (inkState.artMode === "edit" ? " on" : ""), title: "Edit Markdown (⌘E)", onclick: () => { inkState.artMode = "edit"; renderInboxRightWorkspace(it); } }, "Edit ⌘E") : null,
+          editable ? h("button", { type: "button", class: "hpill" + (inkState.artMode === "split" ? " on" : ""), title: "Side-by-side Preview (⌘P)", onclick: () => { inkState.artMode = "split"; renderInboxRightWorkspace(it); } }, "Split ⌘P") : null,
+          editable ? h("button", { type: "button", class: "hpill" + (inkState.artMode === "diff" ? " on" : ""), title: "Diff preview (⌘J)", onclick: () => { inkState.artMode = "diff"; renderInboxRightWorkspace(it); } }, "Diff ⌘J" + (diffVsBaseline ? " •" : "")) : null,
+          h("button", { type: "button", class: "hpill" + (inkState.artMode === "lines" ? " on" : ""), onclick: () => { inkState.artMode = "lines"; renderInboxRightWorkspace(it); } }, "Annotate"),
+        );
+      }
+
+      const artTools = h("div", { class: "ink-art-tools" },
+        h("span", { style: "font:600 12px var(--mono);color:var(--text)" }, str(meta.filename || it.detail_path.split("/").pop())),
+        ...modePills.filter(Boolean),
+        meta.snapshot_available ? h("div", { style: "margin-left:auto;display:flex;gap:4px" },
+          h("button", { type: "button", class: "hpill" + (inkState.artVersion === "current" ? " on" : ""), onclick: () => loadInboxArtifact(it, "current") }, "Current"),
+          h("button", { type: "button", class: "hpill" + (inkState.artVersion === "sent" ? " on" : ""), onclick: () => loadInboxArtifact(it, "sent") }, "Sent")) : null);
+
+      // Owner Page quick-override bar if risk metadata or owner_page detected
+      let ownerBar = null;
+      const isOwnerDoc = Boolean((meta.owner_meta && meta.owner_meta.risk) || it.station === "qa_confirm" || str(meta.filename).toLowerCase().includes("owner"));
+      if (isOwnerDoc && editable) {
+        const curRisk = (meta.owner_meta && meta.owner_meta.risk) || "";
+        ownerBar = h("div", { class: "ink-owner-bar" },
+          h("span", { style: "font-weight:600" }, "Owner Page Risk:"),
+          ...["Low", "Medium", "High"].map((lvl) => h("button", {
+            type: "button",
+            class: "hpill" + (curRisk === lvl ? " on" : ""),
+            onclick: () => {
+              const cur = docEditDrafts.has(it.id) ? docEditDrafts.get(it.id) : inkState.artText;
+              const updated = /^(?:\*\*)?risk(?:\*\*)?\s*:.*$/im.test(cur)
+                ? cur.replace(/^((?:\*\*)?risk(?:\*\*)?\s*:\s*)(?:\*\*)?(?:Low|Medium|High)(?:\*\*)?/im, "$1" + lvl)
+                : `Risk: ${lvl}\n\n` + cur;
+              setDocEditDraft(it.id, updated);
+              submitDocEdit(it, "save", `Set risk override to ${lvl}`);
+            },
+          }, lvl)));
+      }
+
+      let stageEl;
+      if (inkState.artLoading) {
+        stageEl = h("p", { class: "empty", style: "padding:18px" }, "Loading artifact…");
+      } else if (inkState.artError) {
+        stageEl = h("p", { class: "msg err", style: "padding:18px" }, inkState.artError);
+      } else if (meta.kind === "html") {
+        stageEl = h("iframe", {
+          class: "reader-frame",
+          style: "width:100%;height:100%;min-height:420px;border:0;transform:none",
+          src: reviewDetailUrl(it.id, inkState.artVersion),
+          sandbox: "allow-scripts",
+          title: meta.filename || "Detail",
+        });
+      } else if (meta.kind === "image") {
+        stageEl = renderImagePinViewer(it.id, reviewDetailUrl(it.id, inkState.artVersion), meta.filename);
+      } else if (meta.kind === "markdown" && inkState.artMode === "edit" && editable) {
+        const taEd = h("textarea", { class: "ink-editor", "aria-label": "Edit Markdown artifact" });
+        taEd.value = currentDraft;
+        taEd.addEventListener("input", () => setDocEditDraft(it.id, taEd.value));
+        stageEl = h("div", { class: "ink-edit-wrap" }, taEd);
+      } else if (meta.kind === "markdown" && inkState.artMode === "split" && editable) {
+        const previewHost = h("div", { style: "overflow:auto" },
+          renderSimpleMarkdown(currentDraft, { onToggleCheckbox: (ln, chk, cb) => toggleInboxChecklist(it, ln, chk, cb) }));
+        const taEd = h("textarea", { class: "ink-editor", "aria-label": "Edit Markdown artifact" });
+        taEd.value = currentDraft;
+        taEd.addEventListener("input", () => {
+          setDocEditDraft(it.id, taEd.value);
+          previewHost.replaceChildren(renderSimpleMarkdown(taEd.value));
+        });
+        stageEl = h("div", { class: "ink-edit-split" }, taEd, previewHost);
+      } else if (meta.kind === "markdown" && inkState.artMode === "diff" && editable) {
+        stageEl = renderDiffPreview(diffVsBaseline);
+      } else if (meta.kind === "markdown" && inkState.artMode === "rendered") {
+        stageEl = renderSimpleMarkdown(currentDraft, {
+          onToggleCheckbox: editable && !isDirty ? (ln, chk, cb) => toggleInboxChecklist(it, ln, chk, cb) : null,
+        });
+      } else {
+        const lines = String(inkState.artText || "").replace(/\r\n/g, "\n").split("\n");
+        stageEl = renderLineBlock(it.id, meta.filename || "detail", lines, { isDiff: meta.kind === "diff", isMd: meta.kind === "markdown" });
+      }
+
+      const editBar = (editable && (isDirty || inkState.artMode === "edit" || inkState.artMode === "split" || inkState.artMode === "diff" || inkState.artConflictSha))
+        ? h("div", { class: "ink-edit-bar" },
+            inkState.artConflictSha
+              ? h("span", { class: "msg err" }, "File changed on disk! ")
+              : h("span", { style: "font-size:11.5px;color:var(--text-dim)" }, isDirty ? "Unsaved edits" : (diffVsBaseline ? "Edited vs snapshot" : "Up to date")),
+            inkState.artConflictSha ? h("button", { type: "button", class: "btn sm", onclick: () => { setDocEditDraft(it.id, null); loadInboxArtifact(it, "current"); } }, "Reload latest") : null,
+            h("div", { style: "margin-left:auto;display:flex;gap:5px" },
+              isDirty ? h("button", { type: "button", class: "btn sm ghost", disabled: inkState.artSaving, onclick: () => { setDocEditDraft(it.id, null); renderInboxRightWorkspace(it); } }, "Revert") : null,
+              h("button", { type: "button", class: "btn sm", disabled: inkState.artSaving || !isDirty, onclick: () => submitDocEdit(it, "save", "") }, inkState.artSaving ? "Saving…" : "Save"),
+              open ? h("button", { type: "button", class: "btn sm disc", disabled: inkState.artSaving, onclick: () => submitDocEdit(it, "discuss", drafts.get(it.id) || "") }, "Discuss Diff") : null,
+              open ? h("button", { type: "button", class: "btn sm pri", disabled: inkState.artSaving, onclick: () => submitDocEdit(it, "answer", drafts.get(it.id) || "") }, "Save & Send Diff to Mission") : null))
+        : null;
+
+      artPane = h("div", { class: "ink-art-pane" },
+        artTools,
+        ownerBar,
+        h("div", { class: "ink-art-stage" }, stageEl),
+        editBar);
+    }
+
+    // Right decision / thread pane
+    const failed = it.status === "delivery_failed";
+    const maybe = failed && it.delivery && it.delivery.error === MAYBE_DELIVERED;
+    const closed = it.status === "answered" || it.status === "closed";
+    const busy = pending.has(it.id) || it.status === "sending" || closed;
+
+    if (!drafts.has(it.id)) drafts.set(it.id, failed && it.answer ? str(it.answer.text) : "");
+    const ta = h("textarea", {
+      "aria-label": "Message or decision",
+      placeholder: closed ? "This escalation is already " + it.status : "Write a note, ask a follow-up, or pick/send your decision…",
+      disabled: busy,
+    });
+    ta.value = drafts.get(it.id);
+
+    const optCtrl = renderOptionControls(it, ta, busy);
+    ta.addEventListener("input", () => { setDraft(it.id, ta.value); optCtrl.mark(); });
+    ta.addEventListener("keydown", (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !busy) {
+        e.preventDefault();
+        if (maybe && !confirm(MAYBE_CONFIRM)) return;
+        answer(it.id, ta.value);
+      }
+    });
+
+    const cl = (inkState.artMeta && inkState.artMeta.checklist) || it.checklist;
+    const allCheckedBanner = (open && cl && cl.total > 0 && cl.done === cl.total)
+      ? h("div", { class: "gr-banner ok", style: "padding:8px 10px;font-size:12px" },
+          h("span", {}, `All ${cl.total}/${cl.total} checklist items verified`),
+          h("button", {
+            type: "button", class: "btn sm pri", style: "margin-left:auto", disabled: busy,
+            onclick: () => answer(it.id, ta.value.trim() || `Approved — all ${cl.total}/${cl.total} Owner Page checks verified.`),
+          }, "Approve & Send Checked State"))
+      : null;
+
+    const thread = Array.isArray(it.thread) ? it.thread : [];
+    const threadEl = (thread.length || it.discussing) ? h("div", { class: "thread", "aria-label": "Discussion thread" },
+      ...thread.map((tm) => h("div", { class: "tmsg " + (tm.role === "user" ? "user" : "agent") },
+        h("div", { class: "th" },
+          h("span", {}, tm.role === "user" ? "You" : "Agent"),
+          tm.at ? h("span", {}, age(tm.at)) : null,
+          Array.isArray(tm.annotations) && tm.annotations.length ? h("span", { class: "chip" }, `${tm.annotations.length} note${tm.annotations.length === 1 ? "" : "s"}`) : null,
+          tm.doc_diff ? h("span", { class: "chip" }, "diff attached") : null,
+          tm.status === "sending" ? h("span", {}, "· sending…") : null),
+        str(tm.text),
+        tm.status === "failed" ? h("div", { class: "terr" }, "Failed: " + str(tm.error || "delivery error")) : null)),
+      it.discussing ? h("div", { class: "thinking" }, h("span", { class: "spin", "aria-hidden": "true" }), "Agent is reviewing and replying…") : null) : null;
+
+    const anns = getDraftAnns(it.id);
+    const annSummary = anns.length ? h("div", { class: "draft-ann-box" },
+      h("div", { class: "draft-ann-head" },
+        h("span", {}, `Draft annotations (${anns.length})`),
+        h("button", { type: "button", class: "btn sm ghost", onclick: () => openReviewModal(it) }, "Manage")),
+      ...anns.slice(0, 4).map((a) => h("div", { class: "draft-ann-item" },
+        h("div", { class: "draft-ann-txt" }, str(a.comment))))) : null;
+
+    const discussBtn = h("button", { type: "button", class: "btn disc", disabled: busy }, anns.length ? `Ask / Discuss (+${anns.length})` : "Ask / Discuss");
+    discussBtn.addEventListener("click", () => discuss(it.id, ta.value));
+    const sendBtn = h("button", { type: "button", class: "btn pri", disabled: busy },
+      pending.has(it.id) ? "Sending…" : (anns.length ? `Finalize (+${anns.length})` : "Finalize decision"));
+    sendBtn.addEventListener("click", () => { if (maybe && !confirm(MAYBE_CONFIRM)) return; answer(it.id, ta.value); });
+    const closeBtn = open ? h("button", { type: "button", class: "btn sm ghost", disabled: busy, onclick: () => closeItemUi(it.id) }, "Close") : null;
+
+    const n = notes.get(it.id);
+    const decPane = h("div", { class: "ink-dec-pane" }, ...[
+      h("p", { class: "q" }, str(it.question)),
+      it.recommendation ? h("div", { class: "rec" }, "Agent suggests: ", h("b", {}, str(it.recommendation))) : null,
+      allCheckedBanner,
+      optCtrl.el,
+      threadEl,
+      annSummary,
+      failed ? h("p", { class: "msg err" }, "Delivery failed: " + str(it.delivery && it.delivery.error || "unknown error")) : null,
+      closed ? h("p", { class: "msg" }, "Status: " + str(it.status) + (it.answer && it.answer.text ? " — “" + str(it.answer.text) + "”" : "")) : null,
+      ta,
+      h("div", { class: "send" }, discussBtn, sendBtn, closeBtn, n ? h("span", { class: "msg" + (n.err ? " err" : "") }, n.text) : null),
+    ].filter(Boolean));
+
+    const bodyEl = h("div", { class: "ink-work-body" + (artPane ? "" : " no-art") }, artPane, decPane);
+    host.replaceChildren(topBar, bodyEl);
+  }
+
+  function renderInboxWorkspace(items) {
+    applyInkShellClasses();
+    renderInboxRail(items);
+    const filtered = filteredInboxItems(items);
+    // Keep selection valid; auto-select first item if none selected
+    if (!inkState.selectedId || !items.some((x) => x.id === inkState.selectedId)) {
+      inkState.selectedId = filtered.length ? filtered[0].id : null;
+    }
+    renderInboxQueue(filtered);
+    const selItem = items.find((x) => x.id === inkState.selectedId) || null;
+    if (selItem && inkState.artLoadedForId !== selItem.id && !inkState.artLoading) {
+      loadInboxArtifact(selItem, "current");
+    } else {
+      renderInboxRightWorkspace(selItem);
+    }
   }
 
   // ---------- Phase 2: Terminal focus/peek, notifications, digest, quick replies ----------
@@ -5915,6 +6838,8 @@ body.modal-open { overflow: hidden; }
         if (item.status === "answered") {
           drafts.delete(id);
           draftAnnotations.delete(id);
+          docEditDrafts.delete(id);
+          saveDraftStore();
           previewCollapsed.delete(id);
           previewTextOpen.delete(id);
           toast(anns.length ? `Answer delivered with ${anns.length} annotation${anns.length === 1 ? "" : "s"}` : "Answer delivered");
@@ -5928,6 +6853,31 @@ body.modal-open { overflow: hidden; }
     if (note) notes.set(id, note); else notes.delete(id);
     render();
   }
+  async function closeItemUi(id) {
+    if (!id || pending.has(id)) return;
+    if (!confirm("Close this escalation item without delivering an answer?")) return;
+    pending.set(id, true); render();
+    try {
+      const r = await api("/api/items/" + encodeURIComponent(id) + "/close", {
+        method: "POST",
+        body: JSON.stringify({ reason: "closed from inbox" }),
+      });
+      if (r.ok && r.body && r.body.item) {
+        replaceItem(r.body.item);
+        drafts.delete(id);
+        draftAnnotations.delete(id);
+        docEditDrafts.delete(id);
+        saveDraftStore();
+        toast("Closed item");
+      } else {
+        toast("Close failed: " + str(r.body && r.body.reason || r.status), "err");
+      }
+    } finally {
+      pending.delete(id);
+      render();
+    }
+  }
+
   function replaceItem(item) {
     if (!state || !Array.isArray(state.items)) return;
     const i = state.items.findIndex((x) => x.id === item.id);
@@ -6760,29 +7710,100 @@ body.modal-open { overflow: hidden; }
   $("lin-m-copy").addEventListener("click", () => { if (linCurrentId) copyText(linCurrentId.toUpperCase(), "Copied " + linCurrentId.toUpperCase()); });
   $("lin-m-launch").addEventListener("click", () => { const k = linCurrentId; closeLinearModal(); openLaunchModal({ ticket: k }); });
 
-  // ---------- command palette (⌘K) & keyboard shortcuts ----------
-  let cmdSel = 0, cmdItems = [];
+  // ---------- Telescope Switcher (⌘K) with Qualifiers & Keyboard Shortcuts ----------
+  let cmdSel = 0, cmdItems = [], cmdSearchTimer = null, cmdRemoteResults = [], cmdSearchSeq = 0;
   function buildCmdItems(q) {
     const ql = q.toLowerCase();
-    const all = [
-      { label: "New mission / epic", sub: "Action", run: () => openLaunchModal() },
-      { label: "Go to Inbox", sub: "View", run: () => { location.hash = "#/inbox"; } },
-      { label: "Go to Missions", sub: "View", run: () => { location.hash = "#/missions"; } },
-      { label: "Go to Linear tickets", sub: "View", run: () => { location.hash = "#/linear"; } },
-      { label: "Go to Health", sub: "View", run: () => { location.hash = "#/health"; } },
-      { label: "Go to Improve", sub: "View", run: () => { location.hash = "#/improve"; } },
-      { label: "Toggle theme (System / Dark / Light)", sub: "Preference", run: () => cycleTheme() },
-      { label: "Refresh factory state", sub: "Action", run: () => { load(); loadDetail(true); loadEpic(true); loadPhase2(); toast("Refreshed"); } },
-    ];
-    for (const e of (state && state.epics) || []) {
-      all.push({ label: (e.ticket || e.id) + " — " + str(e.title), sub: "Epic · " + str(e.repo_slug), run: () => { location.hash = ehref(e.repo_slug, e.id); } });
+    const hasQualifier = /\b(station|repo|status):/i.test(q);
+    const local = [];
+    if (!hasQualifier) {
+      local.push(
+        { label: "New mission / epic", sub: "Action", run: () => openLaunchModal() },
+        { label: "Go to Inbox", sub: "View", run: () => { location.hash = "#/inbox"; } },
+        { label: "Go to Missions", sub: "View", run: () => { location.hash = "#/missions"; } },
+        { label: "Go to Linear tickets", sub: "View", run: () => { location.hash = "#/linear"; } },
+        { label: "Go to Health", sub: "View", run: () => { location.hash = "#/health"; } },
+        { label: "Go to Improve", sub: "View", run: () => { location.hash = "#/improve"; } },
+        { label: "Toggle Distraction-Free Focus Mode (⌘⇧D)", sub: "Workspace", run: () => { location.hash = "#/inbox"; toggleInkFocus(); } },
+        { label: "Toggle Left Triage Rail (⌘/)", sub: "Workspace", run: () => { location.hash = "#/inbox"; toggleInkRail(); } },
+        { label: "Toggle theme (System / Dark / Light)", sub: "Preference", run: () => cycleTheme() },
+        { label: "Refresh factory state", sub: "Action", run: () => { load(); loadDetail(true); loadEpic(true); loadPhase2(); toast("Refreshed"); } },
+      );
+      for (const it of (state && state.items) || []) {
+        const open = isItemOpenForTriage(it);
+        if (!ql && !open) continue;
+        local.push({
+          label: str(it.mission && (it.mission.ticket || it.mission.id) || it.id) + " · " + (STATION[it.station] || str(it.station)),
+          sub: (it.triage_status === "on_hold" ? "On Hold · " : "") + str(it.mission && it.mission.repo_slug || "inbox"),
+          snippet: str(it.question).slice(0, 110),
+          run: () => {
+            location.hash = "#/inbox";
+            if (!open) inkState.triageFilter = "closed";
+            else if (it.triage_status === "on_hold") inkState.triageFilter = "on_hold";
+            else inkState.triageFilter = "active";
+            selectInboxItem(it.id);
+          },
+        });
+      }
+      for (const e of (state && state.epics) || []) {
+        local.push({ label: (e.ticket || e.id) + " — " + str(e.title), sub: "Epic · " + str(e.repo_slug), run: () => { location.hash = ehref(e.repo_slug, e.id); } });
+      }
+      for (const m of (state && state.missions) || []) {
+        local.push({ label: (m.ticket || m.id) + " — " + str(m.title), sub: str(m.stage) + " · " + str(m.repo_slug), run: () => { location.hash = mhref(m); } });
+      }
+      const qKey = linearKeyOf(q);
+      if (qKey) local.unshift({ label: "View Linear ticket " + qKey, sub: "Linear", run: () => openLinearModal(qKey) });
     }
-    for (const m of (state && state.missions) || []) {
-      all.push({ label: (m.ticket || m.id) + " — " + str(m.title), sub: str(m.stage) + " · " + str(m.repo_slug), run: () => { location.hash = mhref(m); } });
+
+    const remoteMapped = (cmdRemoteResults || []).map((r) => {
+      if (r.kind === "item") {
+        return {
+          label: str(r.title) + " · " + (STATION[r.station] || str(r.station || "item")),
+          sub: "Item · " + str(r.repo_slug || "") + (r.triage_status === "on_hold" ? " · On Hold" : ""),
+          snippet: str(r.snippet),
+          run: () => {
+            location.hash = "#/inbox";
+            if (r.triage_status === "on_hold") inkState.triageFilter = "on_hold";
+            else if (r.status === "answered" || r.status === "closed") inkState.triageFilter = "closed";
+            else inkState.triageFilter = "active";
+            selectInboxItem(r.id);
+          },
+        };
+      }
+      if (r.kind === "artifact") {
+        return {
+          label: str(r.title),
+          sub: "Doc · " + str(r.subtitle),
+          snippet: str(r.snippet),
+          run: () => {
+            if (r.ref && r.ref.repo_slug && r.ref.mission_id) {
+              pushNavHistory({ hash: "#/mission/" + encodeURIComponent(r.ref.repo_slug) + "/" + encodeURIComponent(r.ref.mission_id), itemId: null });
+              location.hash = "#/mission/" + encodeURIComponent(r.ref.repo_slug) + "/" + encodeURIComponent(r.ref.mission_id);
+            }
+          },
+        };
+      }
+      return {
+        label: str(r.title) + " — " + str(r.subtitle),
+        sub: "Mission · " + str(r.station || "") + " · " + str(r.repo_slug || ""),
+        snippet: str(r.snippet),
+        run: () => {
+          if (r.ref && r.ref.repo_slug && r.ref.mission_id) {
+            pushNavHistory({ hash: "#/mission/" + encodeURIComponent(r.ref.repo_slug) + "/" + encodeURIComponent(r.ref.mission_id), itemId: null });
+            location.hash = "#/mission/" + encodeURIComponent(r.ref.repo_slug) + "/" + encodeURIComponent(r.ref.mission_id);
+          }
+        },
+      };
+    });
+
+    if (hasQualifier || (ql && remoteMapped.length)) {
+      const seen = new Set(remoteMapped.map((x) => x.label + "|" + x.sub));
+      const extraLocal = local.filter((x) => (x.label + " " + x.sub + " " + (x.snippet || "")).toLowerCase().includes(ql) && !seen.has(x.label + "|" + x.sub));
+      return [...remoteMapped, ...extraLocal].slice(0, 24);
     }
-    const qKey = linearKeyOf(q);
-    if (qKey) all.unshift({ label: "View Linear ticket " + qKey, sub: "Linear", run: () => openLinearModal(qKey) });
-    return ql ? all.filter((x) => (x.label + " " + x.sub).toLowerCase().includes(ql)) : all.slice(0, 14);
+    return ql
+      ? local.filter((x) => (x.label + " " + x.sub + " " + (x.snippet || "")).toLowerCase().includes(ql)).slice(0, 20)
+      : local.slice(0, 16);
   }
   function renderCmdList() {
     cmdItems = buildCmdItems($("cmdk-in").value.trim());
@@ -6790,12 +7811,27 @@ body.modal-open { overflow: hidden; }
     $("cmdk-list").replaceChildren(...(cmdItems.length ? cmdItems.map((it, idx) => h("button", {
       type: "button", class: "cmdk-item" + (idx === cmdSel ? " sel" : ""),
       onclick: () => { $("cmdk-modal").hidden = true; it.run(); },
-    }, h("span", {}, it.label), h("span", { class: "sub" }, it.sub))) : [h("p", { class: "empty", style: "padding:12px" }, "No matching commands or missions.")]));
+    },
+      h("div", { class: "ink-cmdk-left" },
+        h("span", {}, it.label),
+        it.snippet ? h("span", { class: "ink-cmdk-snip" }, it.snippet) : null),
+      h("span", { class: "sub" }, it.sub))) : [h("p", { class: "empty", style: "padding:12px" }, "No matching commands, items, missions, or docs.")]));
   }
-  function openCmdK() { $("cmdk-modal").hidden = false; $("cmdk-in").value = ""; cmdSel = 0; renderCmdList(); setTimeout(() => $("cmdk-in").focus(), 10); }
+  function scheduleCmdSearch(q) {
+    if (cmdSearchTimer) clearTimeout(cmdSearchTimer);
+    if (!q.trim()) { cmdRemoteResults = []; renderCmdList(); return; }
+    const seq = ++cmdSearchSeq;
+    cmdSearchTimer = setTimeout(async () => {
+      const r = await api("/api/search?q=" + encodeURIComponent(q.trim()));
+      if (seq !== cmdSearchSeq) return;
+      cmdRemoteResults = (r.ok && r.body && Array.isArray(r.body.results)) ? r.body.results : [];
+      renderCmdList();
+    }, 110);
+  }
+  function openCmdK() { $("cmdk-modal").hidden = false; $("cmdk-in").value = ""; cmdRemoteResults = []; cmdSel = 0; renderCmdList(); setTimeout(() => $("cmdk-in").focus(), 10); }
   $("cmdk-btn").addEventListener("click", openCmdK);
   $("cmdk-modal").addEventListener("click", (e) => { if (e.target === $("cmdk-modal")) $("cmdk-modal").hidden = true; });
-  $("cmdk-in").addEventListener("input", () => { cmdSel = 0; renderCmdList(); });
+  $("cmdk-in").addEventListener("input", () => { cmdSel = 0; renderCmdList(); scheduleCmdSearch($("cmdk-in").value); });
   $("cmdk-in").addEventListener("keydown", (e) => {
     if (e.key === "ArrowDown") { e.preventDefault(); cmdSel = Math.min(cmdItems.length - 1, cmdSel + 1); renderCmdList(); }
     else if (e.key === "ArrowUp") { e.preventDefault(); cmdSel = Math.max(0, cmdSel - 1); renderCmdList(); }
@@ -6875,7 +7911,25 @@ body.modal-open { overflow: hidden; }
 
   let gMode = false;
   document.addEventListener("keydown", (e) => {
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openCmdK(); return; }
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && e.key.toLowerCase() === "k") { e.preventDefault(); openCmdK(); return; }
+    if (mod && e.key === "/" && route().view === "inbox") { e.preventDefault(); toggleInkRail(); return; }
+    if (mod && e.shiftKey && e.key.toLowerCase() === "d" && route().view === "inbox") { e.preventDefault(); toggleInkFocus(); return; }
+    if (mod && e.key === "[" && !e.shiftKey) { e.preventDefault(); stepNavHistory(-1); return; }
+    if (mod && e.key === "]" && !e.shiftKey) { e.preventDefault(); stepNavHistory(1); return; }
+    // Direct-Edit shortcuts on editable Markdown docs in Inbox workspace: Cmd+E (Edit), Cmd+P (Split), Cmd+J (Diff)
+    if (mod && !e.shiftKey && route().view === "inbox" && inkState.artMeta && inkState.artMeta.editable && inkState.artVersion === "current") {
+      const k = e.key.toLowerCase();
+      const selIt = (state && Array.isArray(state.items)) ? state.items.find((x) => x.id === inkState.selectedId) : null;
+      if (selIt && (k === "e" || k === "p" || k === "j")) {
+        e.preventDefault();
+        if (k === "e") inkState.artMode = inkState.artMode === "edit" ? "rendered" : "edit";
+        else if (k === "p") inkState.artMode = inkState.artMode === "split" ? "rendered" : "split";
+        else if (k === "j") inkState.artMode = inkState.artMode === "diff" ? "rendered" : "diff";
+        renderInboxRightWorkspace(selIt);
+        return;
+      }
+    }
     if (e.key === "Escape") {
       if (!$("img-lightbox").hidden) { closeImgLightbox(); return; }
       if (!$("review-modal").hidden) { closeReviewModal(); return; }
@@ -6905,17 +7959,18 @@ body.modal-open { overflow: hidden; }
     if (e.key === "n") { e.preventDefault(); openLaunchModal(); return; }
     if (e.key === "[" && route().view === "mission") { e.preventDefault(); actCollapsed = !actCollapsed; render(); return; }
     if ((e.key === "j" || e.key === "k") && route().view === "inbox") {
-      const cards = [...document.querySelectorAll("#wait .card")];
-      if (!cards.length) return;
+      const rows = [...document.querySelectorAll("#wait .ink-row")];
+      if (!rows.length) return;
       e.preventDefault();
-      let idx = cards.findIndex((c) => c.classList.contains("kb-sel"));
-      idx = e.key === "j" ? Math.min(cards.length - 1, idx + 1) : Math.max(0, idx <= 0 ? 0 : idx - 1);
-      cards.forEach((c, i) => c.classList.toggle("kb-sel", i === idx));
-      cards[idx].scrollIntoView({ block: "nearest", behavior: "smooth" });
+      let idx = rows.findIndex((c) => c.classList.contains("sel") || c.classList.contains("kb-sel"));
+      idx = e.key === "j" ? Math.min(rows.length - 1, idx + 1) : Math.max(0, idx <= 0 ? 0 : idx - 1);
+      const nextId = rows[idx].getAttribute("data-item-id");
+      if (nextId) selectInboxItem(nextId);
+      rows[idx].scrollIntoView({ block: "nearest", behavior: "smooth" });
       return;
     }
     if (e.key === "Enter" && route().view === "inbox") {
-      const sel = document.querySelector("#wait .card.kb-sel textarea");
+      const sel = document.querySelector("#ink-work textarea");
       if (sel) { e.preventDefault(); sel.focus(); return; }
     }
     if (e.key === "r") { e.preventDefault(); load(); loadDetail(true); loadEpic(true); loadPhase2(); toast("Refreshed"); return; }

@@ -974,6 +974,56 @@ class FleetStore extends ChangeNotifier {
     ),
   );
 
+  Future<Map<String, dynamic>> toggleItemChecklist(
+    String itemId, {
+    required int lineIndex,
+    required bool checked,
+    required String baseSha256,
+    String? machineId,
+  }) async {
+    final client = _client;
+    if (client == null) {
+      throw const HubApiException(
+        statusCode: 0,
+        error: 'not_connected',
+        message: 'Not connected to Hub',
+      );
+    }
+    final res = await client.toggleItemChecklist(
+      itemId,
+      lineIndex: lineIndex,
+      checked: checked,
+      baseSha256: baseSha256,
+      machineId: machineId,
+    );
+    unawaited(refresh(silent: true));
+    return res;
+  }
+
+  Future<Map<String, dynamic>> updateItemTriage(
+    String itemId, {
+    String? triageStatus,
+    bool? pinned,
+    String? machineId,
+  }) async {
+    final client = _client;
+    if (client == null) {
+      throw const HubApiException(
+        statusCode: 0,
+        error: 'not_connected',
+        message: 'Not connected to Hub',
+      );
+    }
+    final res = await client.updateItemTriage(
+      itemId,
+      triageStatus: triageStatus,
+      pinned: pinned,
+      machineId: machineId,
+    );
+    unawaited(refresh(silent: true));
+    return res;
+  }
+
   Future<ItemDetailMeta> fetchItemDetailMeta(
     String itemId, {
     String version = 'current',

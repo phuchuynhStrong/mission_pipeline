@@ -408,6 +408,65 @@ class HubClient {
     return response.bodyBytes;
   }
 
+  Future<Map<String, dynamic>> toggleItemChecklist(
+    String itemId, {
+    required int lineIndex,
+    required bool checked,
+    required String baseSha256,
+    String? machineId,
+  }) async {
+    final encodedId = Uri.encodeComponent(itemId);
+    return _postJson('/api/items/$encodedId/checklist-toggle', {
+      'line_index': lineIndex,
+      'checked': checked,
+      'base_sha256': baseSha256,
+      if (machineId != null && machineId.isNotEmpty) 'machine_id': machineId,
+    });
+  }
+
+  Future<Map<String, dynamic>> editItemDetail(
+    String itemId, {
+    required String content,
+    required String baseSha256,
+    String? note,
+    String action = 'save',
+    List<DraftAnnotation> annotations = const [],
+    String? machineId,
+  }) async {
+    final encodedId = Uri.encodeComponent(itemId);
+    return _postJson('/api/items/$encodedId/detail-edit', {
+      'content': content,
+      'base_sha256': baseSha256,
+      'action': action,
+      if (note != null && note.trim().isNotEmpty) 'note': note.trim(),
+      if (annotations.isNotEmpty)
+        'annotations': annotations.map((a) => a.toJson()).toList(growable: false),
+      if (machineId != null && machineId.isNotEmpty) 'machine_id': machineId,
+    });
+  }
+
+  Future<Map<String, dynamic>> updateItemTriage(
+    String itemId, {
+    String? triageStatus,
+    bool? pinned,
+    String? machineId,
+  }) async {
+    final encodedId = Uri.encodeComponent(itemId);
+    final payload = <String, dynamic>{
+      'triage_status': ?triageStatus,
+      'pinned': ?pinned,
+      if (machineId != null && machineId.isNotEmpty) 'machine_id': machineId,
+    };
+    final response = await _http
+        .patch(
+          _uri('/api/items/$encodedId/triage'),
+          headers: _authHeaders(jsonBody: true),
+          body: jsonEncode(payload),
+        )
+        .timeout(requestTimeout);
+    return _decodeJsonResponse(response);
+  }
+
   Future<Map<String, dynamic>> answerEscalation(
     String itemId,
     String text, {

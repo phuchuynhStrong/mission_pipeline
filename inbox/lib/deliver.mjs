@@ -61,11 +61,17 @@ export function formatAnnotations(annotations) {
   return `Inline annotations (${blocks.length}):\n` + blocks.join('\n');
 }
 
+export function formatDocDiff(docDiff) {
+  if (typeof docDiff !== 'string' || !docDiff.trim()) return '';
+  return 'Document edits (unified diff):\n```diff\n' + docDiff.trimEnd() + '\n```';
+}
+
 export function bodyText(item) {
   const answer = item.answer?.text ?? '';
   const annBlock = formatAnnotations(item.answer?.annotations);
+  const diffBlock = formatDocDiff(item.answer?.doc_diff);
   if (item.route?.kind === 'worker_reply') {
-    return annBlock ? answer + '\n\n' + annBlock : answer;
+    return [answer, annBlock, diffBlock].filter(Boolean).join('\n\n');
   }
   const m = item.mission || {};
   let out = 'Inbox item: ' + item.id + '\n' +
@@ -74,19 +80,23 @@ export function bodyText(item) {
   if (annBlock) {
     out += '\n\n' + annBlock;
   }
+  if (diffBlock) {
+    out += '\n\n' + diffBlock;
+  }
   const thread = Array.isArray(item.thread) ? item.thread.filter((t) => t && t.text && t.status !== 'failed') : [];
   if (thread.length) {
     out += '\n\nDiscussion thread before final decision:\n' +
       thread.map((t) => {
         const line = '[' + (t.role || 'user') + '] ' + t.text;
         const tAnn = formatAnnotations(t.annotations);
-        return tAnn ? line + '\n' + tAnn : line;
+        const tDiff = formatDocDiff(t.doc_diff);
+        return [line, tAnn, tDiff].filter(Boolean).join('\n');
       }).join('\n');
   }
   return out;
 }
 
-export function discussBody(item, userText, annotations = null) {
+export function discussBody(item, userText, annotations = null, docDiff = null) {
   const m = item.mission || {};
   const lines = [
     'Discuss inbox item: ' + item.id,
@@ -101,12 +111,17 @@ export function discussBody(item, userText, annotations = null) {
       lines.push('[' + (t.role || 'user') + '] ' + t.text);
       const tAnn = formatAnnotations(t.annotations);
       if (tAnn) lines.push(tAnn);
+      const tDiff = formatDocDiff(t.doc_diff);
+      if (tDiff) lines.push(tDiff);
     }
   }
   lines.push('', 'Latest user message: ' + userText);
   const activeAnn = annotations ?? (prior.length ? prior[prior.length - 1]?.annotations : null);
   const annBlock = formatAnnotations(activeAnn);
   if (annBlock) lines.push('', annBlock);
+  const activeDiff = docDiff ?? (prior.length ? prior[prior.length - 1]?.doc_diff : null);
+  const diffBlock = formatDocDiff(activeDiff);
+  if (diffBlock) lines.push('', diffBlock);
   return lines.join('\n');
 }
 
@@ -226,7 +241,7 @@ export async function deliver(item, { run = execFileRunner, from } = {}) {
 }
 
 /** Send a multi-turn discussion follow-up to the coordinator without closing the escalation item. */
-export async function deliverDiscuss(item, userText, { run = execFileRunner, from, annotations = null } = {}) {
+export async function deliverDiscuss(item, userText, { run = execFileRunner, from, annotations = null, doc_diff = null } = {}) {
   const r = item.route || {};
   const runId = r.run_id;
   if (!runId) return { ok: false, message_id: null, error: 'item has no run_id' };
@@ -235,7 +250,7 @@ export async function deliverDiscuss(item, userText, { run = execFileRunner, fro
   try {
     dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'inbox-discuss-'));
     const bodyFile = path.join(dir, 'body.txt');
-    await fsp.writeFile(bodyFile, discussBody(item, userText, annotations), 'utf8');
+    await fsp.writeFile(bodyFile, discussBody(item, userText, annotations, doc_diff), 'utf8');
     const args = ['orchestration', 'send', '--to', 'run:' + runId, '--type', 'question',
       '--subject', 'Discuss ' + label + ' ' + item.station, '--body-file', bodyFile];
     if (typeof from === 'string' && from.trim()) args.push('--from', from.trim());

@@ -505,6 +505,169 @@ class _EscalationReviewScreenState extends State<EscalationReviewScreen> {
     );
   }
 
+  bool _togglingChecklist = false;
+
+  Future<void> _toggleChecklistItem(ChecklistItem entry, bool nextChecked) async {
+    final meta = _meta;
+    final sha = meta?.currentSha256;
+    if (meta == null || sha == null || sha.isEmpty || _togglingChecklist) return;
+    final item = _liveItem;
+    setState(() => _togglingChecklist = true);
+    try {
+      final res = await widget.store.toggleItemChecklist(
+        item.id,
+        lineIndex: entry.lineIndex,
+        checked: nextChecked,
+        baseSha256: sha,
+        machineId: item.machineId,
+      );
+      if (!mounted) return;
+      final nextSha = res['sha256'] is String ? res['sha256'] as String : sha;
+      final nextChecklist = ChecklistSummary.tryParse(res['checklist']);
+      setState(() {
+        _meta = ItemDetailMeta(
+          detailPath: meta.detailPath,
+          filename: meta.filename,
+          kind: meta.kind,
+          contentType: meta.contentType,
+          editable: meta.editable,
+          checklist: nextChecklist ?? meta.checklist,
+          stale: meta.stale,
+          snapshotAvailable: meta.snapshotAvailable,
+          liveExists: meta.liveExists,
+          sentSha256: meta.sentSha256,
+          currentSha256: nextSha,
+          capturedAt: meta.capturedAt,
+          version: meta.version,
+        );
+        if (_content != null) {
+          final lines = _content!.content.split('\n');
+          if (entry.lineIndex >= 0 && entry.lineIndex < lines.length) {
+            lines[entry.lineIndex] = lines[entry.lineIndex].replaceFirst(
+              RegExp(r'\[[ xX]\]'),
+              nextChecked ? '[x]' : '[ ]',
+            );
+            _content = ArtifactContent(
+              content: lines.join('\n'),
+              isHtml: _content!.isHtml,
+              contentType: _content!.contentType,
+              bytes: _content!.bytes,
+              filename: _content!.filename,
+              detailVersion: _content!.detailVersion,
+              stale: _content!.stale,
+              snapshotAvailable: _content!.snapshotAvailable,
+            );
+          }
+        }
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Checklist update failed: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _togglingChecklist = false);
+    }
+  }
+
+  Widget _buildInteractiveChecklist(FleetPalette p) {
+    final cl = _meta?.checklist;
+    if (cl == null || cl.items.isEmpty || _version != 'current') {
+      return const SizedBox.shrink();
+    }
+    final canEdit = _meta?.editable == true &&
+        (_meta?.currentSha256?.isNotEmpty ?? false) &&
+        !_togglingChecklist;
+    return Container(
+      key: const Key('review_interactive_checklist'),
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(FleetTheme.radiusMd),
+        border: Border.all(
+          color: cl.isComplete
+              ? p.signalGreen.withValues(alpha: 0.45)
+              : p.border,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                cl.isComplete
+                    ? Icons.check_circle_rounded
+                    : Icons.checklist_rounded,
+                size: 15,
+                color: cl.isComplete ? p.signalGreen : p.signalViolet,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                'Checklist (${cl.done}/${cl.total})',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: p.textPrimary,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: LinearProgressIndicator(
+                    value: cl.progress,
+                    minHeight: 4,
+                    backgroundColor: p.border,
+                    valueColor: AlwaysStoppedAnimation<Color>(p.signalGreen),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Material(
+            type: MaterialType.transparency,
+            child: Column(
+              children: cl.items
+                  .map(
+                    (entry) => CheckboxListTile(
+                      key: Key('checklist_item_${entry.lineIndex}'),
+                      dense: true,
+                      visualDensity: const VisualDensity(
+                        horizontal: -4,
+                        vertical: -4,
+                      ),
+                      contentPadding: EdgeInsets.only(left: entry.indent * 6.0),
+                      controlAffinity: ListTileControlAffinity.leading,
+                      value: entry.checked,
+                      onChanged: canEdit
+                          ? (val) {
+                              if (val != null) _toggleChecklistItem(entry, val);
+                            }
+                          : null,
+                      title: Text(
+                        entry.text,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: entry.checked ? p.textTertiary : p.textPrimary,
+                          decoration: entry.checked
+                              ? TextDecoration.lineThrough
+                              : null,
+                        ),
+                      ),
+                    ),
+                  )
+                  .toList(growable: false),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildArtifactPane(
     BuildContext context,
     FleetPalette p, {
@@ -636,6 +799,7 @@ class _EscalationReviewScreenState extends State<EscalationReviewScreen> {
       children: [
         _buildStaleBanner(p),
         _buildArtifactToolbar(p),
+        _buildInteractiveChecklist(p),
         Expanded(child: body),
         if (showLineComposer) _buildLineComposerBar(p),
         if (showPinComposer) _buildPinComposerBar(p),

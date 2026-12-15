@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 
 export const STATIONS = ['review', 'greptile', 'implementer_failed', 'escalation', 'validate', 'risk_gate', 'question', 'precheck', 'ui_review', 'qa_confirm',
   'recheck', 'epic_wait']; // scripts/state.py STATIONS, same order
+export const TRIAGE_STATUSES = ['active', 'on_hold'];
 const CLAIMABLE = new Set(['open', 'delivery_failed']);
 const STALE_LOCK_MS = 30_000;
 const STUCK_SENDING_MS = 60_000; // a "sending" item older than this is closable (server stopped mid-send)
@@ -314,6 +315,9 @@ export async function listItems({ status, home } = {}) {
     out.push(item);
   }
   out.sort((a, b) => {
+    const pa = a.pinned === true ? 1 : 0;
+    const pb = b.pinned === true ? 1 : 0;
+    if (pb !== pa) return pb - pa;
     const ta = Date.parse(a.created) || 0;
     const tb = Date.parse(b.created) || 0;
     return tb - ta || String(b.id).localeCompare(String(a.id));
@@ -326,16 +330,20 @@ export async function getItem(id) {
   return readItem(id);
 }
 
-export async function claimAnswer(id, text, { annotations } = {}) {
+export async function claimAnswer(id, text, { annotations, doc_diff } = {}) {
   if (!validId(id) || !fs.existsSync(itemPath(id))) return { ok: false, reason: 'not_found' };
   const normAnn = normalizeAnnotations(annotations);
+  const normDiff = typeof doc_diff === 'string' && doc_diff.trim() ? doc_diff : null;
   const res = await withLock(id, async () => {
     const item = await readItem(id);
     if (!item) return { ok: false, reason: 'not_found' };
     if (!CLAIMABLE.has(item.status)) return { ok: false, reason: 'not_claimable' };
     const at = isoNow();
     item.status = 'sending';
-    item.answer = normAnn.length ? { text: String(text), at, annotations: normAnn } : { text: String(text), at };
+    const ans = { text: String(text), at };
+    if (normAnn.length) ans.annotations = normAnn;
+    if (normDiff) ans.doc_diff = normDiff;
+    item.answer = ans;
     item.updated = at;
     await writeAtomic(itemPath(id), item);
     return { ok: true, item };
@@ -368,9 +376,10 @@ export async function recordDelivery(id, { ok, message_id = null, error = null }
 }
 
 /** Append a user follow-up message to an open item's thread without closing the stop. */
-export async function appendDiscuss(id, text, { annotations } = {}) {
+export async function appendDiscuss(id, text, { annotations, doc_diff } = {}) {
   if (!validId(id) || !fs.existsSync(itemPath(id))) return { ok: false, reason: 'not_found' };
   const normAnn = normalizeAnnotations(annotations);
+  const normDiff = typeof doc_diff === 'string' && doc_diff.trim() ? doc_diff : null;
   const res = await withLock(id, async () => {
     const item = await readItem(id);
     if (!item) return { ok: false, reason: 'not_found' };
@@ -378,6 +387,7 @@ export async function appendDiscuss(id, text, { annotations } = {}) {
     const at = isoNow();
     const msg = { id: 'msg-' + crypto.randomBytes(3).toString('hex'), role: 'user', text: String(text), at, status: 'sending', error: null };
     if (normAnn.length) msg.annotations = normAnn;
+    if (normDiff) msg.doc_diff = normDiff;
     if (!Array.isArray(item.thread)) item.thread = [];
     item.thread.push(msg);
     item.discussing = true;
@@ -387,6 +397,31 @@ export async function appendDiscuss(id, text, { annotations } = {}) {
   });
   if (!res.locked) return { ok: false, reason: 'locked' };
   return res.value;
+}
+
+/**
+ * Update optional Inkdrop-style triage metadata (`triage_status`, `pinned`) on an item
+ * without touching its delivery lifecycle `status`.
+ */
+export async function updateItemTriage(id, { triage_status, pinned } = {}) {
+  const hasTriage = triage_status !== undefined;
+  const hasPinned = pinned !== undefined;
+  if (!hasTriage && !hasPinned) {
+    throw Object.assign(new Error('triage_status or pinned is required'), { code: 'BAD_VALUE' });
+  }
+  if (hasTriage && !TRIAGE_STATUSES.includes(triage_status)) {
+    throw Object.assign(new Error('invalid triage_status: ' + triage_status), { code: 'BAD_VALUE' });
+  }
+  if (hasPinned && typeof pinned !== 'boolean') {
+    throw Object.assign(new Error('pinned must be a boolean'), { code: 'BAD_VALUE' });
+  }
+  if (!validId(id) || !fs.existsSync(itemPath(id))) {
+    throw Object.assign(new Error('item not found: ' + id), { code: 'NOT_FOUND' });
+  }
+  return mutate(id, (item) => {
+    if (hasTriage) item.triage_status = triage_status;
+    if (hasPinned) item.pinned = pinned;
+  });
 }
 
 /** Record delivery outcome for a specific user follow-up message in item.thread. */

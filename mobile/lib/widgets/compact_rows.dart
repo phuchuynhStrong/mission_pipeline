@@ -774,6 +774,15 @@ class _CompactEscalationCardState extends State<CompactEscalationCard> {
                         size: 7,
                         glow: item.isClaimable,
                       ),
+                      if (item.pinned) ...[
+                        const SizedBox(width: 4),
+                        Icon(
+                          Icons.push_pin_rounded,
+                          key: Key('pinned_badge_${item.id}'),
+                          size: 13,
+                          color: p.signalAmber,
+                        ),
+                      ],
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
@@ -787,6 +796,36 @@ class _CompactEscalationCardState extends State<CompactEscalationCard> {
                           ),
                         ),
                       ),
+                      if (item.isOnHold) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          key: Key('on_hold_badge_${item.id}'),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 1.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: p.surfaceRaised,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: p.border),
+                          ),
+                          child: Text(
+                            'On Hold',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w600,
+                              color: p.textTertiary,
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (item.hasChecklist) ...[
+                        const SizedBox(width: 6),
+                        _ChecklistProgressPill(
+                          key: Key('checklist_pill_${item.id}'),
+                          checklist: item.checklist!,
+                        ),
+                      ],
                       if (waitAge != null) ...[
                         const SizedBox(width: 8),
                         Text(
@@ -1091,6 +1130,58 @@ class _CardMetaPill extends StatelessWidget {
               fontSize: 10.5,
               fontWeight: FontWeight.w500,
               color: color,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ChecklistProgressPill extends StatelessWidget {
+  const _ChecklistProgressPill({super.key, required this.checklist});
+
+  final ChecklistSummary checklist;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = FleetPalette.of(context);
+    final complete = checklist.isComplete;
+    final fg = complete ? p.signalGreen : p.textSecondary;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: complete
+            ? p.signalGreen.withValues(alpha: 0.14)
+            : p.surfaceRaised,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: complete ? p.signalGreen.withValues(alpha: 0.45) : p.border,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '${checklist.done}/${checklist.total}',
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+              color: fg,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          const SizedBox(width: 5),
+          SizedBox(
+            width: 28,
+            height: 4,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: LinearProgressIndicator(
+                value: checklist.progress,
+                backgroundColor: p.border,
+                valueColor: AlwaysStoppedAnimation<Color>(p.signalGreen),
+              ),
             ),
           ),
         ],

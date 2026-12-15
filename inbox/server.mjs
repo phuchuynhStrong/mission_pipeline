@@ -8,7 +8,15 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
-import { getItem, listItems, claimAnswer, recordDelivery, closeItem, appendDiscuss, recordDiscussDelivery, normalizeAnnotations } from './lib/items.mjs';
+import {
+  getItem, listItems, claimAnswer, recordDelivery, closeItem,
+  appendDiscuss, recordDiscussDelivery, normalizeAnnotations, updateItemTriage,
+} from './lib/items.mjs';
+import {
+  isEditableMarkdownPath, writeFileAtomicUtf8, saveRevisionCopy,
+  computeUnifiedDiff, parseChecklist, toggleChecklistLine, parseOwnerMetadata,
+} from './lib/doc_edit.mjs';
+import { searchWorkspace } from './lib/search.mjs';
 import { deliver, deliverDiscuss, resolveSenderTerminal } from './lib/deliver.mjs';
 import { createDiscussReplyPoller, DEFAULT_DISCUSS_POLL_MS } from './lib/discuss_replies.mjs';
 import { parseGuidedReview, verifyGuidedReviewCoverage } from './lib/guided_review.mjs';
@@ -54,6 +62,7 @@ const STATIC_ASSETS = {
   '/apple-touch-icon.png': { file: 'apple-touch-icon.png', contentType: 'image/png' },
 };
 const MAX_BODY = 64 * 1024;
+const MAX_DOC_EDIT_BODY = 2 * 1024 * 1024;
 const MAX_ACK_BODY = 4 * 1024 * 1024;
 const MAX_SYNC_BODY = 4 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -656,13 +665,24 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
     const imgMime = imageMimeFor(item.detail_path);
     const isHtml = kind === 'html';
     const contentType = imgMime || (isHtml ? 'text/html; charset=utf-8' : 'text/plain; charset=utf-8');
+    const editable = Boolean(live.ok && isEditableMarkdownPath(item.detail_path));
 
     if (wantMeta) {
+      let checklist = null;
+      let owner_meta = null;
+      if (editable && live.ok) {
+        const text = live.data.toString('utf8');
+        checklist = parseChecklist(text);
+        owner_meta = parseOwnerMetadata(text);
+      }
       return sendJson(res, 200, {
         detail_path: item.detail_path,
         filename,
         kind,
         content_type: contentType,
+        editable,
+        checklist,
+        owner_meta,
         stale,
         snapshot_available: snapshotAvailable,
         live_exists: Boolean(live.ok),
@@ -694,6 +714,7 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
       'x-detail-version': wantVersion,
       'x-detail-stale': stale ? '1' : '0',
       'x-detail-snapshot-available': snapshotAvailable ? '1' : '0',
+      'x-detail-editable': editable ? '1' : '0',
       'x-detail-filename': filename,
     };
     if (currentSha) headers['x-detail-current-sha256'] = currentSha;
@@ -703,6 +724,190 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
 
     res.writeHead(200, headers);
     res.end(data);
+  }
+
+  async function handleDetailEdit(id, req, res) {
+    const body = await readBody(req, MAX_DOC_EDIT_BODY);
+    if (typeof body.content !== 'string') return sendJson(res, 400, { error: 'invalid_content' });
+    const baseSha = typeof body.base_sha256 === 'string' ? body.base_sha256.trim() : '';
+    if (!baseSha) return sendJson(res, 400, { error: 'missing_base_sha256' });
+    const action = body.action === undefined ? 'save' : String(body.action);
+    if (!['save', 'answer', 'discuss'].includes(action)) {
+      return sendJson(res, 400, { error: 'invalid_action' });
+    }
+    const item = await getItem(id);
+    if (!item) return sendJson(res, 404, { error: 'not_found' });
+    if (typeof item.detail_path !== 'string' || !item.detail_path) {
+      return sendJson(res, 404, { error: 'no_detail' });
+    }
+    if (!isEditableMarkdownPath(item.detail_path)) {
+      return sendJson(res, 403, { error: 'not_editable' });
+    }
+    const live = await readLiveDetail(item);
+    if (live.error === 'forbidden_path') return sendJson(res, 403, { error: 'forbidden_path' });
+    if (!live.ok) return sendJson(res, live.status || 404, { error: live.error || 'detail_missing' });
+    if (live.sha256 !== baseSha) {
+      return sendJson(res, 409, {
+        error: 'conflict',
+        current_sha256: live.sha256,
+        expected_sha256: baseSha,
+      });
+    }
+
+    const snap = await readSnapshotSafe(item);
+    const baselineText = snap ? snap.data.toString('utf8') : live.data.toString('utf8');
+    const filename = path.basename(item.detail_path);
+    const diff = computeUnifiedDiff(baselineText, body.content, {
+      fromLabel: 'a/' + filename,
+      toLabel: 'b/' + filename,
+    });
+
+    await writeFileAtomicUtf8(live.real, body.content);
+    const revision = await saveRevisionCopy(home, id, body.content);
+    const nextSha = sha256Hex(Buffer.from(body.content, 'utf8'));
+    const checklist = parseChecklist(body.content);
+
+    if (action === 'save') {
+      return sendJson(res, 200, {
+        ok: true,
+        sha256: nextSha,
+        revision: revision.file,
+        rev: revision.rev,
+        diff,
+        checklist,
+      });
+    }
+
+    const annotations = normalizeAnnotations(body.annotations);
+    const rawNote = typeof body.note === 'string' ? body.note.trim() : '';
+    const text = rawNote || `Updated ${filename} (see attached diff)`;
+
+    if (action === 'answer') {
+      const claim = await claimAnswer(id, text, { annotations, doc_diff: diff });
+      if (!claim.ok) {
+        if (claim.reason === 'not_found') return sendJson(res, 404, { error: 'not_found' });
+        return sendJson(res, 409, { reason: 'not_claimable', item: await getItem(id), sha256: nextSha, revision: revision.file, diff });
+      }
+      let result;
+      if (claim.item.route?.kind === 'outside_ask') {
+        const effOpts = await resolveDeliverOpts();
+        if (!effOpts) {
+          result = { ok: false, message_id: null, error: NO_SENDER_ERROR };
+        } else {
+          try {
+            result = await deliver(claim.item, effOpts);
+          } catch (err) {
+            result = { ok: false, message_id: null, error: String(err?.message || err) };
+          }
+        }
+      } else {
+        try {
+          result = await deliver(claim.item, deliverOpts);
+        } catch (err) {
+          result = { ok: false, message_id: null, error: String(err?.message || err) };
+        }
+      }
+      const updatedItem = await recordDelivery(id, result);
+      return sendJson(res, 200, {
+        ok: true,
+        item: updatedItem,
+        sha256: nextSha,
+        revision: revision.file,
+        rev: revision.rev,
+        diff,
+        checklist,
+      });
+    }
+
+    // action === 'discuss'
+    const app = await appendDiscuss(id, text, { annotations, doc_diff: diff });
+    if (!app.ok) {
+      if (app.reason === 'not_found') return sendJson(res, 404, { error: 'not_found' });
+      return sendJson(res, 409, { reason: app.reason, item: app.item || await getItem(id), sha256: nextSha, revision: revision.file, diff });
+    }
+    let result;
+    const effOpts = await resolveDeliverOpts();
+    if (!effOpts) {
+      result = { ok: false, message_id: null, error: NO_SENDER_ERROR };
+    } else {
+      try {
+        result = await deliverDiscuss(app.item, text, { ...effOpts, annotations, doc_diff: diff });
+      } catch (err) {
+        result = { ok: false, message_id: null, error: String(err?.message || err) };
+      }
+    }
+    const updatedItem = await recordDiscussDelivery(id, app.message.id, {
+      ...result,
+      sender_handle: hasSender ? senderHandle.trim() : null,
+    });
+    return sendJson(res, 200, {
+      ok: true,
+      item: updatedItem,
+      message: app.message,
+      sha256: nextSha,
+      revision: revision.file,
+      rev: revision.rev,
+      diff,
+      checklist,
+    });
+  }
+
+  async function handleChecklistToggle(id, req, res) {
+    const body = await readBody(req);
+    const lineIndex = body.line_index;
+    const checked = body.checked;
+    const baseSha = typeof body.base_sha256 === 'string' ? body.base_sha256.trim() : '';
+    if (!Number.isInteger(lineIndex) || lineIndex < 0) return sendJson(res, 400, { error: 'bad_line_index' });
+    if (typeof checked !== 'boolean') return sendJson(res, 400, { error: 'bad_checked' });
+    if (!baseSha) return sendJson(res, 400, { error: 'missing_base_sha256' });
+
+    const item = await getItem(id);
+    if (!item) return sendJson(res, 404, { error: 'not_found' });
+    if (typeof item.detail_path !== 'string' || !item.detail_path) {
+      return sendJson(res, 404, { error: 'no_detail' });
+    }
+    if (!isEditableMarkdownPath(item.detail_path)) {
+      return sendJson(res, 403, { error: 'not_editable' });
+    }
+    const live = await readLiveDetail(item);
+    if (live.error === 'forbidden_path') return sendJson(res, 403, { error: 'forbidden_path' });
+    if (!live.ok) return sendJson(res, live.status || 404, { error: live.error || 'detail_missing' });
+    if (live.sha256 !== baseSha) {
+      return sendJson(res, 409, {
+        error: 'conflict',
+        current_sha256: live.sha256,
+        expected_sha256: baseSha,
+      });
+    }
+
+    const toggled = toggleChecklistLine(live.data.toString('utf8'), lineIndex, checked);
+    if (!toggled.ok) return sendJson(res, 400, { error: toggled.error });
+
+    await writeFileAtomicUtf8(live.real, toggled.content);
+    const nextSha = sha256Hex(Buffer.from(toggled.content, 'utf8'));
+    return sendJson(res, 200, {
+      ok: true,
+      sha256: nextSha,
+      line_index: lineIndex,
+      checked,
+      changed: toggled.changed,
+      checklist: toggled.checklist,
+    });
+  }
+
+  async function handleTriage(id, req, res) {
+    const body = await readBody(req);
+    try {
+      const item = await updateItemTriage(id, {
+        triage_status: body.triage_status,
+        pinned: body.pinned,
+      });
+      return sendJson(res, 200, { item });
+    } catch (err) {
+      if (err?.code === 'NOT_FOUND') return sendJson(res, 404, { error: 'not_found' });
+      if (err?.code === 'BAD_VALUE') return sendJson(res, 400, { error: err.message });
+      throw err;
+    }
   }
 
   async function handleOptionImage(id, url, res) {
@@ -1029,9 +1234,10 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
       }
     }
 
-    // Token: X-Inbox-Token header (or ?t= on GET), plus Authorization: Bearer <device_token> in Hub mode.
+    // Token: X-Inbox-Token header (or ?t= on GET/HEAD), plus Authorization: Bearer <device_token> in Hub mode.
     const headerTok = req.headers['x-inbox-token'];
-    const isDashboardAuth = method === 'POST'
+    const isMutating = method === 'POST' || method === 'PATCH' || method === 'PUT' || method === 'DELETE';
+    const isDashboardAuth = isMutating
       ? tokenEquals(headerTok, token)
       : tokenEquals(headerTok, token) || tokenEquals(url.searchParams.get('t'), token);
     let authedDevice = null;
@@ -2058,7 +2264,22 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
       return d ? sendJson(res, 200, d) : sendJson(res, 404, { error: 'not_found' });
     }
 
-    const m = /^\/api\/items\/([^/]+)\/(answer|close|detail|discuss|option-image|guided-review)$/.exec(p);
+    if (p === '/api/search') {
+      if (method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' });
+      const q = url.searchParams.get('q') || '';
+      const overviewData = isHub
+        ? await hubOverview(home, hubOpts)
+        : await overview({ home, workerList, now });
+      const result = await searchWorkspace({
+        query: q,
+        overviewData,
+        home,
+        allowedMissionRootsFn: allowedMissionRoots,
+      });
+      return sendJson(res, 200, result);
+    }
+
+    const m = /^\/api\/items\/([^/]+)\/(answer|close|detail|detail-edit|checklist-toggle|triage|discuss|option-image|guided-review)$/.exec(p);
     if (m) {
       let id;
       try {
@@ -2112,6 +2333,9 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
       if (method === 'POST' && m[2] === 'answer') return handleAnswer(id, req, res);
       if (method === 'POST' && m[2] === 'discuss') return handleDiscuss(id, req, res);
       if (method === 'POST' && m[2] === 'close') return handleClose(id, req, res);
+      if (method === 'POST' && m[2] === 'detail-edit') return handleDetailEdit(id, req, res);
+      if (method === 'POST' && m[2] === 'checklist-toggle') return handleChecklistToggle(id, req, res);
+      if (method === 'PATCH' && m[2] === 'triage') return handleTriage(id, req, res);
       if (method === 'GET' && m[2] === 'detail') return handleDetail(id, url, res);
       if (method === 'GET' && m[2] === 'option-image') return handleOptionImage(id, url, res);
       if (method === 'GET' && m[2] === 'guided-review') return handleItemGuidedReview(id, url, res);
