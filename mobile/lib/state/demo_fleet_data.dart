@@ -212,12 +212,43 @@ class DemoFleetHub {
           },
           'question': 'Keep legacy X-Inbox-Token active alongside Bearer device tokens during migration?',
           'options': [
-            'Yes — dual-auth with 30d deprecation',
-            'Switch strictly to Bearer now',
-            'Revoke legacy tokens on first pair',
+            {
+              'label': 'Yes — dual-auth with 30d deprecation',
+              'caption': 'Zero downtime for existing bridges while rolling out per-device tokens.',
+            },
+            {
+              'label': 'Switch strictly to Bearer now',
+              'caption': 'Requires immediate re-pairing of all connected Macs.',
+            },
+            {
+              'label': 'Revoke legacy tokens on first pair',
+              'caption': 'Auto-retires static token once a device completes pairing.',
+            },
           ],
           'recommendation': 'Yes — dual-auth with 30d deprecation',
-          'detail_path': '/files/review-418.html',
+          'detail_path': '/files/guided_review.json',
+          'detail_snapshot': {
+            'sha256': 'a1b2c3d4e5f6',
+            'size': 2048,
+            'file': 'esc-review-418.snapshot',
+            'captured_at': minAgo(8),
+          },
+          'thread': [
+            {
+              'id': 'msg-demo-1',
+              'role': 'user',
+              'text': 'Does dual-auth still enforce constant-time comparison on both headers?',
+              'at': minAgo(6),
+              'status': 'sent',
+            },
+            {
+              'id': 'msg-demo-2',
+              'role': 'agent',
+              'text': 'Yes — both X-Inbox-Token and Bearer device hashes go through timingSafeEqual in auth.mjs.',
+              'at': minAgo(5),
+              'status': 'sent',
+            },
+          ],
           'status': 'open',
           'machine_id': 'mac-studio-01',
           'machine_name': 'Mac Studio M3 Ultra',
@@ -825,11 +856,117 @@ class DemoFleetHub {
           headers: jsonHeaders,
         );
       }
-      if (path.endsWith('/detail')) {
+      if (path.endsWith('/guided-review')) {
+        final ver = req.url.queryParameters['version'] ?? 'current';
         return http.Response(
-          '# Review Context\n\nDual-auth preserves backward compatibility for existing bridges while rolling out revocable per-device tokens.',
+          jsonEncode({
+            'version': ver,
+            'diff_found': true,
+            'diff_path': '/files/changes.diff',
+            'review': {
+              'schema': 'guided-review/v1',
+              'title': 'OAuth Device Token Rotation & Dual-Auth Middleware',
+              'summary': 'Adds revocable SHA-256 device tokens while preserving X-Inbox-Token fallback.',
+              'sections': [],
+            },
+            'coverage': {
+              'total_diff_files': 2,
+              'covered_files': ['inbox/lib/auth.mjs', 'inbox/server.mjs'],
+              'uncovered_files': [],
+              'unknown_files': [],
+              'verified': true,
+              'sections': [
+                {
+                  'id': 'sec-auth',
+                  'title': '1. Dual-auth token verification',
+                  'summary': 'Checks Bearer device tokens first, then falls back to legacy X-Inbox-Token.',
+                  'files': [
+                    {
+                      'path': 'inbox/lib/auth.mjs',
+                      'status': 'modified',
+                      'in_diff': true,
+                      'note': 'Uses crypto.timingSafeEqual for both token paths.',
+                      'hunks_data': [
+                        {
+                          'header': '@@ -42,4 +42,8 @@ export function verifyToken(req)',
+                          'lines': [
+                            ' const bearer = parseBearer(req.headers.authorization);',
+                            '+if (bearer && verifyDeviceToken(bearer)) {',
+                            '+  return { ok: true, mode: "paired" };',
+                            '+}',
+                            ' const legacy = req.headers["x-inbox-token"];',
+                            ' return verifyLegacyToken(legacy);',
+                          ],
+                        },
+                      ],
+                    },
+                  ],
+                },
+                {
+                  'id': 'sec-routes',
+                  'title': '2. Rate-limited pair exchange',
+                  'summary': 'Caps pair code exchanges to 10 attempts per 5 minutes per IP.',
+                  'files': [
+                    {
+                      'path': 'inbox/server.mjs',
+                      'status': 'modified',
+                      'in_diff': true,
+                      'note': 'Logs rejected attempts without leaking pair codes.',
+                      'hunks_data': [
+                        {
+                          'header': '@@ -120,3 +120,6 @@ async function handlePairExchange(req, res)',
+                          'lines': [
+                            '+if (!pairLimiter.allow(clientIp(req))) {',
+                            '+  return sendJson(res, 429, { error: "rate_limited" });',
+                            '+}',
+                            ' const body = await readJson(req);',
+                          ],
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+              'uncovered_diffs': [],
+            },
+          }),
           200,
-          headers: {'content-type': 'text/plain; charset=utf-8'},
+          headers: jsonHeaders,
+        );
+      }
+      if (path.endsWith('/detail')) {
+        final wantMeta = req.url.queryParameters['meta'] == '1';
+        final ver = req.url.queryParameters['version'] ?? 'current';
+        if (wantMeta) {
+          return http.Response(
+            jsonEncode({
+              'detail_path': '/files/guided_review.json',
+              'filename': 'guided_review.json',
+              'kind': 'guided_review',
+              'content_type': 'application/json; charset=utf-8',
+              'stale': true,
+              'snapshot_available': true,
+              'live_exists': true,
+              'sent_sha256': 'a1b2c3d4e5f6',
+              'current_sha256': '998877665544',
+              'version': ver,
+            }),
+            200,
+            headers: jsonHeaders,
+          );
+        }
+        return http.Response(
+          ver == 'sent'
+              ? '# Review Context (Sent Snapshot)\n\nOriginal diff before rate-limiter tweak.'
+              : '# Review Context (Current)\n\nDual-auth preserves backward compatibility for existing bridges while rolling out revocable per-device tokens.',
+          200,
+          headers: {
+            'content-type': 'text/plain; charset=utf-8',
+            'x-detail-version': ver,
+            'x-detail-stale': '1',
+            'x-detail-snapshot-available': '1',
+            'x-detail-filename': 'guided_review.json',
+          },
         );
       }
       return http.Response(jsonEncode({'ok': true}), 200, headers: jsonHeaders);
