@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, statSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, statSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -240,6 +240,49 @@ test('detail: inside <home>/files → served; path traversal and outside paths �
   writeFileSync(join(home, 'APP', 'm9.json'), JSON.stringify({ id: 'm9', stage: 'build', stages: { worktree: { status: 'done', path: outsideDir } } }));
   const wt = await newItem({ mission: { repo_slug: 'APP', id: 'm9', ticket: null, title: '' }, detail_path: join(outsideDir, 'secret.txt') });
   assert.equal((await request('GET', '/api/items/' + wt.id + '/detail')).status, 403);
+
+  // A mission precheck path outside ~/orca does not open a root.
+  writeFileSync(join(home, 'APP', 'm10.json'), JSON.stringify({ id: 'm10', stage: 'ready', stages: { precheck: { status: 'done', path: join(outsideDir, 'secret.txt') } } }));
+  const badPre = await newItem({ mission: { repo_slug: 'APP', id: 'm10', ticket: null, title: '' }, detail_path: join(outsideDir, 'secret.txt') });
+  assert.equal((await request('GET', '/api/items/' + badPre.id + '/detail?meta=1')).status, 403);
+});
+
+test('detail: precheck report.html under a-tester/runs and WB_AI_DevCheck/runs → 200', async () => {
+  await start();
+  const fakeHome = mkdtempSync(join(tmpdir(), 'inbox-fake-home-'));
+  const prevHome = process.env.HOME;
+  process.env.HOME = fakeHome;
+  try {
+    const agDir = join(fakeHome, 'orca', 'workspaces', 'a-tester', 'runs', 'ag-15938-eb94', 'results', 'ag-15938-eb94');
+    const wbDir = join(fakeHome, 'orca', 'WB_AI_DevCheck', 'runs', 'wb-15882-abc1');
+    mkdirSync(agDir, { recursive: true });
+    mkdirSync(wbDir, { recursive: true });
+    const agReport = join(agDir, 'report.html');
+    const wbReport = join(wbDir, 'report.html');
+    writeFileSync(agReport, '<h1>Autogate report</h1>');
+    writeFileSync(wbReport, '<h1>DevCheck report</h1>');
+
+    const agItem = await newItem({ detail_path: agReport });
+    const agMeta = await request('GET', '/api/items/' + agItem.id + '/detail?meta=1');
+    assert.equal(agMeta.status, 200);
+    assert.equal(agMeta.json.filename, 'report.html');
+    assert.equal(agMeta.json.kind, 'html');
+    const agHtml = await request('GET', '/api/items/' + agItem.id + '/detail');
+    assert.equal(agHtml.status, 200);
+    assert.equal(agHtml.text, '<h1>Autogate report</h1>');
+
+    const wbItem = await newItem({ detail_path: wbReport });
+    const wbMeta = await request('GET', '/api/items/' + wbItem.id + '/detail?meta=1');
+    assert.equal(wbMeta.status, 200);
+    assert.equal(wbMeta.json.kind, 'html');
+    const wbHtml = await request('GET', '/api/items/' + wbItem.id + '/detail');
+    assert.equal(wbHtml.status, 200);
+    assert.equal(wbHtml.text, '<h1>DevCheck report</h1>');
+  } finally {
+    if (prevHome === undefined) delete process.env.HOME;
+    else process.env.HOME = prevHome;
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
 });
 
 test('HTML detail is sandboxed (opaque origin, no same-origin) and sends no referrer', async () => {

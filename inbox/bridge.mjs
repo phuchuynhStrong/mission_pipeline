@@ -131,21 +131,33 @@ async function realOrNull(p) {
 }
 
 async function allowedMissionRoots(home, slug, mid) {
-  const roots = [path.join(home, 'files'), path.join(os.homedir(), 'brain')];
+  const homedir = os.homedir();
+  const roots = [
+    path.join(home, 'files'),
+    path.join(homedir, 'brain'),
+    path.join(homedir, 'orca', 'workspaces', 'a-tester', 'runs'),
+    path.join(homedir, 'orca', 'WB_AI_DevCheck', 'runs'),
+  ];
   const safe = (s) => typeof s === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(s) && !s.includes('..');
   if (safe(slug) && safe(mid)) {
     try {
       const m = JSON.parse(await fsp.readFile(path.join(home, slug, mid + '.json'), 'utf8'));
       const wt = m?.stages?.worktree?.path;
       const repo = m?.repo;
+      const precheckPath = m?.stages?.precheck?.path;
       if (typeof wt === 'string' && wt) {
         const realWt = await realOrNull(wt);
-        const realWs = await realOrNull(path.join(os.homedir(), 'orca', 'workspaces'));
+        const realWs = await realOrNull(path.join(homedir, 'orca', 'workspaces'));
         if (realWt && realWs && isInside(realWt, realWs) && realWt !== realWs) roots.push(realWt);
       }
       if (typeof repo === 'string' && repo) {
         const realRepo = await realOrNull(repo);
         if (realRepo) roots.push(realRepo);
+      }
+      if (typeof precheckPath === 'string' && precheckPath) {
+        const realPre = await realOrNull(path.dirname(precheckPath));
+        const realOrca = await realOrNull(path.join(homedir, 'orca'));
+        if (realPre && realOrca && isInside(realPre, realOrca) && realPre !== realOrca) roots.push(realPre);
       }
     } catch {
       // no mission file
