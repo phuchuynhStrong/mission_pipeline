@@ -177,13 +177,14 @@ export async function resolveSenderTerminal({ home, run = execFileRunner } = {})
   const liveHandles = new Set(connected.map((t) => t.handle.trim()));
   const baseHome = home || process.env.PIPELINE_HOME || path.join(os.homedir(), '.claude', 'pipeline');
 
-  const inboxTerm = await readJsonQuiet(path.join(baseHome, 'inbox-terminal.json'));
-  if (inboxTerm && typeof inboxTerm.terminal === 'string' && liveHandles.has(inboxTerm.terminal.trim())) {
-    return inboxTerm.terminal.trim();
-  }
-
   const coord = await readJsonQuiet(path.join(baseHome, 'coordinator.json'));
   const coordHandle = coord && typeof coord.terminal === 'string' ? coord.terminal.trim() : '';
+
+  const inboxTerm = await readJsonQuiet(path.join(baseHome, 'inbox-terminal.json'));
+  if (inboxTerm && typeof inboxTerm.terminal === 'string') {
+    const h = inboxTerm.terminal.trim();
+    if (liveHandles.has(h) && h !== coordHandle) return h;
+  }
 
   // Prefer plain shell terminals (no agentIdentity) so we never pick a worker dispatch
   // bound to a different orchestration run (which fails with dispatch_run_mismatch).

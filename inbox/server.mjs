@@ -1845,12 +1845,13 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
         if (!owner) return sendJson(res, 404, { error: 'not_found' });
         return dispatchHubCommand(res, { machine_id: owner.id, type: 'fix_mission', payload: { slug, id: tid, text } });
       }
-      if (!hasSender) return sendJson(res, 409, { error: NO_SENDER_ERROR });
+      const effOpts = await resolveDeliverOpts();
+      if (!effOpts) return sendJson(res, 409, { error: NO_SENDER_ERROR });
       const result = await sendOutsideAsk({
         home,
         subject: `Fix mission ${tid}`,
         body: `Request fix for mission ${slug}/${tid}\n\nFeedback:\n${text}`,
-        ...deliverOpts,
+        ...effOpts,
       });
       if (!result.ok) return sendJson(res, 502, { ok: false, error: result.error });
       return sendJson(res, 200, { ok: true, message_id: result.message_id });
@@ -1874,7 +1875,8 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
         if (!owner) return sendJson(res, 404, { error: 'not_found' });
         return dispatchHubCommand(res, { machine_id: owner.id, type: 'message_mission', payload: { slug, id: tid, text, mode } });
       }
-      if (!hasSender) return sendJson(res, 409, { error: NO_SENDER_ERROR });
+      const effOpts = await resolveDeliverOpts();
+      if (!effOpts) return sendJson(res, 409, { error: NO_SENDER_ERROR });
       const app = await appendMissionMessage(slug, tid, text, { home, mode });
       if (!app.ok) {
         return sendJson(res, app.reason === 'not_found' ? 404 : 409, { ok: false, error: app.reason });
@@ -1883,14 +1885,14 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
         home,
         subject: mode === 'instruct' ? `Message mission ${tid}` : `Discuss mission ${tid}`,
         body: missionMessageBody(slug, tid, text, { mode, thread: app.mission.thread }),
-        ...deliverOpts,
+        ...effOpts,
       });
       const updated = await recordMissionMessageDelivery(slug, tid, app.message.id, {
         home,
         ok: result.ok,
         message_id: result.message_id || null,
         error: result.error || null,
-        sender_handle: hasSender ? senderHandle.trim() : null,
+        sender_handle: effOpts.from || (hasSender ? senderHandle.trim() : null),
       });
       scheduleChange();
       if (!result.ok) return sendJson(res, 502, { ok: false, error: result.error, thread: updated?.thread || [], discussing: Boolean(updated?.discussing) });
@@ -1918,7 +1920,8 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
         if (!owner) return sendJson(res, 404, { error: 'not_found' });
         return dispatchHubCommand(res, { machine_id: owner.id, type: 'mission_action', payload: { slug, id: tid, action, method: methodName, reason } });
       }
-      if (!hasSender) return sendJson(res, 409, { error: NO_SENDER_ERROR });
+      const effOpts = await resolveDeliverOpts();
+      if (!effOpts) return sendJson(res, 409, { error: NO_SENDER_ERROR });
       let subject = '';
       let bodyText = '';
       if (action === 'merge') {
@@ -1935,7 +1938,7 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
         home,
         subject,
         body: bodyText,
-        ...deliverOpts,
+        ...effOpts,
       });
       if (!result.ok) return sendJson(res, 502, { ok: false, error: result.error });
       return sendJson(res, 200, { ok: true, message_id: result.message_id, action, method: action === 'merge' ? methodName : undefined });
