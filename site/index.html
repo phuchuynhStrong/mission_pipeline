@@ -1,0 +1,2232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#07090f">
+<title>Factory — Autonomous Software Engineering Pipeline</title>
+<meta name="description" content="One mission in. Reviewed PR out. Autonomous software engineering factory powered by Claude Code and Orca orchestration.">
+<link rel="canonical" href="https://missionpipeline.space/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Factory">
+<meta property="og:title" content="Factory — Autonomous Software Engineering Pipeline">
+<meta property="og:description" content="Ship software on an autonomous assembly line. 7 disciplined stations, 18 specialist roles, zero-poll coordinator, and Multi-Mac Fleet Hub.">
+<meta property="og:url" content="https://missionpipeline.space/">
+<meta property="og:image" content="https://missionpipeline.space/icon-512.png">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="Factory — Autonomous Software Engineering Pipeline">
+<meta name="twitter:description" content="One mission in. Reviewed PR out. Autonomous software engineering factory powered by Claude Code and Orca orchestration.">
+<meta name="twitter:image" content="https://missionpipeline.space/icon-512.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #07090f;
+  --bg-2: #0b0f19;
+  --surface: rgba(15, 20, 33, 0.72);
+  --surface-solid: #0f1421;
+  --surface-hi: rgba(23, 30, 49, 0.86);
+  --border: rgba(255, 255, 255, 0.08);
+  --border-hi: rgba(255, 255, 255, 0.16);
+  --border-accent: rgba(99, 102, 241, 0.42);
+  --text: #f1f5f9;
+  --text-sec: #94a3b8;
+  --text-dim: #64748b;
+  --accent: #6366f1;
+  --accent-hi: #818cf8;
+  --accent-deep: #4338ca;
+  --accent-glow: rgba(99, 102, 241, 0.24);
+  --ok: #34d399;
+  --ok-dim: rgba(52, 211, 153, 0.14);
+  --warn: #fbbf24;
+  --warn-dim: rgba(251, 191, 36, 0.14);
+  --err: #f87171;
+  --err-dim: rgba(248, 113, 113, 0.14);
+  --violet: #a78bfa;
+  --cyan: #38bdf8;
+  --font-display: "Space Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-xl: 28px;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html {
+  scroll-behavior: smooth;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  margin: 0;
+  overflow-x: hidden;
+  background: var(--bg);
+  line-height: 1.6;
+}
+
+/* Ambient backdrop & architectural grid */
+.bg-canvas {
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 80% 55% at 50% -10%, rgba(99, 102, 241, 0.22), transparent 65%),
+    radial-gradient(ellipse 45% 40% at 85% 20%, rgba(167, 139, 250, 0.10), transparent 60%),
+    radial-gradient(ellipse 45% 40% at 15% 65%, rgba(56, 189, 248, 0.08), transparent 60%),
+    var(--bg);
+}
+
+.bg-grid {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-size: 64px 64px;
+  mask-image: radial-gradient(ellipse 85% 70% at 50% 25%, #000 30%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 85% 70% at 50% 25%, #000 30%, transparent 100%);
+}
+
+a { color: inherit; text-decoration: none; }
+button { font-family: inherit; cursor: pointer; }
+
+.container {
+  width: 100%;
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+
+/* Navbar */
+.nav-wrap {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  padding: 16px 24px 0;
+}
+
+.nav {
+  max-width: 1180px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 10px 14px 10px 16px;
+  border-radius: 16px;
+  background: rgba(11, 15, 25, 0.72);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  border: 1px solid var(--border);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 17px;
+  letter-spacing: -0.02em;
+}
+
+.brand-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  box-shadow: 0 4px 14px rgba(99, 102, 241, 0.45);
+  flex-shrink: 0;
+}
+
+.version-pill {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--accent-hi);
+  background: rgba(99, 102, 241, 0.14);
+  border: 1px solid rgba(99, 102, 241, 0.3);
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.nav-links {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nav-links a {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text-sec);
+  padding: 7px 12px;
+  border-radius: 9px;
+  transition: color 0.2s, background 0.2s;
+}
+
+.nav-links a:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.nav-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  padding: 10px 18px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  transition: all 0.22s var(--ease);
+  white-space: nowrap;
+}
+
+.btn-primary {
+  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-deep) 100%);
+  color: #fff;
+  box-shadow: 0 1px 0 inset rgba(255, 255, 255, 0.22), 0 8px 24px rgba(99, 102, 241, 0.38);
+}
+
+.btn-primary:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 1px 0 inset rgba(255, 255, 255, 0.3), 0 12px 30px rgba(99, 102, 241, 0.52);
+  filter: brightness(1.06);
+}
+
+.btn-ghost {
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  border-color: var(--border-hi);
+}
+
+.btn-ghost:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.26);
+  transform: translateY(-1px);
+}
+
+.btn-sm {
+  padding: 7px 13px;
+  font-size: 13px;
+  border-radius: 9px;
+}
+
+/* Hero Section */
+.hero {
+  padding: 84px 0 64px;
+  position: relative;
+}
+
+.hero-center {
+  text-align: center;
+  max-width: 820px;
+  margin: 0 auto;
+}
+
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 14px 6px 10px;
+  border-radius: 999px;
+  background: rgba(15, 20, 33, 0.85);
+  border: 1px solid var(--border-hi);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-sec);
+  margin-bottom: 26px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
+}
+
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ok);
+  box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.7);
+  animation: pulse-ring 2.2s infinite;
+}
+
+@keyframes pulse-ring {
+  0% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.65); }
+  70% { box-shadow: 0 0 0 8px rgba(52, 211, 153, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); }
+}
+
+.hero h1 {
+  font-family: var(--font-display);
+  font-size: clamp(42px, 6.4vw, 74px);
+  font-weight: 700;
+  line-height: 1.04;
+  letter-spacing: -0.035em;
+  margin: 0 0 22px;
+  color: var(--text);
+}
+
+.gradient-text {
+  background: linear-gradient(110deg, #a5b4fc 0%, #6366f1 38%, #c084fc 72%, #38bdf8 100%);
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmer 7s linear infinite;
+}
+
+@keyframes shimmer {
+  0% { background-position: 0% center; }
+  100% { background-position: 200% center; }
+}
+
+.hero-sub {
+  font-size: clamp(16px, 2vw, 19px);
+  color: var(--text-sec);
+  max-width: 650px;
+  margin: 0 auto 34px;
+  line-height: 1.65;
+}
+
+.hero-cta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.install-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px 10px 16px;
+  border-radius: 11px;
+  background: rgba(15, 20, 33, 0.9);
+  border: 1px solid var(--border-hi);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.2s, background 0.2s, transform 0.2s;
+}
+
+.install-pill:hover {
+  border-color: var(--accent-hi);
+  background: rgba(23, 30, 49, 0.95);
+  transform: translateY(-1px);
+}
+
+.install-pill .prompt { color: var(--accent-hi); user-select: none; }
+.install-pill .copy-badge {
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-sec);
+  background: rgba(255, 255, 255, 0.06);
+  padding: 4px 9px;
+  border-radius: 6px;
+  transition: all 0.2s;
+}
+.install-pill.copied .copy-badge {
+  color: var(--ok);
+  background: var(--ok-dim);
+}
+
+.hero-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 18px;
+  font-size: 12.5px;
+  color: var(--text-dim);
+  margin-bottom: 54px;
+}
+
+.hero-meta span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Interactive Mission Control Stage */
+.stage-frame {
+  position: relative;
+  border-radius: var(--radius-xl);
+  padding: 1px;
+  background: linear-gradient(180deg, rgba(129, 140, 248, 0.42) 0%, rgba(255, 255, 255, 0.08) 45%, rgba(255, 255, 255, 0.04) 100%);
+  box-shadow:
+    0 40px 100px rgba(0, 0, 0, 0.65),
+    0 0 80px rgba(99, 102, 241, 0.16);
+}
+
+.stage-inner {
+  background: #0b0f1a;
+  border-radius: calc(var(--radius-xl) - 1px);
+  overflow: hidden;
+}
+
+.stage-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 18px;
+  background: rgba(255, 255, 255, 0.025);
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.window-dots {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.window-dots span {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.14);
+}
+.window-dots span:nth-child(1) { background: #ef4444; opacity: 0.78; }
+.window-dots span:nth-child(2) { background: #f59e0b; opacity: 0.78; }
+.window-dots span:nth-child(3) { background: #10b981; opacity: 0.78; }
+
+.stage-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-sec);
+}
+
+.stage-title strong { color: var(--text); font-weight: 600; }
+
+.stage-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hi);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-sec);
+  transition: all 0.2s;
+}
+
+.chip-btn:hover {
+  color: var(--text);
+  border-color: var(--accent-hi);
+  background: rgba(99, 102, 241, 0.14);
+}
+
+.chip-btn.warn-btn:hover {
+  border-color: var(--warn);
+  color: var(--warn);
+  background: var(--warn-dim);
+}
+
+.stage-body {
+  display: grid;
+  grid-template-columns: 1.55fr 1fr;
+  min-height: 370px;
+}
+
+.stage-main {
+  padding: 24px;
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.mission-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.mission-id {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--accent-hi);
+  margin-bottom: 4px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mission-name {
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  margin: 0;
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--ok-dim);
+  color: var(--ok);
+  border: 1px solid rgba(52, 211, 153, 0.28);
+}
+
+.status-pill.paused {
+  background: var(--warn-dim);
+  color: var(--warn);
+  border-color: rgba(251, 191, 36, 0.35);
+}
+
+/* Conveyor Rail in Hero */
+.rail {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 8px;
+  position: relative;
+}
+
+.rail-step {
+  position: relative;
+  padding: 11px 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--border);
+  text-align: center;
+  cursor: pointer;
+  transition: all 0.25s var(--ease);
+}
+
+.rail-step:hover {
+  border-color: var(--border-hi);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.rail-step .step-num {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-dim);
+  margin-bottom: 3px;
+}
+
+.rail-step .step-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-sec);
+  text-transform: capitalize;
+}
+
+.rail-step .step-bar {
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  margin-top: 9px;
+  overflow: hidden;
+}
+
+.rail-step .step-bar-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: var(--ok);
+  transition: width 0.5s var(--ease), background 0.3s;
+}
+
+.rail-step.done {
+  border-color: rgba(52, 211, 153, 0.24);
+  background: rgba(52, 211, 153, 0.05);
+}
+.rail-step.done .step-name { color: var(--text); }
+.rail-step.done .step-bar-fill { width: 100%; background: var(--ok); }
+
+.rail-step.active {
+  border-color: var(--accent-hi);
+  background: rgba(99, 102, 241, 0.14);
+  box-shadow: 0 0 24px rgba(99, 102, 241, 0.22);
+}
+.rail-step.active .step-num { color: var(--accent-hi); }
+.rail-step.active .step-name { color: #fff; }
+.rail-step.active .step-bar-fill {
+  width: 68%;
+  background: linear-gradient(90deg, var(--accent), var(--cyan));
+  animation: progress-pulse 1.6s ease-in-out infinite;
+}
+
+.rail-step.blocked {
+  border-color: var(--warn);
+  background: var(--warn-dim);
+  box-shadow: 0 0 24px rgba(251, 191, 36, 0.18);
+}
+.rail-step.blocked .step-name { color: var(--warn); }
+.rail-step.blocked .step-bar-fill { width: 55%; background: var(--warn); }
+
+@keyframes progress-pulse {
+  0%, 100% { opacity: 0.75; }
+  50% { opacity: 1; }
+}
+
+/* Agent Lanes */
+.lanes-box {
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+
+.lanes-title {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-dim);
+  margin-bottom: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.lane-row {
+  display: grid;
+  grid-template-columns: 108px 1fr 56px;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 9px;
+  font-size: 12px;
+}
+.lane-row:last-child { margin-bottom: 0; }
+
+.lane-label {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-sec);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.lane-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.lane-track {
+  height: 18px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03);
+  position: relative;
+  overflow: hidden;
+}
+
+.lane-span {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  border-radius: 4px;
+  transition: all 0.55s var(--ease);
+}
+
+.lane-time {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-dim);
+  text-align: right;
+}
+
+/* Stage Right Panel (Live Telemetry / Escalation) */
+.stage-side {
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  background: rgba(7, 9, 15, 0.45);
+}
+
+.side-label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-dim);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.telemetry-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  flex: 1;
+}
+
+.event-item {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.028);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+  line-height: 1.45;
+  animation: fade-slide 0.35s var(--ease);
+}
+
+@keyframes fade-slide {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.event-item .ev-meta {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-dim);
+  margin-bottom: 3px;
+}
+
+.event-item .ev-role { color: var(--accent-hi); font-weight: 600; }
+
+.escalation-card {
+  display: none;
+  padding: 14px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(251, 191, 36, 0.12), rgba(251, 191, 36, 0.04));
+  border: 1px solid rgba(251, 191, 36, 0.4);
+  animation: fade-slide 0.3s var(--ease);
+}
+
+.escalation-card.visible { display: block; }
+
+.escalation-badge {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--warn);
+  letter-spacing: 0.06em;
+  margin-bottom: 6px;
+}
+
+.escalation-card p {
+  margin: 0 0 12px;
+  font-size: 12.5px;
+  color: var(--text);
+  line-height: 1.5;
+}
+
+.escalation-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.escalation-actions button {
+  flex: 1;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  transition: all 0.2s;
+}
+
+.btn-approve {
+  background: var(--ok);
+  color: #052e1e;
+}
+.btn-approve:hover { filter: brightness(1.08); }
+
+.btn-revise {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  border-color: var(--border-hi) !important;
+}
+.btn-revise:hover { background: rgba(255, 255, 255, 0.11); }
+
+/* Metrics Strip */
+.metrics-strip {
+  padding: 28px 0 40px;
+}
+
+.metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 14px;
+}
+
+.metric-card {
+  padding: 20px 22px;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(12px);
+}
+
+.metric-val {
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  color: var(--text);
+  line-height: 1.1;
+  margin-bottom: 5px;
+}
+
+.metric-val span { color: var(--accent-hi); }
+
+.metric-lbl {
+  font-size: 13px;
+  color: var(--text-sec);
+}
+
+/* Section Headers */
+section.block {
+  padding: 96px 0 32px;
+}
+
+.section-head {
+  max-width: 680px;
+  margin-bottom: 44px;
+}
+
+.section-kicker {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--accent-hi);
+  margin-bottom: 12px;
+}
+
+.section-head h2 {
+  font-family: var(--font-display);
+  font-size: clamp(30px, 4.2vw, 44px);
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  margin: 0 0 14px;
+}
+
+.section-head p {
+  font-size: 16.5px;
+  color: var(--text-sec);
+  margin: 0;
+}
+
+/* Interactive 7-Station Explorer */
+.station-tabs {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 10px;
+  margin-bottom: 20px;
+}
+
+.station-tab {
+  position: relative;
+  padding: 15px 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-sec);
+  text-align: left;
+  transition: all 0.25s var(--ease);
+}
+
+.station-tab:hover {
+  border-color: var(--border-hi);
+  color: var(--text);
+  transform: translateY(-2px);
+}
+
+.station-tab.selected {
+  background: linear-gradient(160deg, rgba(99, 102, 241, 0.22), rgba(15, 20, 33, 0.92));
+  border-color: var(--accent-hi);
+  color: #fff;
+  box-shadow: 0 12px 30px rgba(99, 102, 241, 0.2);
+}
+
+.station-tab .st-idx {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--accent-hi);
+  margin-bottom: 6px;
+  display: block;
+}
+
+.station-tab .st-title {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 700;
+  display: block;
+}
+
+.station-detail {
+  border-radius: var(--radius-lg);
+  background: linear-gradient(180deg, rgba(19, 25, 42, 0.85), rgba(11, 15, 25, 0.92));
+  border: 1px solid var(--border-hi);
+  padding: 32px;
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 32px;
+  align-items: center;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.42);
+}
+
+.st-detail-title {
+  font-family: var(--font-display);
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  margin: 0 0 12px;
+}
+
+.st-detail-desc {
+  font-size: 15.5px;
+  color: var(--text-sec);
+  margin: 0 0 22px;
+  line-height: 1.68;
+}
+
+.pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.meta-pill {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  padding: 5px 11px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid var(--border);
+  color: var(--text-sec);
+}
+
+.meta-pill strong { color: var(--text); font-weight: 600; }
+
+.station-spec-card {
+  background: rgba(7, 9, 15, 0.72);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 20px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.75;
+}
+
+.spec-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+.spec-row:last-child { border-bottom: none; }
+.spec-k { color: var(--text-dim); }
+.spec-v { color: var(--text); text-align: right; }
+.spec-v.ok { color: var(--ok); }
+.spec-v.accent { color: var(--accent-hi); }
+
+/* Bento Grid */
+.bento {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: 18px;
+}
+
+.bento-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 28px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 22px;
+  transition: border-color 0.25s, transform 0.25s var(--ease);
+}
+
+.bento-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(480px circle at var(--mx, 50%) var(--my, 50%), rgba(99, 102, 241, 0.14), transparent 55%);
+  opacity: 0;
+  transition: opacity 0.3s;
+}
+
+.bento-card:hover {
+  border-color: var(--border-hi);
+  transform: translateY(-2px);
+}
+.bento-card:hover::before { opacity: 1; }
+
+.span-7 { grid-column: span 7; }
+.span-5 { grid-column: span 5; }
+.span-6 { grid-column: span 6; }
+.span-4 { grid-column: span 4; }
+.span-8 { grid-column: span 8; }
+
+.card-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(99, 102, 241, 0.14);
+  border: 1px solid rgba(99, 102, 241, 0.3);
+  color: var(--accent-hi);
+  margin-bottom: 14px;
+}
+
+.bento-card h3 {
+  font-family: var(--font-display);
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  margin: 0 0 8px;
+}
+
+.bento-card p {
+  font-size: 14.5px;
+  color: var(--text-sec);
+  margin: 0;
+  line-height: 1.62;
+}
+
+/* Mini Visuals Inside Bento Cards */
+.mini-panel {
+  background: rgba(7, 9, 15, 0.72);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 15px;
+}
+
+.wake-timeline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  flex-wrap: wrap;
+}
+
+.wake-node {
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  color: var(--text-sec);
+}
+
+.wake-node.hot {
+  background: rgba(99, 102, 241, 0.18);
+  border-color: var(--accent-hi);
+  color: #fff;
+}
+
+.wake-node.ok {
+  background: var(--ok-dim);
+  border-color: rgba(52, 211, 153, 0.3);
+  color: var(--ok);
+}
+
+.wake-arrow { color: var(--text-dim); }
+
+/* Fleet Nodes */
+.fleet-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.fleet-node {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 13px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.fleet-node-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.node-state {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 999px;
+}
+
+.node-state.online { background: var(--ok-dim); color: var(--ok); }
+.node-state.draining { background: var(--warn-dim); color: var(--warn); }
+
+.artifact-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.artifact-chip {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid var(--border);
+  color: var(--text-sec);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.artifact-chip span { color: var(--accent-hi); }
+
+/* Roles Roster */
+.role-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 22px;
+}
+
+.filter-pill {
+  font-size: 13px;
+  font-weight: 600;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-sec);
+  transition: all 0.2s;
+}
+
+.filter-pill:hover { color: var(--text); border-color: var(--border-hi); }
+.filter-pill.active {
+  background: var(--accent);
+  border-color: var(--accent-hi);
+  color: #fff;
+  box-shadow: 0 6px 20px rgba(99, 102, 241, 0.35);
+}
+
+.roles-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+}
+
+.role-card {
+  padding: 18px 20px;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  transition: all 0.22s var(--ease);
+}
+
+.role-card:hover {
+  border-color: var(--border-accent);
+  transform: translateY(-2px);
+}
+
+.role-card.hidden { display: none; }
+
+.role-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.role-name {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.role-model {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--accent-hi);
+  background: rgba(99, 102, 241, 0.13);
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+.role-desc {
+  font-size: 13.5px;
+  color: var(--text-sec);
+  margin: 0;
+  line-height: 1.55;
+}
+
+/* Quickstart Terminal */
+.terminal-shell {
+  border-radius: var(--radius-lg);
+  background: #0a0e18;
+  border: 1px solid var(--border-hi);
+  overflow: hidden;
+  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.5);
+}
+
+.terminal-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  background: rgba(255, 255, 255, 0.025);
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.term-tab-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.term-tab {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-sec);
+  transition: all 0.2s;
+}
+
+.term-tab:hover { color: var(--text); background: rgba(255, 255, 255, 0.04); }
+.term-tab.active {
+  color: #fff;
+  background: rgba(99, 102, 241, 0.18);
+  border-color: rgba(99, 102, 241, 0.36);
+}
+
+.terminal-code {
+  padding: 24px;
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  line-height: 1.85;
+  overflow-x: auto;
+  color: #e2e8f0;
+}
+
+.tok-comment { color: #64748b; }
+.tok-cmd { color: #818cf8; font-weight: 600; }
+.tok-flag { color: #38bdf8; }
+.tok-str { color: #34d399; }
+
+/* Final CTA Banner */
+.cta-banner {
+  margin-top: 96px;
+  position: relative;
+  border-radius: var(--radius-xl);
+  padding: 64px 36px;
+  text-align: center;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse 70% 80% at 50% 0%, rgba(99, 102, 241, 0.32), transparent 70%),
+    linear-gradient(180deg, rgba(18, 24, 42, 0.92), rgba(10, 14, 24, 0.96));
+  border: 1px solid rgba(129, 140, 248, 0.3);
+  box-shadow: 0 32px 90px rgba(0, 0, 0, 0.55);
+}
+
+.cta-banner h2 {
+  font-family: var(--font-display);
+  font-size: clamp(32px, 4.8vw, 52px);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.08;
+  margin: 0 0 16px;
+}
+
+.cta-banner p {
+  font-size: 17px;
+  color: var(--text-sec);
+  max-width: 560px;
+  margin: 0 auto 30px;
+}
+
+/* Footer */
+footer {
+  padding: 56px 0 48px;
+  color: var(--text-dim);
+  font-size: 13.5px;
+}
+
+.footer-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+  padding-top: 28px;
+  border-top: 1px solid var(--border);
+}
+
+.footer-links {
+  display: flex;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+.footer-links a:hover { color: var(--text); }
+
+/* Reveal Animations */
+.reveal {
+  opacity: 0;
+  transform: translateY(20px);
+  transition: opacity 0.7s var(--ease), transform 0.7s var(--ease);
+}
+.reveal.in {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal { opacity: 1; transform: none; transition: none; }
+  .gradient-text, .live-dot, .rail-step.active .step-bar-fill { animation: none; }
+}
+
+/* Responsive */
+@media (max-width: 980px) {
+  .stage-body { grid-template-columns: 1fr; }
+  .stage-main { border-right: none; border-bottom: 1px solid var(--border); }
+  .station-tabs { grid-template-columns: repeat(4, 1fr); }
+  .station-detail { grid-template-columns: 1fr; }
+  .metrics-grid { grid-template-columns: repeat(2, 1fr); }
+  .span-7, .span-5, .span-6, .span-4, .span-8 { grid-column: span 12; }
+  .roles-grid { grid-template-columns: repeat(2, 1fr); }
+}
+
+@media (max-width: 680px) {
+  .nav-links { display: none; }
+  .rail { grid-template-columns: repeat(2, 1fr); }
+  .station-tabs { grid-template-columns: repeat(2, 1fr); }
+  .roles-grid { grid-template-columns: 1fr; }
+  .metrics-grid { grid-template-columns: 1fr; }
+  .hero { padding-top: 52px; }
+  .cta-banner { padding: 44px 22px; }
+}
+</style>
+</head>
+<body>
+
+<div class="bg-canvas" aria-hidden="true"></div>
+<div class="bg-grid" aria-hidden="true"></div>
+
+<!-- Navigation -->
+<div class="nav-wrap">
+  <nav class="nav" aria-label="Primary">
+    <a href="#" class="brand">
+      <svg class="brand-icon" viewBox="0 0 512 512" aria-hidden="true">
+        <defs>
+          <linearGradient id="navBrandBg" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#6366f1"/>
+            <stop offset="100%" stop-color="#4338ca"/>
+          </linearGradient>
+        </defs>
+        <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#navBrandBg)"/>
+        <path d="M138 338 L206 196 L268 292 L316 226 L374 338 Z" fill="#ffffff"/>
+      </svg>
+      <span>Factory</span>
+      <span class="version-pill">v0.8.0</span>
+    </a>
+
+    <div class="nav-links">
+      <a href="#pipeline">Pipeline</a>
+      <a href="#architecture">Architecture</a>
+      <a href="#roster">Specialists</a>
+      <a href="#quickstart">Quickstart</a>
+    </div>
+
+    <div class="nav-actions">
+      <a href="#quickstart" class="btn btn-primary btn-sm">Install Plugin</a>
+    </div>
+  </nav>
+</div>
+
+<!-- Hero -->
+<header class="hero">
+  <div class="container">
+    <div class="hero-center">
+      <div class="eyebrow">
+        <span class="live-dot" aria-hidden="true"></span>
+        <span>Claude Code Plugin &middot; Orca Multi-Agent Orchestration</span>
+      </div>
+
+      <h1>
+        Ship software on an<br>
+        <span class="gradient-text">autonomous assembly line.</span>
+      </h1>
+
+      <p class="hero-sub">
+        <strong>Factory</strong> (<code style="font-family:var(--font-mono);font-size:0.9em;color:var(--accent-hi)">mission_pipeline</code>) turns Linear tickets, features, and bugs into reviewed pull requests—running supervised Orca workers through seven disciplined stations with zero polling and crisp human escalation gates.
+      </p>
+
+      <div class="hero-cta-row">
+        <button class="install-pill" id="heroCopyBtn" type="button" title="Copy install command">
+          <span class="prompt">$</span>
+          <span>/plugin install pipeline@mission-pipeline</span>
+          <span class="copy-badge" id="heroCopyLabel">Copy</span>
+        </button>
+        <a href="#pipeline" class="btn btn-primary">Explore the 7 Stations &rarr;</a>
+        <a href="#quickstart" class="btn btn-ghost">CLI Setup</a>
+      </div>
+
+      <div class="hero-meta">
+        <span>&#9679; Zero-poll persistent coordinator</span>
+        <span>&#9679; Isolated Orca git worktrees</span>
+        <span>&#9679; Multi-Mac Fleet Hub</span>
+        <span>&#9679; Declarative ak-render artifacts</span>
+      </div>
+    </div>
+
+    <!-- Interactive Live Mission Control Preview -->
+    <div class="stage-frame reveal in" id="liveStage">
+      <div class="stage-inner">
+        <div class="stage-topbar">
+          <div style="display:flex;align-items:center;gap:14px;">
+            <div class="window-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+            <div class="stage-title">
+              <strong>Factory Mission Control</strong>
+              <span>&middot;</span>
+              <span>~/orca/pipeline-coordinator</span>
+            </div>
+          </div>
+          <div class="stage-controls">
+            <button class="chip-btn" id="btnAutoPlay" type="button">Pause Live</button>
+            <button class="chip-btn" id="btnNextStation" type="button">Advance Station &rarr;</button>
+            <button class="chip-btn warn-btn" id="btnTriggerEsc" type="button">Simulate Escalation</button>
+          </div>
+        </div>
+
+        <div class="stage-body">
+          <div class="stage-main">
+            <div class="mission-header">
+              <div>
+                <div class="mission-id">
+                  <span>LIN-482</span>
+                  <span>&middot;</span>
+                  <span>branch: feat/lin-482-fleet-transfer</span>
+                </div>
+                <h2 class="mission-name">Cross-Mac mission transfer with stale-owner fencing</h2>
+              </div>
+              <div class="status-pill" id="stageStatusPill">
+                <span class="live-dot" style="width:6px;height:6px"></span>
+                <span id="stageStatusText">RUNNING &middot; BUILD</span>
+              </div>
+            </div>
+
+            <!-- 7 Station Conveyor -->
+            <div class="rail" id="heroRail" role="tablist" aria-label="Mission pipeline stages">
+              <button class="rail-step done" data-idx="0" type="button">
+                <div class="step-num">01</div>
+                <div class="step-name">read</div>
+                <div class="step-bar"><div class="step-bar-fill"></div></div>
+              </button>
+              <button class="rail-step done" data-idx="1" type="button">
+                <div class="step-num">02</div>
+                <div class="step-name">validate</div>
+                <div class="step-bar"><div class="step-bar-fill"></div></div>
+              </button>
+              <button class="rail-step done" data-idx="2" type="button">
+                <div class="step-num">03</div>
+                <div class="step-name">spec</div>
+                <div class="step-bar"><div class="step-bar-fill"></div></div>
+              </button>
+              <button class="rail-step done" data-idx="3" type="button">
+                <div class="step-num">04</div>
+                <div class="step-name">plan</div>
+                <div class="step-bar"><div class="step-bar-fill"></div></div>
+              </button>
+              <button class="rail-step done" data-idx="4" type="button">
+                <div class="step-num">05</div>
+                <div class="step-name">tree</div>
+                <div class="step-bar"><div class="step-bar-fill"></div></div>
+              </button>
+              <button class="rail-step active" data-idx="5" type="button">
+                <div class="step-num">06</div>
+                <div class="step-name">build</div>
+                <div class="step-bar"><div class="step-bar-fill"></div></div>
+              </button>
+              <button class="rail-step" data-idx="6" type="button">
+                <div class="step-num">07</div>
+                <div class="step-name">review</div>
+                <div class="step-bar"><div class="step-bar-fill"></div></div>
+              </button>
+            </div>
+
+            <!-- Agent Lanes Timeline -->
+            <div class="lanes-box">
+              <div class="lanes-title">
+                <span>Worker Lanes (state.py lane)</span>
+                <span id="laneElapsed">elapsed 06m 42s</span>
+              </div>
+              <div class="lane-row">
+                <div class="lane-label"><span class="lane-dot" style="background:var(--cyan)"></span>reader</div>
+                <div class="lane-track"><div class="lane-span" style="left:0%;width:14%;background:rgba(56,189,248,0.45);border:1px solid var(--cyan)"></div></div>
+                <div class="lane-time">0m 38s</div>
+              </div>
+              <div class="lane-row">
+                <div class="lane-label"><span class="lane-dot" style="background:var(--violet)"></span>senior</div>
+                <div class="lane-track"><div class="lane-span" style="left:15%;width:26%;background:rgba(167,139,250,0.45);border:1px solid var(--violet)"></div></div>
+                <div class="lane-time">1m 54s</div>
+              </div>
+              <div class="lane-row">
+                <div class="lane-label"><span class="lane-dot" style="background:var(--accent-hi)"></span>planner</div>
+                <div class="lane-track"><div class="lane-span" style="left:42%;width:18%;background:rgba(99,102,241,0.48);border:1px solid var(--accent-hi)"></div></div>
+                <div class="lane-time">1m 12s</div>
+              </div>
+              <div class="lane-row">
+                <div class="lane-label"><span class="lane-dot" style="background:var(--ok)"></span>implementer</div>
+                <div class="lane-track"><div class="lane-span" id="implSpan" style="left:61%;width:31%;background:rgba(52,211,153,0.45);border:1px solid var(--ok)"></div></div>
+                <div class="lane-time" id="implTime">2m 58s</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="stage-side">
+            <div class="side-label">
+              <span>Live Run Mail</span>
+              <span style="color:var(--ok)">0 polling</span>
+            </div>
+
+            <!-- Interactive Escalation Card -->
+            <div class="escalation-card" id="escalationCard">
+              <div class="escalation-badge">&#9888; FACTORY INBOX &middot; NEEDS_USER</div>
+              <p>Reviewer flagged an assumption in <strong>LIN-482</strong>: should stale-owner fencing reject in-flight checkpoints with HTTP 409 or queue a retry?</p>
+              <div class="escalation-actions">
+                <button class="btn-approve" id="btnEscApprove" type="button">Approve 409 + Fence</button>
+                <button class="btn-revise" id="btnEscQueue" type="button">Queue Retry</button>
+              </div>
+            </div>
+
+            <div class="telemetry-feed" id="telemetryFeed">
+              <div class="event-item">
+                <div class="ev-meta"><span class="ev-role">implementer</span><span>just now</span></div>
+                Passing 42/42 unit tests in <code style="font-family:var(--font-mono);font-size:11px;color:var(--ok)">inbox/test/transfer.test.mjs</code>
+              </div>
+              <div class="event-item">
+                <div class="ev-meta"><span class="ev-role">planner</span><span>3m ago</span></div>
+                Compiled <code style="font-family:var(--font-mono);font-size:11px;color:var(--accent-hi)">plan.html</code> via ak-render (4 steps, 0 drift).
+              </div>
+              <div class="event-item">
+                <div class="ev-meta"><span class="ev-role">validator</span><span>5m ago</span></div>
+                Ticket clarity verified &rarr; autonomous spec approved.
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<!-- Key Metrics Strip -->
+<div class="metrics-strip">
+  <div class="container">
+    <div class="metrics-grid reveal">
+      <div class="metric-card">
+        <div class="metric-val">7<span> stations</span></div>
+        <div class="metric-lbl">Deterministic end-to-end delivery from ticket to merge</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-val">18<span> roles</span></div>
+        <div class="metric-lbl">Right-sized Claude models &amp; effort per specialist worker</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-val">0<span> polling</span></div>
+        <div class="metric-lbl">Event-driven coordinator wakes strictly on Run mail</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-val">&infin;<span> Macs</span></div>
+        <div class="metric-lbl">Fleet Hub unifies local coordinators under one dashboard</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 7-Station Interactive Pipeline -->
+<section class="block" id="pipeline">
+  <div class="container">
+    <div class="section-head reveal">
+      <div class="section-kicker">The Assembly Line</div>
+      <h2>Seven disciplined stations. Zero guesswork.</h2>
+      <p>Every mission moves through a transparent state machine. Clear tickets ship autonomously; ambiguous ones pause cleanly with a single Factory Inbox decision.</p>
+    </div>
+
+    <div class="station-tabs reveal" id="stationTabs" role="tablist"></div>
+
+    <div class="station-detail reveal" id="stationDetail" aria-live="polite">
+      <div>
+        <div class="section-kicker" id="sdKicker" style="margin-bottom:8px">STATION 01 &middot; DISCOVERY</div>
+        <h3 class="st-detail-title" id="sdTitle">Read &amp; Context Ingestion</h3>
+        <p class="st-detail-desc" id="sdDesc"></p>
+        <div class="pill-row" id="sdPills"></div>
+      </div>
+      <div class="station-spec-card" id="sdSpec"></div>
+    </div>
+  </div>
+</section>
+
+<!-- Bento Architecture Grid -->
+<section class="block" id="architecture">
+  <div class="container">
+    <div class="section-head reveal">
+      <div class="section-kicker">Factory Architecture</div>
+      <h2>Built for real engineering teams, not toy demos.</h2>
+      <p>From a zero-poll persistent coordinator to multi-machine Fleet Hub transfers and native macOS WorkOS integration—every piece is engineered to run quietly all day.</p>
+    </div>
+
+    <div class="bento">
+      <!-- Card 1: Persistent Coordinator -->
+      <article class="bento-card span-7 reveal">
+        <div>
+          <div class="card-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+          </div>
+          <h3>Zero-Poll Persistent Coordinator</h3>
+          <p>One long-lived session in <code style="font-family:var(--font-mono);font-size:13px;color:var(--text)">~/orca/pipeline-coordinator</code> runs every mission on your Mac. Idle turns cost nothing—Orca injects a notice only when Run mail lands. A LaunchAgent watchdog recovers dead terminals automatically.</p>
+        </div>
+        <div class="mini-panel">
+          <div class="wake-timeline">
+            <span class="wake-node">Idle (0 tokens)</span>
+            <span class="wake-arrow">&rarr;</span>
+            <span class="wake-node hot">Run Mail Arrives</span>
+            <span class="wake-arrow">&rarr;</span>
+            <span class="wake-node">Dispatch Worker</span>
+            <span class="wake-arrow">&rarr;</span>
+            <span class="wake-node ok">Watchdog OK</span>
+          </div>
+        </div>
+      </article>
+
+      <!-- Card 2: Factory Inbox -->
+      <article class="bento-card span-5 reveal">
+        <div>
+          <div class="card-icon" style="color:var(--warn);background:var(--warn-dim);border-color:rgba(251,191,36,0.3)">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+          </div>
+          <h3>Factory Inbox &amp; Human Gates</h3>
+          <p>Every <code style="font-family:var(--font-mono);font-size:12.5px;color:var(--warn)">NEEDS_USER</code> stop, Greptile dispute, or escalation lands in one local web app. Answer directly in the page—your decision routes back through Orca to resume the lane.</p>
+        </div>
+        <div class="mini-panel" style="font-family:var(--font-mono);font-size:12px;color:var(--text-sec)">
+          <div style="display:flex;justify-content:space-between;margin-bottom:6px">
+            <span style="color:var(--warn)">&#9679; 1 open escalation</span>
+            <span>127.0.0.1:47380</span>
+          </div>
+          <div style="color:var(--text)">state.py escalate &rarr; inbox &rarr; orca send</div>
+        </div>
+      </article>
+
+      <!-- Card 3: Multi-Machine Fleet Hub -->
+      <article class="bento-card span-6 reveal">
+        <div>
+          <div class="card-icon" style="color:var(--ok);background:var(--ok-dim);border-color:rgba(52,211,153,0.3)">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+          </div>
+          <h3>Multi-Machine Fleet Hub</h3>
+          <p>Link multiple Macs via <code style="font-family:var(--font-mono);font-size:13px;color:var(--text)">/fleet-bridge</code> to one Dockerized cloud hub. Drain before logoff, transfer active missions across machines with stale-owner fencing, or enable Fleet Queue auto-dispatch.</p>
+        </div>
+        <div class="fleet-list">
+          <div class="fleet-node">
+            <div class="fleet-node-left">
+              <span class="live-dot" style="width:7px;height:7px"></span>
+              <strong>Mac Studio M4 Ultra</strong>
+              <span style="color:var(--text-dim);font-family:var(--font-mono);font-size:11.5px">3 active lanes</span>
+            </div>
+            <span class="node-state online">online</span>
+          </div>
+          <div class="fleet-node">
+            <div class="fleet-node-left">
+              <span class="live-dot" style="width:7px;height:7px"></span>
+              <strong>MacBook Pro 16"</strong>
+              <span style="color:var(--text-dim);font-family:var(--font-mono);font-size:11.5px">1 active lane</span>
+            </div>
+            <span class="node-state online">online</span>
+          </div>
+          <div class="fleet-node">
+            <div class="fleet-node-left">
+              <span style="width:7px;height:7px;border-radius:50%;background:var(--warn)"></span>
+              <strong>Mac mini Build Node</strong>
+              <span style="color:var(--text-dim);font-family:var(--font-mono);font-size:11.5px">checkpointing&hellip;</span>
+            </div>
+            <span class="node-state draining">draining</span>
+          </div>
+        </div>
+      </article>
+
+      <!-- Card 4: Declarative HTML Artifacts -->
+      <article class="bento-card span-6 reveal">
+        <div>
+          <div class="card-icon" style="color:var(--violet);background:rgba(167,139,250,0.14);border-color:rgba(167,139,250,0.3)">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+          </div>
+          <h3>Declarative <code style="font-family:var(--font-mono);font-size:19px">ak-render</code> Artifacts</h3>
+          <p>Workers compile every human-facing report from structured <code style="font-family:var(--font-mono);font-size:13px;color:var(--text)">.spec.yaml</code> files into sandboxed HTML. Sibling YAML stays machine-readable for advisors, gates, and automated checks.</p>
+        </div>
+        <div class="artifact-chips">
+          <span class="artifact-chip"><span>&#9670;</span> validate.html</span>
+          <span class="artifact-chip"><span>&#9670;</span> plan.html</span>
+          <span class="artifact-chip"><span>&#9670;</span> order.html</span>
+          <span class="artifact-chip"><span>&#9670;</span> review-fixes.html</span>
+          <span class="artifact-chip"><span>&#9670;</span> qa-handoff.html</span>
+          <span class="artifact-chip"><span>&#9670;</span> weekly-report.html</span>
+        </div>
+      </article>
+
+      <!-- Card 5: WorkOS -->
+      <article class="bento-card span-5 reveal">
+        <div>
+          <div class="card-icon" style="color:var(--cyan);background:rgba(56,189,248,0.14);border-color:rgba(56,189,248,0.3)">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+          </div>
+          <h3>WorkOS Native Experience</h3>
+          <p>Omarchy-style desktop polish without maintaining a bloated Electron shell. Launch a chromeless standalone window, live macOS Dock badges, Dulse hotkeys, SwiftBar menu bar status, and a Flutter mobile companion.</p>
+        </div>
+        <div class="mini-panel" style="font-family:var(--font-mono);font-size:12px;line-height:1.85">
+          <div><span style="color:var(--accent-hi)">$</span> factory setup <span style="color:var(--text-dim)"># bootstrap all</span></div>
+          <div><span style="color:var(--accent-hi)">$</span> factory doctor <span style="color:var(--text-dim)"># health check</span></div>
+          <div><span style="color:var(--accent-hi)">$</span> factory open <span style="color:var(--text-dim)"># standalone app</span></div>
+        </div>
+      </article>
+
+      <!-- Card 6: Health & Continuous Improvement -->
+      <article class="bento-card span-7 reveal">
+        <div>
+          <div class="card-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          </div>
+          <h3>30-Day Health Metrics &amp; Weekly Improve</h3>
+          <p>Every merge appends telemetry to <code style="font-family:var(--font-mono);font-size:13px;color:var(--text)">metrics.jsonl</code>. Track failures by station, disagreement rates, and eval scores—then run <code style="font-family:var(--font-mono);font-size:13px;color:var(--accent-hi)">/factory-weekly</code> to generate concrete process upgrades you approve or reject in Inbox.</p>
+        </div>
+        <div class="mini-panel" style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;text-align:center">
+          <div style="padding:8px;border-radius:8px;background:rgba(255,255,255,0.03)">
+            <div style="font-family:var(--font-display);font-size:20px;font-weight:700;color:var(--ok)">94.2%</div>
+            <div style="font-size:11.5px;color:var(--text-dim)">First-pass merge</div>
+          </div>
+          <div style="padding:8px;border-radius:8px;background:rgba(255,255,255,0.03)">
+            <div style="font-family:var(--font-display);font-size:20px;font-weight:700;color:var(--accent-hi)">1.1</div>
+            <div style="font-size:11.5px;color:var(--text-dim)">Avg escalations</div>
+          </div>
+          <div style="padding:8px;border-radius:8px;background:rgba(255,255,255,0.03)">
+            <div style="font-family:var(--font-display);font-size:20px;font-weight:700;color:var(--violet)">30d</div>
+            <div style="font-size:11.5px;color:var(--text-dim)">Eval + revert log</div>
+          </div>
+        </div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- Specialist Worker Roster -->
+<section class="block" id="roster">
+  <div class="container">
+    <div class="section-head reveal">
+      <div class="section-kicker">Specialist Workforce</div>
+      <h2>Right-sized workers for every station.</h2>
+      <p>Defined declaratively in <code style="font-family:var(--font-mono);font-size:14px;color:var(--accent-hi)">roles.json</code>. Each worker gets a focused prompt, strict effort budget, and isolated workspace—never a bloated generalist doing everything at once.</p>
+    </div>
+
+    <div class="role-filters reveal" id="roleFilters">
+      <button class="filter-pill active" data-cat="all" type="button">All Specialists (12)</button>
+      <button class="filter-pill" data-cat="discovery" type="button">Discovery &amp; Spec</button>
+      <button class="filter-pill" data-cat="build" type="button">Build &amp; Delivery</button>
+      <button class="filter-pill" data-cat="review" type="button">Review &amp; QA</button>
+      <button class="filter-pill" data-cat="advisory" type="button">Advisory</button>
+    </div>
+
+    <div class="roles-grid reveal" id="rolesGrid"></div>
+  </div>
+</section>
+
+<!-- Interactive Quickstart Terminal -->
+<section class="block" id="quickstart">
+  <div class="container">
+    <div class="section-head reveal">
+      <div class="section-kicker">Get Started in 60 Seconds</div>
+      <h2>From zero to a running Factory.</h2>
+      <p>Install the Orca skills and Claude Code plugin, or bootstrap the full WorkOS stack with a single command.</p>
+    </div>
+
+    <div class="terminal-shell reveal">
+      <div class="terminal-tabs">
+        <div class="term-tab-list" id="termTabs">
+          <button class="term-tab active" data-tab="install" type="button">1. Install Plugin</button>
+          <button class="term-tab" data-tab="workos" type="button">2. WorkOS CLI</button>
+          <button class="term-tab" data-tab="coordinator" type="button">3. Coordinator</button>
+          <button class="term-tab" data-tab="fleet" type="button">4. Fleet Hub</button>
+        </div>
+        <button class="chip-btn" id="termCopyBtn" type="button">Copy Snippet</button>
+      </div>
+      <pre class="terminal-code" id="termCode"></pre>
+    </div>
+  </div>
+</section>
+
+<!-- Final CTA -->
+<div class="container">
+  <div class="cta-banner reveal">
+    <h2>Your tickets go in.<br><span class="gradient-text">Reviewed PRs come out.</span></h2>
+    <p>Type <code style="font-family:var(--font-mono);color:var(--text)">/pipeline LIN-123</code> or <code style="font-family:var(--font-mono);color:var(--text)">/pipeplan</code> and let your Factory take the night shift.</p>
+    <div class="hero-cta-row" style="margin-bottom:0">
+      <a href="#quickstart" class="btn btn-primary">Deploy Your Factory &rarr;</a>
+      <a href="#liveStage" class="btn btn-ghost">Replay Live Simulation</a>
+    </div>
+  </div>
+</div>
+
+<!-- Footer -->
+<footer>
+  <div class="container">
+    <div class="footer-inner">
+      <div class="brand" style="font-size:15px">
+        <svg class="brand-icon" style="width:24px;height:24px;border-radius:6px" viewBox="0 0 512 512" aria-hidden="true">
+          <defs>
+            <linearGradient id="ftBrandBg" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#6366f1"/>
+              <stop offset="100%" stop-color="#4338ca"/>
+            </linearGradient>
+          </defs>
+          <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#ftBrandBg)"/>
+          <path d="M138 338 L206 196 L268 292 L316 226 L374 338 Z" fill="#ffffff"/>
+        </svg>
+        <span>Factory &middot; mission_pipeline</span>
+      </div>
+
+      <div class="footer-links">
+        <a href="#pipeline">7 Stations</a>
+        <a href="#architecture">Fleet Hub</a>
+        <a href="#roster">Roles</a>
+        <a href="#quickstart">Install</a>
+      </div>
+
+      <div>Built by Phuc Huynh &middot; Claude Code + Orca</div>
+    </div>
+  </div>
+</footer>
+
+<script>
+(() => {
+  /* =========================================================
+     1. Interactive Hero Mission Control Simulation
+     ========================================================= */
+  const heroStations = [
+    { name: 'read',     role: 'reader',      msg: 'Ingested Linear LIN-482, 6 linked files, and bridge protocol.', span: '0%',  time: '0m 38s' },
+    { name: 'validate', role: 'validator',   msg: 'Clarity check passed (0 blockers). Autonomous spec unlocked.',  span: '18%', time: '1m 14s' },
+    { name: 'spec',     role: 'senior',      msg: 'Authored spec.md with 3 explicit Assumptions logged.',          span: '35%', time: '2m 40s' },
+    { name: 'plan',     role: 'planner',     msg: 'Compiled plan.html via ak-render (4 steps, 0 drift).',          span: '52%', time: '3m 52s' },
+    { name: 'tree',     role: 'coordinator', msg: 'Provisioned isolated Orca worktree feat/lin-482.',              span: '60%', time: '4m 05s' },
+    { name: 'build',    role: 'implementer', msg: 'Passing 42/42 unit tests in inbox/test/transfer.test.mjs.',     span: '78%', time: '6m 42s' },
+    { name: 'review',   role: 'reviewer',    msg: 'Code + Greptile + UI review clean. PR ready to merge.',         span: '96%', time: '8m 19s' }
+  ];
+
+  let activeIdx = 5;
+  let escalated = false;
+
+  const railSteps = Array.from(document.querySelectorAll('#heroRail .rail-step'));
+  const statusPill = document.getElementById('stageStatusPill');
+  const statusText = document.getElementById('stageStatusText');
+  const telemetryFeed = document.getElementById('telemetryFeed');
+  const escCard = document.getElementById('escalationCard');
+  const laneElapsed = document.getElementById('laneElapsed');
+  const implSpan = document.getElementById('implSpan');
+
+  function pushTelemetry(role, text, badge = 'just now') {
+    const el = document.createElement('div');
+    el.className = 'event-item';
+    el.innerHTML = `<div class="ev-meta"><span class="ev-role">${role}</span><span>${badge}</span></div>${text}`;
+    telemetryFeed.prepend(el);
+    while (telemetryFeed.children.length > 3) {
+      telemetryFeed.removeChild(telemetryFeed.lastElementChild);
+    }
+  }
+
+  function renderHeroStage() {
+    railSteps.forEach((btn, idx) => {
+      btn.classList.remove('done', 'active', 'blocked');
+      if (idx < activeIdx) btn.classList.add('done');
+      else if (idx === activeIdx) btn.classList.add(escalated ? 'blocked' : 'active');
+    });
+
+    const st = heroStations[activeIdx];
+    laneElapsed.textContent = `elapsed ${st.time}`;
+    implSpan.style.width = `${Math.min(38, 12 + activeIdx * 4.5)}%`;
+
+    if (escalated) {
+      statusPill.classList.add('paused');
+      statusText.textContent = `NEEDS_USER · ${st.name.toUpperCase()}`;
+      escCard.classList.add('visible');
+    } else {
+      statusPill.classList.remove('paused');
+      statusText.textContent = activeIdx === 6 ? 'READY TO MERGE · REVIEW' : `RUNNING · ${st.name.toUpperCase()}`;
+      escCard.classList.remove('visible');
+    }
+  }
+
+  railSteps.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      escalated = false;
+      activeIdx = Number(btn.dataset.idx);
+      const st = heroStations[activeIdx];
+      renderHeroStage();
+      pushTelemetry(st.role, st.msg);
+    });
+  });
+
+  document.getElementById('btnNextStation').addEventListener('click', () => {
+    escalated = false;
+    activeIdx = (activeIdx + 1) % heroStations.length;
+    const st = heroStations[activeIdx];
+    renderHeroStage();
+    pushTelemetry(st.role, st.msg);
+  });
+
+  document.getElementById('btnTriggerEsc').addEventListener('click', () => {
+    escalated = true;
+    renderHeroStage();
+    pushTelemetry('inbox', 'Escalation item written via state.py escalate. Waiting for decision.', 'paused');
+  });
+
+  function resolveEscalation(choice) {
+    escalated = false;
+    activeIdx = Math.min(6, activeIdx + 1);
+    renderHeroStage();
+    pushTelemetry('coordinator', `Inbox reply received ("${choice}"). Resuming station ${heroStations[activeIdx].name}.`);
+  }
+
+  document.getElementById('btnEscApprove').addEventListener('click', () => resolveEscalation('Approve 409 + Fence'));
+  document.getElementById('btnEscQueue').addEventListener('click', () => resolveEscalation('Queue Retry'));
+
+  let autoPlay = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const btnAutoPlay = document.getElementById('btnAutoPlay');
+  btnAutoPlay.textContent = autoPlay ? 'Pause Live' : 'Play Live';
+
+  btnAutoPlay.addEventListener('click', () => {
+    autoPlay = !autoPlay;
+    btnAutoPlay.textContent = autoPlay ? 'Pause Live' : 'Play Live';
+  });
+
+  setInterval(() => {
+    if (!autoPlay || escalated) return;
+    activeIdx = (activeIdx + 1) % heroStations.length;
+    const st = heroStations[activeIdx];
+    renderHeroStage();
+    pushTelemetry(st.role, st.msg);
+  }, 3400);
+
+  renderHeroStage();
+
+  /* =========================================================
+     2. Interactive 7-Station Explorer
+     ========================================================= */
+  const stationData = [
+    {
+      idx: '01', id: 'read', phase: 'DISCOVERY', title: 'Read & Context Ingestion',
+      desc: 'A fast, high-effort reader digests the Linear ticket, linked issues, recent git history, and relevant source files into a compact mission brief—so downstream specialists start sharp without wasting context.',
+      pills: ['Role: reader', 'Model: Haiku 5.5', 'Output: mission brief'],
+      specs: [
+        ['Primary Worker', 'reader', 'accent'],
+        ['Context Sources', 'Linear + Repo + Docs', ''],
+        ['Artifact', 'mission state JSON', ''],
+        ['Gate', 'Context complete', 'ok']
+      ]
+    },
+    {
+      idx: '02', id: 'validate', phase: 'GATE', title: 'Ticket Clarity Validation',
+      desc: 'Before burning build cycles, the validator audits the ticket for ambiguity, missing acceptance criteria, or hidden scope. Clear tickets pass automatically; unclear ones stop cleanly with one Factory Inbox question.',
+      pills: ['Role: validator', 'Artifact: validate.html', 'Zero wasted builds'],
+      specs: [
+        ['Primary Worker', 'validator (Opus)', 'accent'],
+        ['Clear Ticket', 'Auto-proceed to Spec', 'ok'],
+        ['Unclear Ticket', '1 Inbox Escalation', ''],
+        ['Artifact', 'validate.spec.yaml + .html', '']
+      ]
+    },
+    {
+      idx: '03', id: 'spec', phase: 'DESIGN', title: 'Senior Technical Spec',
+      desc: 'The senior engineer writes a concrete technical specification, explicitly listing every Assumption so the reviewer can audit them against the ticket later. Say "brainstorm" to co-design interactively in its terminal.',
+      pills: ['Role: senior / senior_brainstorm', 'Explicit Assumptions', 'Supports --plan-only'],
+      specs: [
+        ['Primary Worker', 'senior (Opus · high)', 'accent'],
+        ['Interactive Mode', 'senior_brainstorm', ''],
+        ['Artifact', 'spec.md', ''],
+        ['Audit Trail', 'Assumptions checked at review', 'ok']
+      ]
+    },
+    {
+      idx: '04', id: 'plan', phase: 'BLUEPRINT', title: 'Declarative Implementation Plan',
+      desc: 'Turns the spec into an ordered, verifiable execution plan compiled with ak-render into a rich HTML blueprint. Use /pipeplan to stop right here and commit spec.md + plan.html to docs/preparation/.',
+      pills: ['Roles: planner · orderer · plan_recheck', 'ak-render HTML', '/pipeplan ready'],
+      specs: [
+        ['Workers', 'planner + plan_recheck', 'accent'],
+        ['Compiled Page', 'plan.html + plan.spec.yaml', ''],
+        ['Plan-Only Mode', 'Commits to docs/preparation/', 'ok'],
+        ['Drift Check', 'Structured YAML inspection', '']
+      ]
+    },
+    {
+      idx: '05', id: 'tree', phase: 'ISOLATION', title: 'Isolated Orca Worktree',
+      desc: 'Provisions a clean git worktree and branch via Orca so multiple missions can execute concurrently across your Mac or Fleet without ever colliding with your daily working directory.',
+      pills: ['Orca Worktree', 'Parallel Safe', 'Cross-Mac Checkpointable'],
+      specs: [
+        ['Isolation', 'Dedicated git worktree', 'accent'],
+        ['Concurrency', 'Unlimited parallel lanes', 'ok'],
+        ['Fleet Support', 'mission_ops.py checkpoint', ''],
+        ['Daily Repo', 'Untouched & clean', 'ok']
+      ]
+    },
+    {
+      idx: '06', id: 'build', phase: 'EXECUTION', title: 'Supervised Implementation & Precheck',
+      desc: 'The implementer writes code, adds tests, and runs precheck verifications inside its worktree. If a review or CI check flags an issue, implementer_fix steps in at high effort to resolve it cleanly.',
+      pills: ['Roles: implementer · implementer_fix · precheck', 'Automated Tests', 'Lane Telemetry'],
+      specs: [
+        ['Workers', 'implementer + precheck', 'accent'],
+        ['Fix Escalation', 'implementer_fix (high)', ''],
+        ['Live Tracking', 'state.py lane events', ''],
+        ['On Failure', 'Escalates to Factory Inbox', '']
+      ]
+    },
+    {
+      idx: '07', id: 'review', phase: 'VERIFICATION', title: 'Multi-Pass Review & QA Handoff',
+      desc: 'Independent reviewer, UI reviewer, and Greptile workers audit code quality, assumptions, and UI polish—emitting review-fixes.html and qa-handoff.html before merge and logging 30-day health metrics.',
+      pills: ['Roles: reviewer · ui_reviewer · greptile · qa_draft', 'Metrics Logged', 'Clean Merge'],
+      specs: [
+        ['Reviewers', 'reviewer + ui_reviewer + greptile', 'accent'],
+        ['QA Artifact', 'qa-handoff.html', ''],
+        ['Telemetry', '~/.claude/pipeline/metrics.jsonl', 'ok'],
+        ['Disagreements', 'Routed to NEEDS_USER', '']
+      ]
+    }
+  ];
+
+  const tabsEl = document.getElementById('stationTabs');
+  const sdKicker = document.getElementById('sdKicker');
+  const sdTitle = document.getElementById('sdTitle');
+  const sdDesc = document.getElementById('sdDesc');
+  const sdPills = document.getElementById('sdPills');
+  const sdSpec = document.getElementById('sdSpec');
+
+  function selectStation(index) {
+    const s = stationData[index];
+    Array.from(tabsEl.children).forEach((btn, i) => {
+      btn.classList.toggle('selected', i === index);
+      btn.setAttribute('aria-selected', i === index ? 'true' : 'false');
+    });
+    sdKicker.textContent = `STATION ${s.idx} · ${s.phase}`;
+    sdTitle.textContent = s.title;
+    sdDesc.textContent = s.desc;
+    sdPills.innerHTML = s.pills.map(p => `<span class="meta-pill">${p}</span>`).join('');
+    sdSpec.innerHTML = s.specs.map(([k, v, cls]) =>
+      `<div class="spec-row"><span class="spec-k">${k}</span><span class="spec-v ${cls}">${v}</span></div>`
+    ).join('');
+  }
+
+  stationData.forEach((s, i) => {
+    const btn = document.createElement('button');
+    btn.className = 'station-tab';
+    btn.type = 'button';
+    btn.setAttribute('role', 'tab');
+    btn.innerHTML = `<span class="st-idx">${s.idx}</span><span class="st-title">${s.id}</span>`;
+    btn.addEventListener('click', () => selectStation(i));
+    tabsEl.appendChild(btn);
+  });
+  selectStation(0);
+
+  /* =========================================================
+     3. Specialist Roster Filter
+     ========================================================= */
+  const roles = [
+    { name: 'reader',            model: 'haiku · high',   cat: 'discovery', desc: 'Fast context ingestion across Linear tickets, codebase files, and linked docs.' },
+    { name: 'validator',         model: 'opus · med',     cat: 'discovery', desc: 'Audits ticket clarity and stops ambiguous work with a single Inbox item.' },
+    { name: 'senior',            model: 'opus · high',    cat: 'discovery', desc: 'Authors the technical spec with explicit Assumptions for downstream review.' },
+    { name: 'planner',           model: 'opus · med',     cat: 'discovery', desc: 'Compiles ordered execution plans into ak-render plan.html blueprints.' },
+    { name: 'implementer',       model: 'opus · med',     cat: 'build',     desc: 'Builds features and tests inside an isolated Orca git worktree.' },
+    { name: 'implementer_fix',   model: 'opus · high',    cat: 'build',     desc: 'High-effort specialist dispatched to resolve review findings and test failures.' },
+    { name: 'precheck',          model: 'opus · med',     cat: 'build',     desc: 'Runs build, lint, and sanity checks before opening code review.' },
+    { name: 'reviewer',          model: 'opus · high',    cat: 'review',    desc: 'Verifies diff quality and audits every senior Assumption against the ticket.' },
+    { name: 'greptile',          model: 'opus · high',    cat: 'review',    desc: 'Triages external PR review comments and routes real conflicts to Inbox.' },
+    { name: 'ui_reviewer',       model: 'opus · med',     cat: 'review',    desc: 'Inspects visual hierarchy, responsive layouts, and UI regressions.' },
+    { name: 'qa_draft',          model: 'opus · med',     cat: 'review',    desc: 'Compiles structured qa-handoff.html verification checklists for humans.' },
+    { name: 'advisor',           model: 'fable · keep',   cat: 'advisory',  desc: 'Long-lived strategic advisor inspecting structured YAML specs on demand.' }
+  ];
+
+  const rolesGrid = document.getElementById('rolesGrid');
+  roles.forEach(r => {
+    const card = document.createElement('div');
+    card.className = 'role-card';
+    card.dataset.cat = r.cat;
+    card.innerHTML = `
+      <div class="role-top">
+        <span class="role-name">${r.name}</span>
+        <span class="role-model">${r.model}</span>
+      </div>
+      <p class="role-desc">${r.desc}</p>
+    `;
+    rolesGrid.appendChild(card);
+  });
+
+  document.querySelectorAll('#roleFilters .filter-pill').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#roleFilters .filter-pill').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const cat = btn.dataset.cat;
+      document.querySelectorAll('#rolesGrid .role-card').forEach(c => {
+        c.classList.toggle('hidden', cat !== 'all' && c.dataset.cat !== cat);
+      });
+    });
+  });
+
+  /* =========================================================
+     4. Interactive Quickstart Terminal Tabs + Copy
+     ========================================================= */
+  const snippets = {
+    install: {
+      raw: `orca skills install --skill orca-cli --skill orchestration --skill linear-tickets\n\n# In Claude Code:\n/plugin marketplace add phuchuynhStrong/mission_pipeline\n/plugin install pipeline@mission-pipeline\n\n# Launch your first mission:\n/pipeline LIN-482`,
+      html: `<span class="tok-comment"># 1. Install version-matched Orca skills</span>\n<span class="tok-cmd">orca</span> skills install <span class="tok-flag">--skill</span> orca-cli <span class="tok-flag">--skill</span> orchestration <span class="tok-flag">--skill</span> linear-tickets\n\n<span class="tok-comment"># 2. Add marketplace &amp; install in Claude Code</span>\n<span class="tok-cmd">/plugin</span> marketplace add <span class="tok-str">phuchuynhStrong/mission_pipeline</span>\n<span class="tok-cmd">/plugin</span> install <span class="tok-str">pipeline@mission-pipeline</span>\n\n<span class="tok-comment"># 3. Ship a ticket (or use /pipeplan for plan-only mode)</span>\n<span class="tok-cmd">/pipeline</span> LIN-482`
+    },
+    workos: {
+      raw: `./bin/factory install-cli\nfactory setup\nfactory doctor\nfactory open\nfactory install-dulse`,
+      html: `<span class="tok-comment"># Composable Omarchy-style WorkOS setup for macOS</span>\n<span class="tok-cmd">./bin/factory</span> install-cli     <span class="tok-comment"># symlink factory into ~/.local/bin</span>\n<span class="tok-cmd">factory</span> setup                 <span class="tok-comment"># bootstrap coordinator, watchdog &amp; /inbox</span>\n<span class="tok-cmd">factory</span> doctor                <span class="tok-comment"># unified health check across Orca &amp; bridge</span>\n<span class="tok-cmd">factory</span> open                  <span class="tok-comment"># chromeless standalone app window</span>\n<span class="tok-cmd">factory</span> install-dulse         <span class="tok-comment"># global hotkeys &amp; macOS menu bar</span>`
+    },
+    coordinator: {
+      raw: `mkdir -p ~/orca/pipeline-coordinator\ngit -C ~/orca/pipeline-coordinator init\norca repo add --path ~/orca/pipeline-coordinator\norca agent launch --agent claude --surface terminal --worktree path:$HOME/orca/pipeline-coordinator --prompt "/pipeline" --json`,
+      html: `<span class="tok-comment"># Dedicated zero-poll coordinator workspace</span>\n<span class="tok-cmd">mkdir</span> <span class="tok-flag">-p</span> ~/orca/pipeline-coordinator\n<span class="tok-cmd">git</span> <span class="tok-flag">-C</span> ~/orca/pipeline-coordinator init\n<span class="tok-cmd">orca</span> repo add <span class="tok-flag">--path</span> ~/orca/pipeline-coordinator\n\n<span class="tok-comment"># Launch once and answer folder trust dialog</span>\n<span class="tok-cmd">orca</span> agent launch <span class="tok-flag">--agent</span> claude <span class="tok-flag">--surface</span> terminal \\\n  <span class="tok-flag">--worktree</span> path:$HOME/orca/pipeline-coordinator <span class="tok-flag">--prompt</span> <span class="tok-str">"/pipeline"</span> <span class="tok-flag">--json</span>`
+    },
+    fleet: {
+      raw: `docker build -f inbox/Dockerfile -t mission-fleet-hub .\ndocker run -d --name mission-fleet-hub -p 47380:47380 -v hub-data:/data \\\n  -e INBOX_MODE=hub -e HUB_TOKEN=<token> -e HUB_BRIDGE_TOKEN=<bridge-token> \\\n  mission-fleet-hub\n\n# On each Mac in Claude Code:\n/fleet-bridge`,
+      html: `<span class="tok-comment"># Deploy the always-on Multi-Machine Cloud Hub (Node 24)</span>\n<span class="tok-cmd">docker</span> build <span class="tok-flag">-f</span> inbox/Dockerfile <span class="tok-flag">-t</span> mission-fleet-hub .\n<span class="tok-cmd">docker</span> run <span class="tok-flag">-d --name</span> mission-fleet-hub <span class="tok-flag">-p</span> 47380:47380 <span class="tok-flag">-v</span> hub-data:/data \\\n  <span class="tok-flag">-e</span> INBOX_MODE=hub <span class="tok-flag">-e</span> HUB_TOKEN=<span class="tok-str">&lt;32-hex&gt;</span> <span class="tok-flag">-e</span> HUB_BRIDGE_TOKEN=<span class="tok-str">&lt;32-hex&gt;</span> \\\n  mission-fleet-hub\n\n<span class="tok-comment"># Connect each Mac to the unified dashboard</span>\n<span class="tok-cmd">/fleet-bridge</span>`
+    }
+  };
+
+  let currentTab = 'install';
+  const termCode = document.getElementById('termCode');
+  const termCopyBtn = document.getElementById('termCopyBtn');
+
+  function setTermTab(key) {
+    currentTab = key;
+    termCode.innerHTML = snippets[key].html;
+    document.querySelectorAll('#termTabs .term-tab').forEach(b => {
+      b.classList.toggle('active', b.dataset.tab === key);
+    });
+  }
+
+  document.querySelectorAll('#termTabs .term-tab').forEach(btn => {
+    btn.addEventListener('click', () => setTermTab(btn.dataset.tab));
+  });
+  setTermTab('install');
+
+  async function copyText(text, onDone) {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    onDone();
+  }
+
+  termCopyBtn.addEventListener('click', () => {
+    copyText(snippets[currentTab].raw, () => {
+      termCopyBtn.textContent = 'Copied!';
+      setTimeout(() => { termCopyBtn.textContent = 'Copy Snippet'; }, 1600);
+    });
+  });
+
+  const heroCopyBtn = document.getElementById('heroCopyBtn');
+  const heroCopyLabel = document.getElementById('heroCopyLabel');
+  heroCopyBtn.addEventListener('click', () => {
+    copyText('/plugin install pipeline@mission-pipeline', () => {
+      heroCopyBtn.classList.add('copied');
+      heroCopyLabel.textContent = 'Copied!';
+      setTimeout(() => {
+        heroCopyBtn.classList.remove('copied');
+        heroCopyLabel.textContent = 'Copy';
+      }, 1600);
+    });
+  });
+
+  /* =========================================================
+     5. Mouse-Tracking Spotlight on Bento Cards
+     ========================================================= */
+  document.querySelectorAll('.bento-card').forEach(card => {
+    card.addEventListener('pointermove', e => {
+      const rect = card.getBoundingClientRect();
+      card.style.setProperty('--mx', `${e.clientX - rect.left}px`);
+      card.style.setProperty('--my', `${e.clientY - rect.top}px`);
+    });
+  });
+
+  /* =========================================================
+     6. Scroll Reveal Observer
+     ========================================================= */
+  const observer = new IntersectionObserver(entries => {
+    entries.forEach(entry => {
+      if (entry.isIntersecting) {
+        entry.target.classList.add('in');
+        observer.unobserve(entry.target);
+      }
+    });
+  }, { threshold: 0.12 });
+
+  document.querySelectorAll('.reveal').forEach(el => observer.observe(el));
+})();
+</script>
+</body>
+</html>
