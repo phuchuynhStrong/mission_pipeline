@@ -235,6 +235,8 @@ def schedule_body(sched):
         lines.append(f"repo: {sched['repo']}")
     if sched.get("base_branch"):
         lines.append(f"base_branch: {sched['base_branch']}")
+    if sched.get("provider"):
+        lines.append(f"provider: {sched['provider']}")
     lines.append(f"autopilot: {'true' if sched.get('autopilot') else 'false'}")
     return "\n".join(lines)
 
@@ -325,6 +327,60 @@ def run_schedules(obs, now_ms: int, send_fn=None, grace_ms: int = SCHEDULE_GRACE
     return results
 
 
+PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+NOT_MISSION_DIRS = {"files", "escalations", "proposals", "epics", "schedules"}
+TERMINAL_STAGES = {"done", "aborted"}
+
+
+def coordinator_launch_args(workspace, provider=None, plugin_root=None):
+    """Build `orca` argv to launch the persistent coordinator for the active (or given) provider."""
+    catalog = state.load_providers()
+    if provider:
+        prov = state.validate_provider_name(provider)
+    else:
+        prov, _, _ = state.get_active_provider()
+    pcfg = catalog.get("providers", {}).get(prov, {})
+    ccfg = pcfg.get("coordinator") if isinstance(pcfg.get("coordinator"), dict) else {}
+    agent = ccfg.get("agent") or pcfg.get("agent") or prov
+    model = ccfg.get("model") or ""
+    effort = ccfg.get("effort") or ""
+    root = (plugin_root or PLUGIN_ROOT).rstrip("/")
+    prompt_tpl = ccfg.get("prompt") or "/pipeline"
+    prompt = prompt_tpl.replace("{plugin_root}", root)
+    argv = ["agent", "launch", "--agent", agent]
+    if model:
+        argv.extend(["--model", model])
+    if effort:
+        argv.extend(["--effort", effort])
+    argv.extend(["--surface", "terminal", "--worktree", f"path:{workspace}", "--prompt", prompt, "--json"])
+    return prov, argv
+
+
+def count_unsettled_dispatches():
+    """Count live unsettled worker dispatches across open missions."""
+    n = 0
+    if not os.path.isdir(state.ROOT):
+        return 0
+    for entry in os.listdir(state.ROOT):
+        if entry in NOT_MISSION_DIRS or entry.startswith("."):
+            continue
+        slug_dir = os.path.join(state.ROOT, entry)
+        if not os.path.isdir(slug_dir):
+            continue
+        for fname in os.listdir(slug_dir):
+            if not fname.endswith(".json"):
+                continue
+            m, ok = read_file_json(os.path.join(slug_dir, fname))
+            if not ok or not isinstance(m, dict):
+                continue
+            if m.get("stage") in TERMINAL_STAGES:
+                continue
+            dispatches = m.get("dispatches") or []
+            settled = set(m.get("settled") or [])
+            n += sum(1 for d in dispatches if d not in settled)
+    return n
+
+
 def cmd_run(a):
     wd = load_wd()
     try:
@@ -347,14 +403,14 @@ def cmd_run(a):
     obs.update(last_launch_ms=wd["last_launch_ms"], failures=wd["failures"], paused=wd["paused"])
     action, reason = decide(obs, now_ms)
     if action == "launch":
-        receipt = orca("agent", "launch", "--agent", "claude", "--surface", "terminal",
-                       "--worktree", f"path:{a.workspace}", "--prompt", "/pipeline", "--json")
+        prov, launch_argv = coordinator_launch_args(a.workspace)
+        receipt = orca(*launch_argv)
         wd["last_launch_ms"] = now_ms
         term = find_terminal(receipt)
         if term:
             coord, ok = read_file_json(state.COORD)
             if ok and isinstance(coord, dict) and isinstance(coord.get("run_id"), str) and coord["run_id"]:
-                state.write_json(state.COORD, {**coord, "terminal": term})
+                state.write_json(state.COORD, {**coord, "terminal": term, "provider": prov})
     elif action == "notice":
         notice(wd, reason)
     elif action == "ok":
@@ -363,6 +419,58 @@ def cmd_run(a):
         run_schedules(obs, now_ms)
     state.write_json(WATCHDOG, wd)
     print(f"{action} {reason}".strip())
+    return 0
+
+
+def cmd_restart(a):
+    active_workers = count_unsettled_dispatches()
+    if active_workers > 0 and not a.force:
+        res = {
+            "ok": False,
+            "error": f"{active_workers} active worker(s) running; wait until idle or pass --force",
+            "active_workers": active_workers,
+        }
+        if a.as_json:
+            print(json.dumps(res, indent=2))
+        else:
+            print(f"refused: {res['error']}", file=sys.stderr)
+        return 2
+
+    coord, ok = read_file_json(state.COORD)
+    prev_term = coord.get("terminal") if (ok and isinstance(coord, dict) and isinstance(coord.get("terminal"), str)) else None
+    if prev_term:
+        orca("terminal", "close", "--terminal", prev_term, "--json")
+
+    ws = os.path.abspath(os.path.expanduser(a.workspace))
+    prov, launch_argv = coordinator_launch_args(ws, provider=getattr(a, "provider", None))
+    receipt = orca(*launch_argv)
+    term = find_terminal(receipt)
+    if not term:
+        err = receipt.get("error") if isinstance(receipt, dict) else "coordinator launch failed"
+        res = {"ok": False, "error": str(err), "provider": prov, "previous_terminal": prev_term}
+        if a.as_json:
+            print(json.dumps(res, indent=2))
+        else:
+            print(f"error: {res['error']}", file=sys.stderr)
+        return 1
+
+    now_ms = state.epoch_ms()
+    wd = load_wd()
+    wd["last_launch_ms"] = now_ms
+    wd["failures"] = 0
+    wd["paused"] = False
+    state.write_json(WATCHDOG, wd)
+
+    if ok and isinstance(coord, dict):
+        state.write_json(state.COORD, {**coord, "terminal": term, "provider": prov})
+    else:
+        state.write_json(state.COORD, {"terminal": term, "provider": prov})
+
+    res = {"ok": True, "provider": prov, "terminal": term, "previous_terminal": prev_term}
+    if a.as_json:
+        print(json.dumps(res, indent=2))
+    else:
+        print(f"restarted coordinator on {prov} ({term})")
     return 0
 
 
@@ -397,8 +505,13 @@ def main(argv=None):
     pl = sub.add_parser("plist")
     pl.add_argument("--workspace", required=True)
     pl.add_argument("--python", default="/usr/bin/python3")
+    rs = sub.add_parser("restart")
+    rs.add_argument("--workspace", default=os.path.expanduser("~/orca/pipeline-coordinator"))
+    rs.add_argument("--provider", default=None)
+    rs.add_argument("--force", action="store_true")
+    rs.add_argument("--json", dest="as_json", action="store_true")
     a = p.parse_args(argv)
-    return {"run": cmd_run, "resume": cmd_resume, "plist": cmd_plist}[a.cmd](a)
+    return {"run": cmd_run, "resume": cmd_resume, "plist": cmd_plist, "restart": cmd_restart}[a.cmd](a)
 
 
 if __name__ == "__main__":

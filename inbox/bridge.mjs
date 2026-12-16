@@ -16,6 +16,7 @@ import { getItem, listItems, claimAnswer, recordDelivery, closeItem, appendDiscu
 import { deliver, deliverDiscuss, resolveSenderTerminal } from './lib/deliver.mjs';
 import { createDiscussReplyPoller, DEFAULT_DISCUSS_POLL_MS } from './lib/discuss_replies.mjs';
 import { createSchedule, launchBody, sendOutsideAsk, defaultRepoList } from './lib/schedules.mjs';
+import { writeProvider, restartCoordinator } from './lib/provider.mjs';
 import {
   missionDetail, appendMissionMessage, recordMissionMessageDelivery, missionMessageBody,
 } from './lib/mission.mjs';
@@ -655,6 +656,7 @@ export function createBridge({
             start_at: p.start_at,
             autopilot: p.autopilot === true,
             mode: p.mode || 'normal',
+            provider: p.provider || '',
           });
           await syncDelta(['schedules/' + schedule.id + '.json']).catch(() => {});
           ok = true;
@@ -672,6 +674,7 @@ export function createBridge({
               base_branch: p.base_branch || '',
               autopilot: p.autopilot === true,
               mode: p.mode || 'normal',
+              provider: p.provider || '',
             }),
             ...(await getDeliverOpts()),
           });
@@ -682,6 +685,22 @@ export function createBridge({
             result = { mode: 'now', message_id: res.message_id };
           }
         }
+      } else if (cmd.type === 'set_provider') {
+        const next = await writeProvider(p.provider, resolvedHome);
+        if (p.restart_coordinator === true) {
+          const rr = await restartCoordinator({ home: resolvedHome, provider: next.provider, force: p.force === true });
+          ok = Boolean(rr.ok);
+          result = { ...next, restart: rr };
+          if (!ok) error = rr.error || 'restart_failed';
+        } else {
+          ok = true;
+          result = next;
+        }
+      } else if (cmd.type === 'restart_coordinator') {
+        const rr = await restartCoordinator({ home: resolvedHome, provider: p.provider || '', force: p.force === true });
+        ok = Boolean(rr.ok);
+        result = rr;
+        if (!ok) error = rr.error || 'restart_failed';
       } else if (cmd.type === 'set_autopilot') {
         const flag = p.autopilot ? 'on' : 'off';
         const res = await sendOutsideAsk({

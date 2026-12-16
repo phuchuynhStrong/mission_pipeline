@@ -309,12 +309,11 @@ Target: worktree {worktree_path}, branch {branch}, PR #{pr_number}. Ticket(s): {
 Change: first look at `git diff {base_branch}...HEAD --stat`. When it changes no app code (only
 docs, specs, plans, tests, scripts or CI files), do nothing else and finish with body
 `SKIPPED: no app code`. Otherwise run the method {precheck_method}:
-- autogate: load the autogate skill and run `/autogate {TICKET} --app {worktree_path} --no-save-tests`
+- autogate: read the `autogate` skill's `SKILL.md` (from your installed skills, `~/.agents/skills/autogate/SKILL.md`, `~/.gemini/config/skills/autogate/SKILL.md`, `~/.claude/skills/autogate/SKILL.md`, or `{worktree_path}/.claude/skills/autogate/SKILL.md`) and execute its procedure for `{TICKET} --app {worktree_path} --no-save-tests`
   (env local; for a multi-ticket bundle pass `--tickets {TICKETS} --spec {spec_path}` so it boots
   the app once, walks all active tickets in one session, and tags every case in `autogate.json` with
   `ticket`). Your role for the skill's first question: "I am a developer" (do not ask it).
-- wb-ai-check: load the `/dev-check` skill of /Users/phuc134/orca/WB_AI_DevCheck (`/dev-check-feature`
-  for a feature ticket) and run it with `{TICKETS_SPACE_SEPARATED} --auto --app {worktree_path}`
+- wb-ai-check: read the `dev-check` (`dev-check-feature` for a feature ticket) `SKILL.md` under `/Users/phuc134/orca/WB_AI_DevCheck` (checking `.claude/skills/`, `.agents/skills/`, or `skills/`) and execute its procedure with `{TICKETS_SPACE_SEPARATED} --auto --app {worktree_path}`
   (for a single ticket, `{TICKET}`; for a multi-ticket bundle pass all active tickets space-separated
   so it boots the app once, walks all active tickets in one session, and tags every case/expected/walk
   in `precheck.json` with `ticket`; add `--web <JMSNEXT worktree>` when the ticket needs the web). Drive Flutter widgets with Marionette and OS dialogs (permissions,
@@ -503,8 +502,8 @@ producing N separate `<files>/qa-handoff-<T>.html` pages and `<files>/qa-comment
 `mission_ops.py confirm-count {slug} {id} --name qa-handoff-<T>.html` and
 `mission_ops.py comment-check {slug} {id} --name qa-comment-<T>.md`; publishing and commenting every
 ticket with 0 open CONFIRM boxes immediately and reporting `CONFIRM: <total> (<T1:n1, ...>)` if any
-ticket still has open CONFIRM boxes; in finish mode re-run only the pending tickets). First run (no answers): follow the content rules of the repo's make-handoff-document skill
-(.claude/skills/) for {TICKET} (no review round), write the Page Spec using the `qa-handoff`
+ticket still has open CONFIRM boxes; in finish mode re-run only the pending tickets). First run (no answers): read and follow the content rules of the repo's `make-handoff-document` `SKILL.md`
+(checking `{worktree_path}/.claude/skills/make-handoff-document/SKILL.md`, `{worktree_path}/.agents/skills/make-handoff-document/SKILL.md`, or `~/.claude/skills/make-handoff-document/SKILL.md`) for {TICKET} (no review round), write the Page Spec using the `qa-handoff`
 ak-render recipe to {qa_path} with `.html` replaced by `.spec.yaml` (putting every open CONFIRM
 item in the `confirm-boxes` checklist with `done: false`), and compile to {qa_path} via `python3 -I
 {plugin_root}/scripts/render.py compile <spec> --out {qa_path} --public`. Finish mode (answers
@@ -562,7 +561,7 @@ Observable acceptance, one of:
 ## advisor
 
 Auto-pilot keypoint advisor (design `2026-12-10-scheduled-start-and-autopilot-advisor-design.md`).
-Runs in a plain Claude terminal (`--agent claude --model claude-fable-5-2 --effort medium --keep-open`),
+Runs in a plain worker terminal (flags from `state.py role get advisor`, which includes `--keep-open`),
 reused via `--terminal <handle>` for every keypoint of the same mission or epic.
 
 ```
@@ -596,8 +595,8 @@ Observable acceptance, one of:
 
 ## discuss
 
-Multi-turn Q&A assistant for an open Factory Inbox stop. Runs in a reusable read-only Claude
-terminal (`--agent claude --model opus --effort medium --keep-open`), reused via `--terminal <handle>`
+Multi-turn Q&A assistant for an open Factory Inbox stop. Runs in a reusable read-only worker
+terminal (flags from `state.py role get discuss`, which includes `--keep-open`), reused via `--terminal <handle>`
 for follow-up turns on the same mission until Finish or Abort.
 
 ```

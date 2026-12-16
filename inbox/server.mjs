@@ -36,6 +36,7 @@ import {
 import { fetchLinearIssue, fetchLinearList, fetchLinearSearch } from './lib/linear.mjs';
 import { focusTerminal, peekTerminalScreen, openWorktreeTerminal } from './lib/terminals.mjs';
 import { readDefaults, updateDefault, listStaleWorktrees, removeStaleWorktree, defaultWorktreeRmRun } from './lib/qol.mjs';
+import { readProvider, writeProvider, restartCoordinator, normalizeProvider, isSupportedProvider, providerList } from './lib/provider.mjs';
 import {
   DEFAULT_OFFLINE_AFTER_MS, ingestHeartbeat, ingestSync, listMachines,
   hubOverview, hubMissionDetail, hubEpicDetail, hubHealth, hubProposals,
@@ -321,6 +322,7 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
   pushSendFn = null, pushConfig = null,
   rateLimitMaxAttempts = 10, rateLimitWindowMs = 5 * 60 * 1000,
   sseKeepaliveMs = DEFAULT_SSE_KEEPALIVE_MS,
+  restartCoordinatorFn = restartCoordinator,
   buildInfo = null } = {}) {
   const isHub = mode === 'hub';
   const build = buildInfo || resolveBuildInfo();
@@ -1504,6 +1506,79 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
       }
       return sendJson(res, 200, await resumeWatchdog(home));
     }
+    if (p === '/api/provider') {
+      if (method === 'GET') {
+        if (isHub) return sendJson(res, 200, { provider: 'claude', source: 'hub', updated: null, providers: providerList() });
+        return sendJson(res, 200, await readProvider(home));
+      }
+      if (method === 'POST') {
+        const body = await readBody(req);
+        const prov = normalizeProvider(body.provider);
+        if (!isSupportedProvider(prov)) return sendJson(res, 400, { error: 'unsupported_provider' });
+        const wantRestart = body.restart_coordinator === true;
+        const force = body.force === true;
+        if (isHub) {
+          const mid = typeof body.machine_id === 'string' ? body.machine_id.trim() : '';
+          if (mid && mid !== '__all__') {
+            return dispatchHubCommand(res, {
+              machine_id: mid,
+              type: 'set_provider',
+              payload: { provider: prov, restart_coordinator: wantRestart, force },
+            });
+          }
+          const online = (await listMachines(home, hubOpts)).filter((m) => m.status === 'online');
+          if (!online.length) return sendJson(res, 409, { error: 'no_online_machines' });
+          if (online.length === 1) {
+            return dispatchHubCommand(res, {
+              machine_id: online[0].id,
+              type: 'set_provider',
+              payload: { provider: prov, restart_coordinator: wantRestart, force },
+            });
+          }
+          const results = [];
+          for (const m of online) {
+            const cmd = await relay.dispatch({
+              machine_id: m.id,
+              type: 'set_provider',
+              payload: { provider: prov, restart_coordinator: wantRestart, force },
+              wait: true,
+            });
+            results.push({ machine_id: m.id, name: m.name, ok: cmd.status === 'acked', error: cmd.error || null });
+          }
+          return sendJson(res, 200, { ok: results.every((r) => r.ok), provider: prov, results });
+        }
+        try {
+          const next = await writeProvider(prov, home);
+          if (wantRestart) {
+            const restart = await restartCoordinatorFn({ home, provider: prov, force });
+            return sendJson(res, restart.ok ? 200 : 409, { ...next, restart });
+          }
+          return sendJson(res, 200, next);
+        } catch (err) {
+          if (err?.code === 'BAD_VALUE') return sendJson(res, 400, { error: String(err.message) });
+          throw err;
+        }
+      }
+      return sendJson(res, 405, { error: 'method_not_allowed' });
+    }
+    if (method === 'POST' && p === '/api/coordinator/restart') {
+      const body = await readBody(req);
+      const force = body.force === true;
+      const rawProv = typeof body.provider === 'string' ? body.provider.trim() : '';
+      const prov = rawProv ? normalizeProvider(rawProv) : '';
+      if (rawProv && !isSupportedProvider(prov)) return sendJson(res, 400, { error: 'unsupported_provider' });
+      if (isHub) {
+        const mid = typeof body.machine_id === 'string' ? body.machine_id.trim() : '';
+        if (!mid) return sendJson(res, 400, { error: 'machine_id_required' });
+        return dispatchHubCommand(res, {
+          machine_id: mid,
+          type: 'restart_coordinator',
+          payload: { provider: prov, force },
+        });
+      }
+      const r = await restartCoordinatorFn({ home, provider: prov, force });
+      return sendJson(res, r.ok ? 200 : 409, r);
+    }
     if (p === '/api/defaults') {
       if (isHub) return sendJson(res, 200, { prefixes: {} });
       if (method === 'GET') return sendJson(res, 200, await readDefaults(home));
@@ -1635,13 +1710,16 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
       const base_branch = typeof body.base_branch === 'string' ? body.base_branch.trim() : '';
       const autopilot = body.autopilot === true;
       const mode = ['normal', 'plan', 'brainstorm'].includes(body.mode) ? body.mode : 'normal';
+      const rawProvider = typeof body.provider === 'string' ? body.provider.trim() : '';
+      const provider = rawProvider ? normalizeProvider(rawProvider) : '';
+      if (rawProvider && !isSupportedProvider(provider)) return sendJson(res, 400, { error: 'unsupported_provider' });
       const start_at = typeof body.start_at === 'string' && body.start_at.trim() ? body.start_at.trim() : null;
       if (!ticket && !prompt) return sendJson(res, 400, { error: 'ticket_or_prompt_required' });
       if (!repo) return sendJson(res, 400, { error: 'repo_required' });
       if (isHub) {
         let targetId = typeof body.machine_id === 'string' ? body.machine_id.trim() : '';
         if (body.queue === true || targetId === '__queue__') {
-          const item = await scheduler.enqueueItem({ ticket, group_name, prompt, repo, base_branch, autopilot, mode, priority: body.priority });
+          const item = await scheduler.enqueueItem({ ticket, group_name, prompt, repo, base_branch, autopilot, mode, provider, priority: body.priority });
           const sweep = await scheduler.runAutoDispatch({ wait: true });
           const updated = (await scheduler.listQueue({ includeClosed: true })).find((x) => x.id === item.id) || item;
           return sendJson(res, 200, { ok: true, mode: updated.status === 'dispatched' ? 'auto_dispatched' : 'queued', item: updated, auto_dispatched: sweep.dispatched || [] });
@@ -1655,13 +1733,13 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
           machine_id: targetId,
           type: 'dispatch_mission',
           allowDraining: false,
-          payload: { ticket, group_name, prompt, repo, base_branch, start_at, autopilot, mode },
+          payload: { ticket, group_name, prompt, repo, base_branch, start_at, autopilot, mode, provider },
         });
       }
       if (start_at) {
         const ms = Date.parse(start_at);
         if (Number.isNaN(ms)) return sendJson(res, 400, { error: 'bad_start_at' });
-        const schedule = await createSchedule({ home, ticket, group_name, prompt, repo, base_branch, start_at, autopilot, mode });
+        const schedule = await createSchedule({ home, ticket, group_name, prompt, repo, base_branch, start_at, autopilot, mode, provider });
         return sendJson(res, 200, { ok: true, mode: 'scheduled', schedule });
       }
       if (!hasSender) return sendJson(res, 409, { error: NO_SENDER_ERROR });
@@ -1669,7 +1747,7 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
       const result = await sendOutsideAsk({
         home,
         subject: 'Launch ' + label,
-        body: launchBody({ ticket, group_name, prompt, repo, base_branch, autopilot, mode }),
+        body: launchBody({ ticket, group_name, prompt, repo, base_branch, autopilot, mode, provider }),
         ...deliverOpts,
       });
       if (!result.ok) return sendJson(res, 502, { ok: false, error: result.error });

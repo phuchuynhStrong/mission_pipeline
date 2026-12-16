@@ -1,0 +1,101 @@
+{
+  "default": "claude",
+  "providers": {
+    "claude": {
+      "label": "Claude",
+      "agent": "claude",
+      "default_model": "opus",
+      "default_effort": "medium",
+      "coordinator": {
+        "agent": "claude",
+        "model": "",
+        "effort": "",
+        "prompt": "/pipeline"
+      },
+      "roles": {
+        "reader": { "model": "claude-haiku-5-5", "effort": "high" },
+        "validator": { "model": "opus", "effort": "medium" },
+        "senior": { "model": "opus", "effort": "high" },
+        "senior_brainstorm": { "model": "opus", "effort": "high" },
+        "planner": { "model": "opus", "effort": "medium" },
+        "implementer": { "model": "opus", "effort": "medium" },
+        "implementer_fix": { "model": "opus", "effort": "high" },
+        "reviewer": { "model": "opus", "effort": "high" },
+        "greptile": { "model": "opus", "effort": "high" },
+        "precheck": { "model": "opus", "effort": "medium" },
+        "ticket_post": { "model": "sonnet", "effort": "medium" },
+        "ui_reviewer": { "model": "opus", "effort": "medium" },
+        "owner_page": { "model": "opus", "effort": "medium" },
+        "orderer": { "model": "opus", "effort": "medium" },
+        "plan_recheck": { "model": "opus", "effort": "medium" },
+        "qa_draft": { "model": "opus", "effort": "medium" },
+        "advisor": { "model": "claude-fable-5-2", "effort": "medium", "keep_open": true },
+        "discuss": { "model": "opus", "effort": "medium", "keep_open": true }
+      }
+    },
+    "codex": {
+      "label": "Codex",
+      "agent": "codex",
+      "default_model": "gpt-6.2-sol",
+      "default_effort": "medium",
+      "coordinator": {
+        "agent": "codex",
+        "model": "gpt-6.2-sol",
+        "effort": "medium",
+        "prompt": "You are the persistent mission pipeline coordinator. Read {plugin_root}/skills/pipeline/SKILL.md and {plugin_root}/skills/pipeline/references/orca-commands.md, use CLAUDE_PLUGIN_ROOT={plugin_root} for all script paths, and execute Binding (step 1) now."
+      },
+      "roles": {
+        "reader": { "model": "gpt-6-luna", "effort": "high" },
+        "validator": { "model": "gpt-6.2-sol", "effort": "medium" },
+        "senior": { "model": "gpt-6.3-astra", "effort": "high" },
+        "senior_brainstorm": { "model": "gpt-6.3-astra", "effort": "high" },
+        "planner": { "model": "gpt-6.2-sol", "effort": "medium" },
+        "implementer": { "model": "gpt-6.2-sol", "effort": "medium" },
+        "implementer_fix": { "model": "gpt-6.3-astra", "effort": "high" },
+        "reviewer": { "model": "gpt-6.3-astra", "effort": "high" },
+        "greptile": { "model": "gpt-6.3-astra", "effort": "high" },
+        "precheck": { "model": "gpt-6.2-sol", "effort": "medium" },
+        "ticket_post": { "model": "gpt-6-luna", "effort": "medium" },
+        "ui_reviewer": { "model": "gpt-6.2-sol", "effort": "medium" },
+        "owner_page": { "model": "gpt-6.2-sol", "effort": "medium" },
+        "orderer": { "model": "gpt-6.2-sol", "effort": "medium" },
+        "plan_recheck": { "model": "gpt-6.2-sol", "effort": "medium" },
+        "qa_draft": { "model": "gpt-6.2-sol", "effort": "medium" },
+        "advisor": { "model": "gpt-6.3-astra", "effort": "medium", "keep_open": true },
+        "discuss": { "model": "gpt-6.2-sol", "effort": "medium", "keep_open": true }
+      }
+    },
+    "antigravity": {
+      "label": "Antigravity",
+      "agent": "antigravity",
+      "default_model": "gemini-4-neon",
+      "default_effort": "medium",
+      "coordinator": {
+        "agent": "antigravity",
+        "model": "gemini-4-neon",
+        "effort": "medium",
+        "prompt": "You are the persistent mission pipeline coordinator. Read {plugin_root}/skills/pipeline/SKILL.md and {plugin_root}/skills/pipeline/references/orca-commands.md, use CLAUDE_PLUGIN_ROOT={plugin_root} for all script paths, and execute Binding (step 1) now."
+      },
+      "roles": {
+        "reader": { "model": "gemini-4-hydrogen", "effort": "high" },
+        "validator": { "model": "gemini-4-neon", "effort": "medium" },
+        "senior": { "model": "gemini-4-neon", "effort": "high" },
+        "senior_brainstorm": { "model": "gemini-4-neon", "effort": "high" },
+        "planner": { "model": "gemini-4-neon", "effort": "medium" },
+        "implementer": { "model": "gemini-4-neon", "effort": "medium" },
+        "implementer_fix": { "model": "gemini-4-neon", "effort": "high" },
+        "reviewer": { "model": "gemini-4-neon", "effort": "high" },
+        "greptile": { "model": "gemini-4-neon", "effort": "high" },
+        "precheck": { "model": "gemini-4-neon", "effort": "medium" },
+        "ticket_post": { "model": "gemini-4-hydrogen", "effort": "medium" },
+        "ui_reviewer": { "model": "gemini-4-neon", "effort": "medium" },
+        "owner_page": { "model": "gemini-4-neon", "effort": "medium" },
+        "orderer": { "model": "gemini-4-neon", "effort": "medium" },
+        "plan_recheck": { "model": "gemini-4-neon", "effort": "medium" },
+        "qa_draft": { "model": "gemini-4-neon", "effort": "medium" },
+        "advisor": { "model": "gemini-4-neon", "effort": "medium", "keep_open": true },
+        "discuss": { "model": "gemini-4-neon", "effort": "medium", "keep_open": true }
+      }
+    }
+  }
+}

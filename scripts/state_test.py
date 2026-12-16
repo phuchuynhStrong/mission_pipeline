@@ -1555,6 +1555,71 @@ class ReviewUxEscalateTest(unittest.TestCase):
         )
         self.assertEqual(r_bad.returncode, 3)
 
+    def test_provider_switch_and_mission_override(self):
+        # Default provider is claude
+        r0 = subprocess.run(
+            [sys.executable, STATE, "provider", "get"],
+            env=self.env, capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(r0.stdout.strip(), "claude")
+
+        # Switch global provider to codex
+        r_set = subprocess.run(
+            [sys.executable, STATE, "provider", "set", "codex", "--json"],
+            env=self.env, capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(json.loads(r_set.stdout)["provider"], "codex")
+
+        r_imp = subprocess.run(
+            [sys.executable, STATE, "role", "get", "implementer"],
+            env=self.env, capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(r_imp.stdout.strip(), "--agent codex --model gpt-6.2-sol --effort medium")
+
+        r_rev = subprocess.run(
+            [sys.executable, STATE, "role", "get", "reviewer"],
+            env=self.env, capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(r_rev.stdout.strip(), "--agent codex --model gpt-6.3-astra --effort high")
+
+        # Switch global provider to antigravity (using alias agy)
+        r_agy = subprocess.run(
+            [sys.executable, STATE, "provider", "set", "agy"],
+            env=self.env, capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(r_agy.stdout.strip(), "antigravity")
+
+        r_rdr = subprocess.run(
+            [sys.executable, STATE, "role", "get", "reader"],
+            env=self.env, capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(r_rdr.stdout.strip(), "--agent antigravity --model gemini-4-hydrogen --effort high")
+
+        # Per-mission provider override takes precedence over global provider
+        subprocess.run(
+            [sys.executable, STATE, "new", "app", "m-prov", "--run-id", "run_1", "--provider", "codex"],
+            env=self.env, capture_output=True, text=True, check=True,
+        )
+        r_m = subprocess.run(
+            [sys.executable, STATE, "role", "get", "advisor", "--mission", "app", "m-prov"],
+            env=self.env, capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(r_m.stdout.strip(), "--agent codex --model gpt-6.3-astra --effort medium --keep-open")
+
+        # Explicit --provider flag overrides everything
+        r_flag = subprocess.run(
+            [sys.executable, STATE, "role", "get", "implementer", "--provider", "claude"],
+            env=self.env, capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(r_flag.stdout.strip(), "--agent claude --model opus --effort medium")
+
+        # Unknown provider exits 3
+        r_err = subprocess.run(
+            [sys.executable, STATE, "provider", "set", "unknown_llm"],
+            env=self.env, capture_output=True, text=True,
+        )
+        self.assertEqual(r_err.returncode, 3)
+
     def test_proposal_draft_eval_and_metrics_risk_tier(self):
         r_p = subprocess.run(
             [sys.executable, STATE, "proposal", "add", "--title", "T", "--why", "W",

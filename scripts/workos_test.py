@@ -210,6 +210,28 @@ class WorkOSTest(unittest.TestCase):
         self.assertEqual(len(eb_calls), 1)
         self.assertIn("--format=cjs", eb_calls[0])
 
+    def test_sync_skills_links_and_skips_existing(self):
+        src = os.path.join(self.tmp.name, "claude-skills")
+        t1 = os.path.join(self.tmp.name, "gemini-skills")
+        t2 = os.path.join(self.tmp.name, "agents-skills")
+        os.makedirs(os.path.join(src, "autogate"), exist_ok=True)
+        with open(os.path.join(src, "autogate", "SKILL.md"), "w") as f:
+            f.write("# autogate\n")
+        os.makedirs(os.path.join(src, "not-a-skill"), exist_ok=True)
+        os.makedirs(os.path.join(t1, "autogate"), exist_ok=True)
+
+        res = workos.sync_skills(
+            claude_skills_dir=src,
+            target_dirs=[t1, t2],
+            import_plugins=False,
+        )
+        self.assertTrue(res["ok"])
+        self.assertEqual(len(res["linked"]), 1)
+        self.assertEqual(res["linked"][0]["target"], os.path.join(t2, "autogate"))
+        self.assertTrue(os.path.islink(os.path.join(t2, "autogate")))
+        self.assertEqual(len(res["skipped"]), 1)
+        self.assertEqual(res["skipped"][0]["target"], os.path.join(t1, "autogate"))
+
 
 if __name__ == "__main__":
     unittest.main()

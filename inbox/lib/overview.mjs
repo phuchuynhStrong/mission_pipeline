@@ -181,6 +181,7 @@ export async function readCoordinatorHealth(home, nowMs = Date.now()) {
   return {
     run_id: typeof coord?.run_id === 'string' ? coord.run_id : null,
     terminal: typeof coord?.terminal === 'string' ? coord.terminal : (typeof hb?.terminal === 'string' ? hb.terminal : null),
+    provider: typeof coord?.provider === 'string' && coord.provider ? coord.provider : 'claude',
     heartbeat_at: hbAt,
     heartbeat_age_sec: ageSec,
     watchdog_paused: paused,
@@ -321,10 +322,17 @@ export async function overview({ workerList = defaultWorkerList, listItems, home
   const epics = rawEpics.map((e) => epicView(e, [...missions, ...extra]));
   const { listSchedules } = await import('./schedules.mjs');
   const schedules = await listSchedules({ home, now });
+  const { readProvider } = await import('./provider.mjs');
+  const providerInfo = await readProvider(home);
   const coordinator = await readCoordinatorHealth(home, now());
   const activeWorkers = workers.filter((w) => w.liveness === 'live' || w.state === 'running' || w.state === 'waiting').length;
   coordinator.active_workers = activeWorkers;
   coordinator.safe_to_restart = !workers_error && activeWorkers === 0;
 
-  return { generated: new Date(now()).toISOString(), missions, workers, workers_error, notices, items, epics, schedules, coordinator };
+  return {
+    generated: new Date(now()).toISOString(),
+    missions, workers, workers_error, notices, items, epics, schedules, coordinator,
+    provider: providerInfo.provider,
+    providers: providerInfo.providers,
+  };
 }

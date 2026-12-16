@@ -38,18 +38,20 @@ python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py owner-repo <repo>   # <r
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py file write <slug> <id> mission.md <<'MISSION_EOF'
 # text on stdin through that quoted heredoc, closed by a MISSION_EOF line; never the Write tool
 
+# provider & role config (single source of truth: references/providers.json + ~/.claude/pipeline/provider.json + optional roles.json overrides)
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py provider get               # -> claude | codex | antigravity
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py provider set <name>        # switch global worker provider
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py provider list [--json]
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py role get <role> [--mission <slug> <id>] [--provider <p>]  # -> --agent ... --model ... --effort ... [--keep-open]
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py role list [--provider <p>] [--json]
+
 # readers, senior, planner: the mission's repo, never `current` (the coordinator's own folder)
+# Always expand <role_flags> from `state.py role get <role> --mission <slug> <id>` (never hardcode --agent claude).
 orca orchestration worker-start --spec "<spec text>" --task-title "<role> <id>" \
-  --worktree path:<repo> --agent claude --model claude-haiku-5-5 --effort high --run <shared> --json   # reader
-orca orchestration worker-start --spec "..." --task-title "validator <id>" \
-  --worktree path:<repo> --agent claude --model opus --effort medium --run <shared> --json
-orca orchestration worker-start --spec "..." --task-title "senior <id>" \
-  --worktree path:<repo> --agent claude --model opus --effort high --run <shared> --json
-orca orchestration worker-start --spec "..." --task-title "planner <id>" \
-  --worktree path:<repo> --agent claude --model opus --effort medium --run <shared> --json
+  --worktree path:<repo> <role_flags> --run <shared> --json   # reader, validator, senior, planner
 # a reader on another registered repo (e.g. the backend): exact workspace, never `current`
 orca orchestration worker-start --spec "..." --task-title "reader <angle> <id>" \
-  --worktree path:/abs/path/of/registered/repo --agent claude --model claude-haiku-5-5 --effort high --run <shared> --json
+  --worktree path:/abs/path/of/registered/repo <reader_flags> --run <shared> --json
 
 # ticket state (missions with a ticket; never --current: the coordinator is not in the linked worktree)
 orca linear issue <TICKET> --json                                            # -> state name + type
@@ -67,29 +69,26 @@ python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py move-doc <slug> <id> --t
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py remove-old-plan <slug> <id>               # Cleanup -> {"removed","kept"}
 orca worktree rm --worktree name:<id> --json                                 # Finish only; never --force
 
-# role config (single source of truth: references/roles.json + optional ~/.claude/pipeline/roles.json overrides)
-python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py role get <role>            # -> --agent ... --model ... --effort ... [--keep-open]
-python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py role list [--json]
-
 # implementers, reviewer, greptile reviewer: mission worktree
+# Expand <role_flags> from `state.py role get <role> --mission <slug> <id>`.
 orca orchestration worker-start --spec "..." --task-title "build <id> task <n>" \
-  --worktree name:<id> --agent claude --model opus --effort medium --run <shared> --json
+  --worktree name:<id> <implementer_flags> --run <shared> --json
 orca orchestration worker-start --spec "..." --task-title "build <id> task <n>" \
   --worktree name:<id> --terminal <handle> --run <shared> --json                         # reuse (serial build only; a fix round is a fresh worker)
 orca orchestration worker-start --spec "..." --task-title "review <id> r<n>" \
-  --worktree name:<id> --agent claude --model opus --effort high --run <shared> --json
+  --worktree name:<id> <reviewer_flags> --run <shared> --json
 orca orchestration worker-start --spec "..." --task-title "precheck <id>" \
-  --worktree name:<id> --agent claude --model opus --effort medium --run <shared> --json
+  --worktree name:<id> <precheck_flags> --run <shared> --json
 orca orchestration worker-start --spec "..." --task-title "owner page <id>" \
-  --worktree name:<id> --agent claude --model opus --effort medium --run <shared> --json
+  --worktree name:<id> <owner_page_flags> --run <shared> --json
 orca orchestration worker-start --spec "..." --task-title "qa draft <id>" \
-  --worktree name:<id> --agent claude --model opus --effort medium --run <shared> --json
+  --worktree name:<id> <qa_draft_flags> --run <shared> --json
 orca orchestration worker-start --spec "..." --task-title "greptile <id> PR <n>" \
-  --worktree name:<id> --agent claude --model opus --effort high --run <shared> --json
+  --worktree name:<id> <greptile_flags> --run <shared> --json
 
 # advisor (auto-pilot; one terminal per mission or epic, lazy spawn + reuse)
 orca orchestration worker-start --spec-file <path> --task-title "advisor <id-or-eid> #<n>" \
-  --worktree path:<repo> --agent claude --model claude-fable-5-2 --effort medium --keep-open --run <shared> --json
+  --worktree path:<repo> <advisor_flags> --run <shared> --json
 orca orchestration worker-start --spec-file <path> --task-title "advisor <id-or-eid> #<n>" \
   --terminal <advisor_handle> --run <shared> --json                                       # reuse for subsequent keypoints
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py escalate <slug> <id> --station <S> --question '<Q>' \

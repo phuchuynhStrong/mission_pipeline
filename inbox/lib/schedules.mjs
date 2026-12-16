@@ -180,11 +180,12 @@ export async function listSchedules({ home = defaultHome(), now = Date.now } = {
 }
 
 export async function createSchedule({
-  home = defaultHome(), ticket = '', group_name = '', prompt = '', repo, base_branch = '', start_at, autopilot = false, mode = 'normal',
+  home = defaultHome(), ticket = '', group_name = '', prompt = '', repo, base_branch = '', start_at, autopilot = false, mode = 'normal', provider = '',
 }) {
   const at = isoNow();
   const id = `sched-${compactStamp()}-${crypto.randomBytes(2).toString('hex')}`;
   const validMode = ['normal', 'plan', 'brainstorm'].includes(mode) ? mode : 'normal';
+  const cleanProvider = typeof provider === 'string' ? provider.trim().toLowerCase() : '';
   const sched = {
     id,
     ticket: String(ticket || '').trim(),
@@ -195,6 +196,7 @@ export async function createSchedule({
     base_branch: String(base_branch || '').trim(),
     autopilot: Boolean(autopilot),
     mode: validMode,
+    ...(cleanProvider ? { provider: cleanProvider } : {}),
     start_at: String(start_at),
     status: 'scheduled',
     created: at,
@@ -325,7 +327,7 @@ export function parseTicketList(rawTicket = '', rawTickets = null) {
   return out;
 }
 
-export function launchBody({ id = '', ticket = '', tickets = null, group_name = '', prompt = '', repo = '', base_branch = '', autopilot = false, mode = 'normal' }) {
+export function launchBody({ id = '', ticket = '', tickets = null, group_name = '', prompt = '', repo = '', base_branch = '', autopilot = false, mode = 'normal', provider = '' }) {
   const lines = [id ? `Start pipeline from schedule ${id}:` : 'Start pipeline from Factory Inbox:'];
   const list = parseTicketList(ticket, tickets);
   if (list.length > 1) {
@@ -339,6 +341,7 @@ export function launchBody({ id = '', ticket = '', tickets = null, group_name = 
   if (base_branch) lines.push(`base_branch: ${base_branch}`);
   if (mode === 'plan') lines.push('mode: plan-only (--plan-only)');
   else if (mode === 'brainstorm') lines.push('spec_mode: brainstorm');
+  if (typeof provider === 'string' && provider.trim()) lines.push(`provider: ${provider.trim().toLowerCase()}`);
   lines.push(`autopilot: ${autopilot ? 'true' : 'false'}`);
   return lines.join('\n');
 }

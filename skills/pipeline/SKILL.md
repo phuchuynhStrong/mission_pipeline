@@ -16,27 +16,36 @@ must be able to type into a brainstorm senior's terminal, and only Orca workers 
 
 ## Roles
 
-| Role | Agent | `--model` | `--effort` | Worktree | Reads | Reports (`worker_done`) |
-|---|---|---|---|---|---|---|
-| reader (1..N) | claude | claude-haiku-5-5 | high | `path:<repo>` (or another exact registered repo) | mission.md | `--report-path` readings file |
-| validator | claude | opus | medium | `path:<repo>` | mission.md + readings | body `CLEAR` (`--report-path` validate.md) or `UNCLEAR: <n> questions — <line>` (`--report-path` validate.html) |
-| senior (auto) | claude | opus | high | `path:<repo>` | mission.md + readings + validate.md (+ answers) | `--report-path` spec path (spec has an Assumptions section) |
-| senior (brainstorm) | claude | opus | high | `path:<repo>` | mission.md + readings | `--report-path` spec path, after the user confirms it in its terminal |
-| planner (also plan only) | claude | opus | medium | `path:<repo>` | spec | `--report-path` plan path, body `tasks: N; parallel: yes/no; spec-is-plan: yes/no` |
-| implementer | claude | opus | medium (high on fix round) | mission worktree | plan (one task) + factory-lessons.md, or review report (fix round) | `--outcome`, `--files-modified` |
-| reviewer | claude | opus | high | mission worktree | spec + plan + `git diff` | body `APPROVED` (+ writes pr-body.md), `FIX: <line>` or `NEEDS_USER: <line>` |
-| greptile reviewer | claude | opus | high | mission worktree | PR comments via `gh` + code | body `GREPTILE_OK: <score>` or `NEEDS_USER: <score> — <line>` |
-| precheck | claude | opus | medium | mission worktree | ticket + the app ({precheck_method}: /autogate --no-save-tests or /dev-check --auto; read-only) | body `SKIPPED: no app code` or `GATE: <word> — <line>` (`--report-path` report.html) |
-| ticket post | claude | sonnet | medium | mission worktree | precheck.json (else autogate.json) + marked shots | body `POSTED: <url>` (`--report-path` ticket-post.json) |
-| ui reviewer | claude | opus | medium | mission worktree | marked precheck screens + `git diff` + ticket design (skill field-ux-review) | body `APPROVED`, `FIX: <line>` or `NEEDS_USER: <line>` (`--report-path` ui-review-N.md) |
-| owner page | claude | opus | medium | mission worktree | PR, diff, spec, ticket, precheck report | body `RISK: <Low\|Medium\|High> — <line>`, `--report-path` the page |
-| orderer (epic) | claude | opus | medium | `path:<repo>` | epic.md + relations.json + each child's plan | `--report-path` order.json (writes order.html), body `ORDER: <n> waits` |
-| plan re-check (epic) | claude | opus | medium | mission worktree | spec + plan + the merges it waited for | body `PLAN_OK`, `PLAN_UPDATED` + `tasks:` line, `SPEC_STALE: <line>` or `FAILED: <line>` |
-| qa draft | claude | opus | medium | mission worktree | ticket, PR, diff | body `PUBLISHED: <url>` (page published, ticket comment posted) or `CONFIRM: <n>` (not published); `--report-path` the page |
-| advisor (autopilot) | claude | claude-fable-5-2 | medium | `path:<repo>` (`--keep-open`, reused via `--terminal`) | mission/epic, spec, plan, detail page, `advisor-log.md` | body `DECISION: <option or answer>` or `ESCALATE_HUMAN: <reason>`; `--report-path` decision note |
-| discuss (inbox Q&A) | claude | opus | medium | worktree or `path:<repo>` (`--keep-open`, reused via `--terminal`) | detail page, spec, diff, inbox thread | body `REPLIED: <summary>`; `--report-path` reply text |
+Worker LLM provider is configurable globally (`state.py provider set claude|codex|antigravity`,
+default `claude`, stored in `~/.claude/pipeline/provider.json`) and optionally per mission
+(`--provider <claude|codex|antigravity>` at `state.py new`, from `/pipeline --provider ...` or
+`provider: <p>` in a Launch/schedule ask). **Always resolve `--agent`, `--model`, `--effort`
+(and `--keep-open`) with `python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py role get <role> --mission <slug> <id>`**
+(or `state.py role get <role>` when not tied to a mission) — never hardcode `--agent claude`.
+Provider presets live in `references/providers.json`; per-role overrides in `~/.claude/pipeline/roles.json`
+still merge on top. The table below shows the Claude default preset as reference:
 
-Task-spec templates: `references/roles.md`. Role agent/model/effort config: `references/roles.json` (user overrides in `~/.claude/pipeline/roles.json`; resolve with `python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py role get <role>`). Fill every `{placeholder}`; a worker sees only its spec.
+| Role | Default (`claude`) | `--effort` | Worktree | Reads | Reports (`worker_done`) |
+|---|---|---|---|---|---|
+| reader (1..N) | claude-haiku-5-5 | high | `path:<repo>` (or another exact registered repo) | mission.md | `--report-path` readings file |
+| validator | opus | medium | `path:<repo>` | mission.md + readings | body `CLEAR` (`--report-path` validate.md) or `UNCLEAR: <n> questions — <line>` (`--report-path` validate.html) |
+| senior (auto) | opus | high | `path:<repo>` | mission.md + readings + validate.md (+ answers) | `--report-path` spec path (spec has an Assumptions section) |
+| senior (brainstorm) | opus | high | `path:<repo>` | mission.md + readings | `--report-path` spec path, after the user confirms it in its terminal |
+| planner (also plan only) | opus | medium | `path:<repo>` | spec | `--report-path` plan path, body `tasks: N; parallel: yes/no; spec-is-plan: yes/no` |
+| implementer | opus | medium (high on fix round) | mission worktree | plan (one task) + factory-lessons.md, or review report (fix round) | `--outcome`, `--files-modified` |
+| reviewer | opus | high | mission worktree | spec + plan + `git diff` | body `APPROVED` (+ writes pr-body.md), `FIX: <line>` or `NEEDS_USER: <line>` |
+| greptile reviewer | opus | high | mission worktree | PR comments via `gh` + code | body `GREPTILE_OK: <score>` or `NEEDS_USER: <score> — <line>` |
+| precheck | opus | medium | mission worktree | ticket + the app ({precheck_method}: /autogate --no-save-tests or /dev-check --auto; read-only) | body `SKIPPED: no app code` or `GATE: <word> — <line>` (`--report-path` report.html) |
+| ticket post | sonnet | medium | mission worktree | precheck.json (else autogate.json) + marked shots | body `POSTED: <url>` (`--report-path` ticket-post.json) |
+| ui reviewer | opus | medium | mission worktree | marked precheck screens + `git diff` + ticket design (skill field-ux-review) | body `APPROVED`, `FIX: <line>` or `NEEDS_USER: <line>` (`--report-path` ui-review-N.md) |
+| owner page | opus | medium | mission worktree | PR, diff, spec, ticket, precheck report | body `RISK: <Low\|Medium\|High> — <line>`, `--report-path` the page |
+| orderer (epic) | opus | medium | `path:<repo>` | epic.md + relations.json + each child's plan | `--report-path` order.json (writes order.html), body `ORDER: <n> waits` |
+| plan re-check (epic) | opus | medium | mission worktree | spec + plan + the merges it waited for | body `PLAN_OK`, `PLAN_UPDATED` + `tasks:` line, `SPEC_STALE: <line>` or `FAILED: <line>` |
+| qa draft | opus | medium | mission worktree | ticket, PR, diff | body `PUBLISHED: <url>` (page published, ticket comment posted) or `CONFIRM: <n>` (not published); `--report-path` the page |
+| advisor (autopilot) | claude-fable-5-2 | medium | `path:<repo>` (`--keep-open`, reused via `--terminal`) | mission/epic, spec, plan, detail page, `advisor-log.md` | body `DECISION: <option or answer>` or `ESCALATE_HUMAN: <reason>`; `--report-path` decision note |
+| discuss (inbox Q&A) | opus | medium | worktree or `path:<repo>` (`--keep-open`, reused via `--terminal`) | detail page, spec, diff, inbox thread | body `REPLIED: <summary>`; `--report-path` reply text |
+
+Task-spec templates: `references/roles.md`. Role agent/model/effort config: `references/providers.json` + `references/roles.json` (global provider in `~/.claude/pipeline/provider.json`, per-role overrides in `~/.claude/pipeline/roles.json`; resolve with `python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py role get <role> [--mission <slug> <id>]`). Fill every `{placeholder}`; a worker sees only its spec.
 
 **Terminals close when the job is done.** The moment a worker's `worker_done` is recorded in
 the state file, run `worker-release --dispatch <id>`. If the receipt says `retained` (Orca
@@ -399,8 +408,8 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
       most, so the build step can be improved (`/factory-weekly`).
    2. `stage=build stages.build.status=active note="back to build: <gate> #<n>"`
       `events+="back to build: <gate> #<n>"`, `attention=null`.
-   3. Start a fix-round implementer (roles.md "implementer (fix round)", `--worktree name:<id> --agent claude
-      --model opus --effort high`, `{review_path}` = the fix request, `{decisions}` = their text or empty,
+   3. Start a fix-round implementer (roles.md "implementer (fix round)", `--worktree name:<id>` plus the
+      flags from `state.py role get implementer_fix --mission <repo-basename> <id>`, `{review_path}` = the fix request, `{decisions}` = their text or empty,
       `{round}` = n). End the turn.
    On its `succeeded`: release it, `stages.build.status=done`, then step 7 (the reviewer runs again, all
    earlier reports and fix requests listed as previous reports). After the reviewer's `APPROVED`: no PR yet
@@ -710,8 +719,8 @@ with `state.py set` (for an epic, also update all its open children) and reply.
      If the epic's Advisor already has an unsettled dispatch in `advisor.dispatches`, append the
      stop `{slug, id, station, question, options, detail_path}` to `epic.advisor.queue` and wait.
   3. **Lazy spawn / reuse:** If `advisor.terminal` is empty, start `roles.md` "advisor" with
-     `--worktree path:<repo> --agent claude --model claude-fable-5-2 --effort medium --keep-open
-     --run <shared>`, rename it `advisor <id-or-eid>`, and record `advisor.terminal=<handle>`.
+     `--worktree path:<repo>` plus the flags from `state.py role get advisor --mission <slug> <id>`
+     (which includes `--keep-open`) and `--run <shared>`, rename it `advisor <id-or-eid>`, and record `advisor.terminal=<handle>`.
      Otherwise reuse it with `--terminal <advisor.terminal> --run <shared>` (omit `--agent`,
      `--model`, `--effort`, `--worktree`); if the terminal is gone, clear `advisor.terminal` and
      spawn a fresh one. Record `advisor.dispatches+=<dispatchId>` and a lane `advisor <station>`.

@@ -2187,6 +2187,15 @@ body.modal-open { overflow: hidden; }
   </a>
   <div class="fleet-box" id="fleet-box" hidden></div>
   <div class="side-foot">
+    <div class="coord-box" id="provider-box" style="margin-bottom:8px">
+      <div class="coord-top" style="margin-bottom:6px"><span>Global CLI</span><span id="provider-cur" style="margin-left:auto;font-size:11px;color:var(--ink-3)">Claude</span></div>
+      <div class="seg-ctrl" id="provider-ctrl" role="radiogroup" aria-label="Global LLM CLI provider">
+        <button type="button" data-provider="claude" class="on" title="Use Claude CLI for workers &amp; coordinator">Claude</button>
+        <button type="button" data-provider="codex" title="Use Codex CLI for workers &amp; coordinator">Codex</button>
+        <button type="button" data-provider="antigravity" title="Use Antigravity CLI for workers &amp; coordinator">AGY</button>
+      </div>
+      <div id="provider-coord-row" style="margin-top:6px" hidden></div>
+    </div>
     <div class="coord-box" id="coord-box">
       <div class="coord-top"><span class="pulse-dot" id="coord-dot"></span><span id="coord-lbl">Coordinator</span></div>
       <div class="coord-sub"><span id="coord-age">—</span><span id="conn">connecting…</span></div>
@@ -2408,6 +2417,15 @@ body.modal-open { overflow: hidden; }
         <button type="button" data-mode="normal" class="on">Auto spec &amp; build</button>
         <button type="button" data-mode="brainstorm">Brainstorm spec</button>
         <button type="button" data-mode="plan">Plan only</button>
+      </div>
+    </div>
+    <div class="field">
+      <label>Worker LLM provider</label>
+      <div class="seg-ctrl" id="lm-provider-ctrl" role="radiogroup" aria-label="Worker LLM provider">
+        <button type="button" data-provider="" id="lm-prov-def" class="on">Default</button>
+        <button type="button" data-provider="claude">Claude</button>
+        <button type="button" data-provider="codex">Codex</button>
+        <button type="button" data-provider="antigravity">Antigravity</button>
       </div>
     </div>
     <div class="field" id="lm-machine-wrap" hidden>
@@ -3722,7 +3740,92 @@ body.modal-open { overflow: hidden; }
     el.hidden = false;
   }
 
+  function providerLabel(p) {
+    if (p === "codex") return "Codex";
+    if (p === "antigravity") return "Antigravity";
+    return "Claude";
+  }
+
+  function renderProviderBox() {
+    const box = $("provider-box");
+    const ctrl = $("provider-ctrl");
+    const cur = $("provider-cur");
+    const coordRow = $("provider-coord-row");
+    if (!box || !ctrl) return;
+    const isHub = Boolean(state && state.mode === "hub");
+    box.hidden = false;
+    const active = str((state && state.provider) || "claude");
+    if (cur) cur.textContent = providerLabel(active);
+    for (const b of ctrl.querySelectorAll("button")) {
+      b.classList.toggle("on", b.dataset.provider === active);
+    }
+    const defBtn = $("lm-prov-def");
+    if (defBtn) defBtn.textContent = "Default (" + providerLabel(active) + ")";
+    if (coordRow) {
+      const c = state && state.coordinator;
+      const coordProv = str((c && c.provider) || "claude");
+      if (!isHub && c && coordProv !== active) {
+        coordRow.hidden = false;
+        const btn = h("button", {
+          type: "button",
+          class: "btn sm pri",
+          style: "width:100%",
+          title: "Close the running " + providerLabel(coordProv) + " coordinator and relaunch on " + providerLabel(active),
+          onclick: async () => {
+            btn.disabled = true;
+            try {
+              const r = await api("/api/coordinator/restart", { method: "POST", body: JSON.stringify({ provider: active }) });
+              if (r.ok) {
+                toast("Coordinator restarted on " + providerLabel(active));
+                load();
+              } else {
+                const msg = str((r.body && r.body.error) || ("HTTP " + r.status));
+                if (r.status === 409 && confirm(msg + "\n\nForce restart coordinator on " + providerLabel(active) + " anyway?")) {
+                  const rf = await api("/api/coordinator/restart", { method: "POST", body: JSON.stringify({ provider: active, force: true }) });
+                  if (rf.ok) { toast("Coordinator restarted on " + providerLabel(active)); load(); }
+                  else toast("Restart failed: " + str((rf.body && rf.body.error) || rf.status), "err");
+                } else {
+                  toast("Restart skipped: " + msg, "err");
+                }
+              }
+            } finally { btn.disabled = false; }
+          },
+        }, "Restart coordinator on " + providerLabel(active));
+        coordRow.replaceChildren(
+          h("div", { class: "coord-sub", style: "margin-bottom:4px" }, "Coordinator on " + providerLabel(coordProv)),
+          btn
+        );
+      } else {
+        coordRow.hidden = true;
+        coordRow.replaceChildren();
+      }
+    }
+  }
+
+  if ($("provider-ctrl")) {
+    for (const btn of $("provider-ctrl").querySelectorAll("button")) {
+      btn.addEventListener("click", async () => {
+        const next = btn.dataset.provider;
+        if (!next) return;
+        const isHub = Boolean(state && state.mode === "hub");
+        if (!isHub && state && state.provider === next) return;
+        const body = { provider: next };
+        if (isHub) body.machine_id = machineFilter || "__all__";
+        const r = await api("/api/provider", { method: "POST", body: JSON.stringify(body) });
+        if (r.ok && r.body) {
+          if (state) state.provider = r.body.provider || next;
+          renderProviderBox();
+          toast("Global CLI set to " + providerLabel(r.body.provider || next));
+          if (isHub) load();
+        } else {
+          toast("Failed to switch CLI: " + str(r.body && r.body.error || r.status), "err");
+        }
+      });
+    }
+  }
+
   function renderCoordinator(c) {
+    renderProviderBox();
     const dot = $("coord-dot");
     const lbl = $("coord-lbl");
     const ag = $("coord-age");
@@ -7044,12 +7147,20 @@ body.modal-open { overflow: hidden; }
     }));
   }
 
-  let reposLoaded = false, launchMode = "normal";
+  let reposLoaded = false, launchMode = "normal", launchProvider = "";
   for (const btn of $("lm-mode-ctrl").querySelectorAll("button")) {
     btn.addEventListener("click", () => {
       launchMode = btn.dataset.mode;
       for (const b of $("lm-mode-ctrl").querySelectorAll("button")) b.classList.toggle("on", b === btn);
     });
+  }
+  if ($("lm-provider-ctrl")) {
+    for (const btn of $("lm-provider-ctrl").querySelectorAll("button")) {
+      btn.addEventListener("click", () => {
+        launchProvider = btn.dataset.provider || "";
+        for (const b of $("lm-provider-ctrl").querySelectorAll("button")) b.classList.toggle("on", b === btn);
+      });
+    }
   }
   function setLocalDt(d) {
     const p = (n) => String(n).padStart(2, "0");
@@ -7229,6 +7340,7 @@ body.modal-open { overflow: hidden; }
     $("lm-submit").disabled = true;
     try {
       const payload = { ticket, group_name, prompt, repo, base_branch, start_at, autopilot, mode: launchMode };
+      if (launchProvider) payload.provider = launchProvider;
       if (machine_id) payload.machine_id = machine_id;
       const r = await api("/api/launch", { method: "POST", body: JSON.stringify(payload) });
       if (!r.ok) { errEl.textContent = str(r.body && r.body.error || ("HTTP " + r.status)); errEl.hidden = false; }

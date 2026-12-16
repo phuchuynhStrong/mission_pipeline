@@ -9,6 +9,8 @@ Subcommands:
   workos.py open           Launch/focus Factory in chromeless app mode, Orca browser, or default browser
   workos.py install-cli    Symlink `bin/factory` into ~/.local/bin (or custom dir)
   workos.py install-dulse  Install/sync the bundled Dulse extension into Dulse's extensions folder
+  workos.py provider       Show or switch the global worker LLM provider (claude, codex, antigravity)
+  workos.py sync-skills    Sync ~/.claude/skills and Claude plugins to Antigravity (~/.gemini/config) & Codex (~/.agents/skills)
 """
 import argparse
 import datetime
@@ -618,6 +620,71 @@ def install_dulse_extension(plugin_root=None, target_dir=DEFAULT_DULSE_EXT_DIR,
     return {"ok": True, "source": src, "target": dest, "copied": copied, "bundled": bundled}
 
 
+def sync_skills(claude_skills_dir=None, target_dirs=None, import_plugins=True,
+                dry_run=False, run_cmd=subprocess.run):
+    """Symlink loose ~/.claude/skills/* into Antigravity & shared agent skill dirs, and run `agy plugin import claude`."""
+    src_dir = os.path.abspath(os.path.expanduser(claude_skills_dir or "~/.claude/skills"))
+    targets = [
+        os.path.abspath(os.path.expanduser(d))
+        for d in (target_dirs or ["~/.gemini/config/skills", "~/.agents/skills"])
+    ]
+    linked = []
+    skipped = []
+    errors = []
+
+    if os.path.isdir(src_dir):
+        for name in sorted(os.listdir(src_dir)):
+            if name.startswith("."):
+                continue
+            src = os.path.join(src_dir, name)
+            if not os.path.isdir(src) or not os.path.isfile(os.path.join(src, "SKILL.md")):
+                continue
+            for tdir in targets:
+                dst = os.path.join(tdir, name)
+                if os.path.lexists(dst):
+                    skipped.append({"skill": name, "target": dst, "reason": "exists"})
+                    continue
+                if dry_run:
+                    linked.append({"skill": name, "src": src, "target": dst, "dry_run": True})
+                    continue
+                try:
+                    os.makedirs(tdir, exist_ok=True)
+                    os.symlink(src, dst)
+                    linked.append({"skill": name, "src": src, "target": dst})
+                except OSError as exc:
+                    errors.append(f"symlink {dst}: {exc}")
+
+    plugin_import = {"attempted": False, "ok": True, "output": ""}
+    if import_plugins:
+        agy_bin = shutil.which("agy")
+        if agy_bin:
+            plugin_import["attempted"] = True
+            if dry_run:
+                plugin_import["output"] = "(dry-run) would run: agy plugin import claude"
+            else:
+                try:
+                    r = run_cmd([agy_bin, "plugin", "import", "claude"], capture_output=True, text=True, timeout=120)
+                    plugin_import["ok"] = (r.returncode == 0)
+                    plugin_import["output"] = ((r.stdout or "") + (r.stderr or "")).strip()
+                    if r.returncode != 0:
+                        errors.append(f"agy plugin import claude exited {r.returncode}")
+                except (OSError, subprocess.TimeoutExpired) as exc:
+                    plugin_import["ok"] = False
+                    plugin_import["output"] = str(exc)
+                    errors.append(f"agy plugin import claude: {exc}")
+
+    return {
+        "ok": len(errors) == 0,
+        "source": src_dir,
+        "targets": targets,
+        "linked": linked,
+        "skipped": skipped,
+        "plugin_import": plugin_import,
+        "errors": errors,
+        "dry_run": dry_run,
+    }
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="factory", description="Mission Pipeline WorkOS CLI")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -688,6 +755,22 @@ def main(argv=None):
     cn.add_argument("--canary", choices=["A", "B", "C", "all"], default="all")
     cn.add_argument("--live", action="store_true")
     cn.add_argument("--json", action="store_true", dest="as_json")
+
+    # provider
+    pv = sub.add_parser("provider", help="Show or switch the global LLM CLI provider (claude, codex, antigravity)")
+    pv.add_argument("name", nargs="?", default=None, help="Provider to activate (claude, codex, antigravity); omit to show current")
+    pv.add_argument("--restart", action="store_true", help="Also restart the persistent coordinator onto the active provider")
+    pv.add_argument("--force", action="store_true", help="With --restart, restart even if active workers are running")
+    pv.add_argument("--workspace", default=cs.default_workspace(), help="Coordinator workspace path (for --restart)")
+    pv.add_argument("--pipeline-home", default=None)
+    pv.add_argument("--json", action="store_true", dest="as_json")
+
+    # sync-skills
+    ss = sub.add_parser("sync-skills", help="Sync ~/.claude/skills and Claude plugins to Antigravity & Codex")
+    ss.add_argument("--claude-skills-dir", default=None)
+    ss.add_argument("--no-plugins", action="store_true", help="Skip `agy plugin import claude`")
+    ss.add_argument("--dry-run", action="store_true")
+    ss.add_argument("--json", action="store_true", dest="as_json")
 
     a = p.parse_args(argv)
 
@@ -800,6 +883,62 @@ def main(argv=None):
             cmd.append("--json")
         r = subprocess.run(cmd)
         return r.returncode
+
+    if a.cmd == "provider":
+        here = os.path.dirname(os.path.abspath(__file__))
+        state_py = os.path.join(here, "state.py")
+        watchdog_py = os.path.join(here, "watchdog.py")
+        env = dict(os.environ)
+        if a.pipeline_home:
+            env["PIPELINE_HOME"] = os.path.abspath(os.path.expanduser(a.pipeline_home))
+        if a.name:
+            cmd = [sys.executable, "-I", state_py, "provider", "set", a.name]
+            if a.as_json and not a.restart:
+                cmd.append("--json")
+            r = subprocess.run(cmd, env=env, capture_output=a.restart, text=True)
+            if r.returncode != 0:
+                if a.restart and r.stderr:
+                    sys.stderr.write(r.stderr)
+                return r.returncode
+        elif not a.restart:
+            cmd = [sys.executable, "-I", state_py, "provider", "list"]
+            if a.as_json:
+                cmd.append("--json")
+            r = subprocess.run(cmd, env=env)
+            return r.returncode
+        if a.restart:
+            rcmd = [sys.executable, "-I", watchdog_py, "restart", "--workspace", a.workspace]
+            if a.force:
+                rcmd.append("--force")
+            if a.as_json:
+                rcmd.append("--json")
+            rr = subprocess.run(rcmd, env=env)
+            return rr.returncode
+        return 0
+
+    if a.cmd == "sync-skills":
+        res = sync_skills(
+            claude_skills_dir=a.claude_skills_dir,
+            import_plugins=not a.no_plugins,
+            dry_run=a.dry_run,
+        )
+        if a.as_json:
+            print(json.dumps(res, indent=2))
+        else:
+            prefix = "(dry-run) " if res["dry_run"] else ""
+            for item in res["linked"]:
+                print(f"{prefix}linked {item['skill']} -> {item['target']}")
+            if not res["linked"]:
+                print(f"{prefix}no new skills to link from {res['source']}")
+            pi = res["plugin_import"]
+            if pi["attempted"]:
+                status = "ok" if pi["ok"] else "failed"
+                print(f"{prefix}agy plugin import claude: {status}")
+                if pi["output"]:
+                    print(pi["output"])
+            for err in res["errors"]:
+                print(f"ERROR: {err}", file=sys.stderr)
+        return 0 if res["ok"] else 1
 
     return 1
 

@@ -60,9 +60,13 @@ def rule(prefix):
     return f"Bash({prefix}:*)"
 
 
-def settings(plugin_root):
-    root = plugin_root.rstrip("/")
-    py = [f"python3 -I {root}/scripts/{s}" for s in SCRIPTS]
+def settings(plugin_root, extra_roots=None):
+    roots = [plugin_root.rstrip("/")]
+    for r in (extra_roots or []):
+        cr = r.rstrip("/")
+        if cr and cr not in roots:
+            roots.append(cr)
+    py = [f"python3 -I {r}/scripts/{s}" for r in roots for s in SCRIPTS]
     return {
         "permissions": {
             "defaultMode": "acceptEdits",
@@ -72,10 +76,51 @@ def settings(plugin_root):
         "hooks": {
             "SessionStart": [{
                 "matcher": "compact",
-                "hooks": [{"type": "command", "command": f"python3 -I {root}/scripts/state.py note show"}],
+                "hooks": [{"type": "command", "command": f"python3 -I {roots[0]}/scripts/state.py note show"}],
             }],
         },
     }
+
+
+def agy_allow_rules(plugin_root, extra_roots=None):
+    """Narrow Antigravity CLI permissions.allow prefix rules for pipeline python3 scripts."""
+    roots = [os.path.abspath(os.path.expanduser(plugin_root)).rstrip("/")]
+    agy_plugin = os.path.expanduser("~/.gemini/config/plugins/pipeline")
+    if os.path.isdir(agy_plugin) and agy_plugin not in roots:
+        roots.append(agy_plugin)
+    for r in (extra_roots or []):
+        cr = os.path.abspath(os.path.expanduser(r)).rstrip("/")
+        if cr and cr not in roots:
+            roots.append(cr)
+    return [f"command(python3 -I {r}/scripts/{s})" for r in roots for s in SCRIPTS]
+
+
+def apply_agy_allow_rules(plugin_root, settings_path=None, extra_roots=None):
+    """Add narrow pipeline python3 prefix rules to Antigravity settings.json and prune exact per-ticket duplicates."""
+    target = os.path.abspath(os.path.expanduser(settings_path or "~/.gemini/antigravity-cli/settings.json"))
+    data, err = _read_json(target)
+    if err or not isinstance(data, dict):
+        return {"ok": False, "path": target, "error": err or "invalid settings.json"}
+    rules = agy_allow_rules(plugin_root, extra_roots=extra_roots)
+    root_prefixes = tuple(
+        f"command(python3 -I {os.path.abspath(os.path.expanduser(r)).rstrip('/')}/scripts/"
+        for r in [plugin_root, "~/.gemini/config/plugins/pipeline", *(extra_roots or [])]
+    )
+    allow = data.setdefault("permissions", {}).setdefault("allow", [])
+    pruned = [r for r in allow if not (any(r.startswith(p) for p in root_prefixes) and r not in rules)]
+    removed = len(allow) - len(pruned)
+    added = 0
+    for rule_str in rules:
+        if rule_str not in pruned:
+            pruned.append(rule_str)
+            added += 1
+    data["permissions"]["allow"] = pruned
+    _write_atomic(target, (json.dumps(data, indent=2) + "\n").encode("utf-8"))
+    try:
+        os.chmod(target, 0o600)
+    except OSError:
+        pass
+    return {"ok": True, "path": target, "added": added, "removed": removed, "rules": rules}
 
 
 def build_plist(plugin_root, workspace, pipeline_home, python_bin="/usr/bin/python3"):
@@ -301,10 +346,26 @@ def main(argv=None):
     sy.add_argument("--dry-run", action="store_true")
     sy.add_argument("--json", action="store_true", dest="as_json")
 
+    ar = sub.add_parser("agy-allow-rules", help="Print narrow Antigravity permissions.allow entries for pipeline scripts")
+    ar.add_argument("--plugin-root", required=True)
+    ar.add_argument("--extra-root", action="append", default=[])
+
+    aar = sub.add_parser("apply-agy-allow-rules", help="Apply narrow pipeline python3 prefix rules to Antigravity settings.json")
+    aar.add_argument("--plugin-root", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    aar.add_argument("--settings", default=None)
+    aar.add_argument("--extra-root", action="append", default=[])
+
     a = p.parse_args(argv)
     if a.cmd == "settings":
         print(json.dumps(settings(a.plugin_root), indent=2))
         return 0
+    if a.cmd == "agy-allow-rules":
+        print(json.dumps(agy_allow_rules(a.plugin_root, extra_roots=a.extra_root), indent=2))
+        return 0
+    if a.cmd == "apply-agy-allow-rules":
+        res = apply_agy_allow_rules(a.plugin_root, settings_path=a.settings, extra_roots=a.extra_root)
+        print(json.dumps(res, indent=2))
+        return 0 if res["ok"] else 1
     if a.cmd == "doctor":
         rep = diagnose(a.plugin_root, workspace=a.workspace, plist_path=a.plist, pipeline_home=a.pipeline_home, python_bin=a.python)
         if a.as_json:

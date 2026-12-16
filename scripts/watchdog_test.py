@@ -328,6 +328,45 @@ class RunCase(unittest.TestCase):
         self.assertEqual(p["StandardErrorPath"], os.path.join(self.home, ".claude", "pipeline", "watchdog.log"))
         self.assertIn("/Applications/Orca.app/Contents/Resources/bin", p["EnvironmentVariables"]["PATH"])
 
+    def test_launch_uses_global_provider(self):
+        self.wjson("provider.json", {"provider": "codex"})
+        self.wjson("coordinator.json", {"run_id": "run_1", "terminal": "term_dead"})
+        self.set("handles", "term_other")
+        r = self.wd("run", "--workspace", "/ws")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        launches = [a for a in self.argv() if a[:2] == ["agent", "launch"]]
+        self.assertEqual(len(launches), 1)
+        self.assertIn("--agent", launches[0])
+        self.assertEqual(launches[0][launches[0].index("--agent") + 1], "codex")
+        self.assertEqual(launches[0][launches[0].index("--model") + 1], "gpt-6.2-sol")
+        coord = self.rjson("coordinator.json")
+        self.assertEqual(coord["terminal"], "term_new")
+        self.assertEqual(coord["provider"], "codex")
+
+    def test_restart_moves_coordinator_and_respects_active_workers(self):
+        self.wjson("provider.json", {"provider": "antigravity"})
+        self.wjson("coordinator.json", {"run_id": "run_1", "terminal": "term_old", "provider": "claude"})
+        # Open mission with unsettled dispatch blocks non-forced restart
+        os.makedirs(os.path.join(self.root, "app"), exist_ok=True)
+        self.wjson("app/m1.json", {"id": "m1", "stage": "build", "dispatches": ["d1"], "settled": []})
+        r_blk = self.wd("restart", "--workspace", "/ws", "--json")
+        self.assertEqual(r_blk.returncode, 2)
+        self.assertFalse(json.loads(r_blk.stdout)["ok"])
+        self.assertFalse(any(a[:2] == ["agent", "launch"] for a in self.argv()))
+
+        # Forced restart closes old terminal and launches antigravity coordinator
+        r_ok = self.wd("restart", "--workspace", "/ws", "--force", "--json")
+        self.assertEqual(r_ok.returncode, 0, r_ok.stderr)
+        body = json.loads(r_ok.stdout)
+        self.assertTrue(body["ok"])
+        self.assertEqual(body["provider"], "antigravity")
+        self.assertEqual(body["terminal"], "term_new")
+        self.assertEqual(body["previous_terminal"], "term_old")
+        self.assertIn(["terminal", "close", "--terminal", "term_old", "--json"], self.argv())
+        launches = [a for a in self.argv() if a[:2] == ["agent", "launch"]]
+        self.assertEqual(launches[0][launches[0].index("--agent") + 1], "antigravity")
+        self.assertEqual(self.rjson("coordinator.json")["provider"], "antigravity")
+
 
 if __name__ == "__main__":
     unittest.main()

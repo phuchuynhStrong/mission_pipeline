@@ -201,6 +201,7 @@ def cmd_new(a):
         "base_branch": a.base_branch or "", "created": now(), "updated": "",
         "kind": a.kind or "feature", "tier": "none", "risk_tier": getattr(a, "risk_tier", None) or "full", "cases_hash": "", "counters": {},
         "autopilot": bool(getattr(a, "autopilot", False)),
+        "provider": validate_provider_name(getattr(a, "provider", None)) if getattr(a, "provider", None) else "",
         "advisor": {"terminal": "", "dispatches": [], "settled": []},
         "stage": "read", "note": "created", "attention": None,
         "stages": {
@@ -1595,6 +1596,15 @@ DEFAULT_ROLES_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     "skills", "pipeline", "references", "roles.json",
 )
+DEFAULT_PROVIDERS_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "skills", "pipeline", "references", "providers.json",
+)
+PROVIDER_ALIASES = {
+    "agy": "antigravity",
+    "gemini": "antigravity",
+    "openai": "codex",
+}
 ROLE_ALIASES = {
     "senior_auto": "senior",
     "greptile_reviewer": "greptile",
@@ -1603,18 +1613,84 @@ ROLE_ALIASES = {
 }
 
 
+def load_providers():
+    if os.path.exists(DEFAULT_PROVIDERS_PATH):
+        with open(DEFAULT_PROVIDERS_PATH) as f:
+            raw = json.load(f)
+            if isinstance(raw, dict) and isinstance(raw.get("providers"), dict):
+                return raw
+    return {"default": "claude", "providers": {"claude": {"label": "Claude", "agent": "claude", "roles": {}}}}
+
+
+def normalize_provider_name(name):
+    if name is None:
+        return ""
+    key = re.sub(r"[^a-z0-9]+", "", str(name).strip().lower())
+    return PROVIDER_ALIASES.get(key, key)
+
+
+def validate_provider_name(name):
+    key = normalize_provider_name(name)
+    catalog = load_providers()
+    if key not in catalog["providers"]:
+        supported = ", ".join(sorted(catalog["providers"]))
+        print(f"refused: unknown provider {name!r} (supported: {supported})", file=sys.stderr)
+        sys.exit(3)
+    return key
+
+
+def provider_file_path():
+    return os.path.join(ROOT, "provider.json")
+
+
+def get_active_provider():
+    catalog = load_providers()
+    default_p = catalog.get("default") or "claude"
+    path = provider_file_path()
+    if os.path.exists(path):
+        try:
+            with open(path) as f:
+                raw = json.load(f)
+            if isinstance(raw, dict):
+                val = normalize_provider_name(raw.get("provider"))
+                if val in catalog["providers"]:
+                    return val, "config", raw.get("updated")
+        except (OSError, ValueError) as exc:
+            print(f"refused: bad provider.json ({exc})", file=sys.stderr)
+            sys.exit(3)
+    return default_p, "default", None
+
+
+def set_active_provider(name):
+    key = validate_provider_name(name)
+    updated = now()
+    payload = {"provider": key, "updated": updated}
+    write_json(provider_file_path(), payload)
+    return payload
+
+
 def normalize_role_name(name):
     key = re.sub(r"[^a-z0-9]+", "_", str(name or "").strip().lower()).strip("_")
     return ROLE_ALIASES.get(key, key)
 
 
-def load_roles():
+def load_roles(provider=None):
+    catalog = load_providers()
+    if provider:
+        active_provider = validate_provider_name(provider)
+    else:
+        active_provider, _, _ = get_active_provider()
+    prov_cfg = catalog["providers"].get(active_provider, {})
+    prov_agent = prov_cfg.get("agent") or active_provider
+    prov_roles = prov_cfg.get("roles") if isinstance(prov_cfg.get("roles"), dict) else {}
+
     defaults = {}
     if os.path.exists(DEFAULT_ROLES_PATH):
         with open(DEFAULT_ROLES_PATH) as f:
             raw = json.load(f)
             if isinstance(raw, dict):
                 defaults = raw
+
     overrides = {}
     override_path = os.path.join(ROOT, "roles.json")
     if os.path.exists(override_path):
@@ -1626,17 +1702,36 @@ def load_roles():
         except (OSError, ValueError) as exc:
             print(f"refused: bad roles.json ({exc})", file=sys.stderr)
             sys.exit(3)
+
     merged = {}
-    for k, v in defaults.items():
-        if isinstance(v, dict):
-            entry = dict(v)
-            entry["role"] = k
-            entry["source"] = "default"
-            merged[k] = entry
+    all_keys = list(dict.fromkeys(list(defaults.keys()) + list(prov_roles.keys())))
+    for k in all_keys:
+        base = dict(defaults.get(k, {})) if isinstance(defaults.get(k), dict) else {}
+        pentry = prov_roles.get(k) if isinstance(prov_roles.get(k), dict) else None
+        if pentry is not None:
+            entry = dict(pentry)
+            entry["agent"] = pentry.get("agent") or prov_agent
+            if base.get("keep_open") and "keep_open" not in entry:
+                entry["keep_open"] = True
+        else:
+            entry = dict(base)
+            entry["agent"] = prov_agent
+            if active_provider != "claude" and prov_cfg.get("default_model"):
+                entry["model"] = prov_cfg["default_model"]
+                entry.setdefault("effort", prov_cfg.get("default_effort", "medium"))
+        entry["role"] = k
+        entry["provider"] = active_provider
+        entry["source"] = "default" if active_provider == "claude" else f"provider:{active_provider}"
+        merged[k] = entry
+
     for k, v in overrides.items():
         if not isinstance(v, dict):
             continue
         nk = normalize_role_name(k)
+        # Per-role overrides without an explicit agent only apply to the default claude
+        # provider so switching global provider to codex/antigravity doesn't leak claude models.
+        if not v.get("agent") and active_provider != "claude" and nk in merged:
+            continue
         base = dict(merged.get(nk, {}))
         base.update(v)
         base["role"] = nk
@@ -1658,8 +1753,60 @@ def role_flags(cfg):
     return " ".join(parts)
 
 
+def cmd_provider(a):
+    catalog = load_providers()
+    if a.action == "list":
+        active, _, _ = get_active_provider()
+        out = {}
+        for k, v in catalog["providers"].items():
+            out[k] = {
+                "id": k,
+                "label": v.get("label", k),
+                "agent": v.get("agent", k),
+                "default_model": v.get("default_model", ""),
+                "active": k == active,
+            }
+        if a.as_json:
+            print(json.dumps({"provider": active, "providers": out}, indent=2, sort_keys=True))
+        else:
+            for k in sorted(out):
+                p = out[k]
+                mark = "*" if p["active"] else " "
+                print(f"{mark} {k}\t{p['label']}\tmodel={p['default_model']}")
+        return
+    if a.action == "get":
+        active, source, updated = get_active_provider()
+        if a.as_json:
+            print(json.dumps({
+                "provider": active,
+                "source": source,
+                "updated": updated,
+                "providers": sorted(catalog["providers"].keys()),
+            }, indent=2))
+        else:
+            print(active)
+        return
+    if a.action == "set":
+        res = set_active_provider(a.name)
+        if a.as_json:
+            print(json.dumps(res, indent=2))
+        else:
+            print(res["provider"])
+        return
+
+
 def cmd_role(a):
-    roles = load_roles()
+    provider = getattr(a, "provider", None)
+    if not provider and getattr(a, "mission", None):
+        slug, mid = a.mission
+        try:
+            mdata = load(slug, mid)
+            mp = normalize_provider_name(mdata.get("provider"))
+            if mp:
+                provider = mp
+        except SystemExit:
+            pass
+    roles = load_roles(provider=provider)
     if a.action == "list":
         if a.as_json:
             print(json.dumps(roles, indent=2, sort_keys=True))
@@ -2012,6 +2159,7 @@ def main():
     n.add_argument("--run-id", required=True); n.add_argument("--kind", choices=["bug", "feature"]); n.add_argument("--epic")
     n.add_argument("--risk-tier", dest="risk_tier", choices=["fast", "full"], default="full")
     n.add_argument("--autopilot", action="store_true")
+    n.add_argument("--provider")
     n.set_defaults(fn=cmd_new)
     dt = sub.add_parser("drop-ticket"); dt.add_argument("slug"); dt.add_argument("id"); dt.add_argument("ticket"); dt.add_argument("--reason")
     dt.set_defaults(fn=cmd_drop_ticket)
@@ -2093,9 +2241,14 @@ def main():
     pd = ps.add_parser("decide"); pd.add_argument("pid"); pd.add_argument("decision", choices=["approved", "rejected"]); pd.add_argument("--note")
     ps.add_parser("list")
     pp.set_defaults(fn=cmd_proposal)
+    pv = sub.add_parser("provider"); pvs = pv.add_subparsers(dest="action", required=True)
+    pvg = pvs.add_parser("get"); pvg.add_argument("--json", dest="as_json", action="store_true")
+    pvset = pvs.add_parser("set"); pvset.add_argument("name"); pvset.add_argument("--json", dest="as_json", action="store_true")
+    pvl = pvs.add_parser("list"); pvl.add_argument("--json", dest="as_json", action="store_true")
+    pv.set_defaults(fn=cmd_provider)
     rl = sub.add_parser("role"); rls = rl.add_subparsers(dest="action", required=True)
-    rll = rls.add_parser("list"); rll.add_argument("--json", dest="as_json", action="store_true")
-    rlg = rls.add_parser("get"); rlg.add_argument("name"); rlg.add_argument("--json", dest="as_json", action="store_true"); rlg.add_argument("--flags", action="store_true")
+    rll = rls.add_parser("list"); rll.add_argument("--provider"); rll.add_argument("--json", dest="as_json", action="store_true")
+    rlg = rls.add_parser("get"); rlg.add_argument("name"); rlg.add_argument("--provider"); rlg.add_argument("--mission", nargs=2, metavar=("SLUG", "ID")); rlg.add_argument("--json", dest="as_json", action="store_true"); rlg.add_argument("--flags", action="store_true")
     rl.set_defaults(fn=cmd_role)
     ep = sub.add_parser("epic"); eps = ep.add_subparsers(dest="action", required=True)
     en = eps.add_parser("new"); en.add_argument("slug"); en.add_argument("eid"); en.add_argument("--run-id", required=True)
