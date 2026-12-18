@@ -2000,7 +2000,7 @@ footer {
       desc: 'The senior engineer writes a concrete technical specification, explicitly listing every Assumption so the reviewer can audit them against the ticket later. Say "brainstorm" to co-design interactively in its terminal.',
       pills: ['Role: senior / senior_brainstorm', 'Explicit Assumptions', 'Supports --plan-only'],
       specs: [
-        ['Primary Worker', 'senior (Opus · high)', 'accent'],
+        ['Primary Worker', 'senior (Opus · medium)', 'accent'],
         ['Interactive Mode', 'senior_brainstorm', ''],
         ['Artifact', 'spec.md', ''],
         ['Audit Trail', 'Assumptions checked at review', 'ok']
@@ -2030,7 +2030,7 @@ footer {
     },
     {
       idx: '06', id: 'build', phase: 'EXECUTION', title: 'Supervised Implementation & Precheck',
-      desc: 'The implementer writes code, adds tests, and runs precheck verifications inside its worktree. If a review or CI check flags an issue, implementer_fix steps in at high effort to resolve it cleanly.',
+      desc: 'The implementer writes code, adds tests, and runs precheck verifications inside its worktree. If a review or CI check flags an issue, implementer_fix steps in at medium effort to resolve it cleanly.',
       pills: ['Roles: implementer · implementer_fix · precheck', 'Automated Tests', 'Lane Telemetry'],
       specs: [
         ['Workers', 'implementer + precheck', 'accent'],
@@ -2091,15 +2091,15 @@ footer {
   const roles = [
     { name: 'reader',            model: 'haiku · high',   cat: 'discovery', desc: 'Fast context ingestion across Linear tickets, codebase files, and linked docs.' },
     { name: 'validator',         model: 'opus · med',     cat: 'discovery', desc: 'Audits ticket clarity and stops ambiguous work with a single Inbox item.' },
-    { name: 'senior',            model: 'opus · high',    cat: 'discovery', desc: 'Authors the technical spec with explicit Assumptions for downstream review.' },
-    { name: 'planner',           model: 'opus · med',     cat: 'discovery', desc: 'Compiles ordered execution plans into ak-render plan.html blueprints.' },
-    { name: 'implementer',       model: 'opus · med',     cat: 'build',     desc: 'Builds features and tests inside an isolated Orca git worktree.' },
-    { name: 'implementer_fix',   model: 'opus · high',    cat: 'build',     desc: 'High-effort specialist dispatched to resolve review findings and test failures.' },
-    { name: 'precheck',          model: 'opus · med',     cat: 'build',     desc: 'Runs build, lint, and sanity checks before opening code review.' },
-    { name: 'reviewer',          model: 'opus · high',    cat: 'review',    desc: 'Verifies diff quality and audits every senior Assumption against the ticket.' },
-    { name: 'greptile',          model: 'opus · high',    cat: 'review',    desc: 'Triages external PR review comments and routes real conflicts to Inbox.' },
+    { name: 'senior',            model: 'opus · med',    cat: 'discovery', desc: 'Authors the technical spec with explicit Assumptions for downstream review.' },
+    { name: 'planner',           model: 'opus · low',     cat: 'discovery', desc: 'Compiles ordered execution plans into ak-render plan.html blueprints.' },
+    { name: 'implementer',       model: 'opus · low',     cat: 'build',     desc: 'Builds features and tests inside an isolated Orca git worktree.' },
+    { name: 'implementer_fix',   model: 'opus · med',     cat: 'build',     desc: 'Medium-effort specialist dispatched to resolve review findings and test failures.' },
+    { name: 'precheck',          model: 'opus · low',     cat: 'build',     desc: 'Runs build, lint, and sanity checks before opening code review.' },
+    { name: 'reviewer',          model: 'opus · med',    cat: 'review',    desc: 'Verifies diff quality and audits every senior Assumption against the ticket.' },
+    { name: 'greptile',          model: 'opus · med',    cat: 'review',    desc: 'Triages external PR review comments and routes real conflicts to Inbox.' },
     { name: 'ui_reviewer',       model: 'opus · med',     cat: 'review',    desc: 'Inspects visual hierarchy, responsive layouts, and UI regressions.' },
-    { name: 'qa_draft',          model: 'opus · med',     cat: 'review',    desc: 'Compiles structured qa-handoff.html verification checklists for humans.' },
+    { name: 'qa_draft',          model: 'opus · low',     cat: 'review',    desc: 'Compiles structured qa-handoff.html verification checklists for humans.' },
     { name: 'advisor',           model: 'fable · keep',   cat: 'advisory',  desc: 'Long-lived strategic advisor inspecting structured YAML specs on demand.' }
   ];
 
