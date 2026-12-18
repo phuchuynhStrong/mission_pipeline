@@ -335,6 +335,18 @@ class HubClient {
     });
   }
 
+  Future<Map<String, dynamic>> regroupEpic(
+    String slug,
+    String epicId, {
+    String? machineId,
+  }) async {
+    final encodedSlug = Uri.encodeComponent(slug);
+    final encodedId = Uri.encodeComponent(epicId);
+    return _postJson('/api/epics/$encodedSlug/$encodedId/regroup', {
+      if (machineId != null && machineId.isNotEmpty) 'machine_id': machineId,
+    });
+  }
+
   Future<ItemDetailMeta> fetchItemDetailMeta(
     String itemId, {
     String version = 'current',

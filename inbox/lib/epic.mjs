@@ -115,7 +115,7 @@ export async function epicDetail(slug, id, { home = pipelineHome() } = {}) {
     }
   }
   const artifacts = [];
-  for (const [label, name, fmt] of [['order page', 'order.html', 'html'], ['order data', 'order.json', 'text']]) {
+  for (const [label, name, fmt] of [['chunks data', 'chunks.json', 'text'], ['order page', 'order.html', 'html'], ['order data', 'order.json', 'text']]) {
     try {
       if ((await stat(join(filesDir, name))).isFile()) {
         artifacts.push({ label, kind: 'path', value: join(filesDir, name), previewable: true, format: fmt });

@@ -974,6 +974,18 @@ class FleetStore extends ChangeNotifier {
     ),
   );
 
+  Future<void> regroupEpic(
+    String slug,
+    String epicId, {
+    String? machineId,
+  }) => _runAction(
+    (c) => c.regroupEpic(
+      slug,
+      epicId,
+      machineId: machineId,
+    ),
+  );
+
   Future<Map<String, dynamic>> toggleItemChecklist(
     String itemId, {
     required int lineIndex,

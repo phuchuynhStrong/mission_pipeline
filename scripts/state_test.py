@@ -1520,14 +1520,14 @@ class ReviewUxEscalateTest(unittest.TestCase):
             [sys.executable, STATE, "role", "get", "owner page"],
             env=self.env, capture_output=True, text=True, check=True,
         )
-        self.assertEqual(r.stdout.strip(), "--agent claude --model opus --effort medium")
+        self.assertEqual(r.stdout.strip(), "--agent claude --model opus --effort low")
 
         r_imp = subprocess.run(
             [sys.executable, STATE, "role", "get", "implementer", "--json"],
             env=self.env, capture_output=True, text=True, check=True,
         )
         imp = json.loads(r_imp.stdout)
-        self.assertEqual(imp["effort"], "medium")
+        self.assertEqual(imp["effort"], "low")
         self.assertEqual(imp["source"], "default")
 
         # User override in PIPELINE_HOME/roles.json merges cleanly
@@ -1611,7 +1611,7 @@ class ReviewUxEscalateTest(unittest.TestCase):
             [sys.executable, STATE, "role", "get", "implementer", "--provider", "claude"],
             env=self.env, capture_output=True, text=True, check=True,
         )
-        self.assertEqual(r_flag.stdout.strip(), "--agent claude --model opus --effort medium")
+        self.assertEqual(r_flag.stdout.strip(), "--agent claude --model opus --effort low")
 
         # Unknown provider exits 3
         r_err = subprocess.run(
@@ -1722,6 +1722,181 @@ class ReviewUxEscalateTest(unittest.TestCase):
         )
         lines = [json.loads(x) for x in r_ml.stdout.splitlines() if x.strip()]
         self.assertEqual(lines[-1]["mission"]["tickets"], ["WBS-102"])
+
+
+class EpicChunkingTest(StateCase):
+    def test_epic_new_chunking_status_and_owner(self):
+        r = self.state(
+            "epic", "new", "APP", "wbs-900", "--run-id", "run_e",
+            "--ticket", "WBS-900", "--title", "Big Epic",
+            "--kept-tickets", "WBS-901,WBS-902,WBS-903", "--joined", "wbs-900a",
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        e = json.loads(self.state("epic", "show", "APP", "wbs-900").stdout)
+        self.assertEqual(e["status"], "chunking")
+        self.assertEqual(e["children"], [])
+        self.assertEqual(e["chunks"]["kept_tickets"], ["WBS-901", "WBS-902", "WBS-903"])
+        self.assertEqual(e["chunks"]["joined"], ["wbs-900a"])
+
+        st = self.state("epic", "status", "APP", "wbs-900")
+        self.assertEqual((st.returncode, st.stdout.strip()), (0, "chunking"))
+
+        self.state("epic", "set", "APP", "wbs-900", "chunks.dispatches+=disp_c1")
+        ow = self.state("owner", "disp_c1")
+        self.assertEqual((ow.returncode, ow.stdout.strip()), (0, "APP wbs-900 epic-chunk-live"))
+
+        self.state("epic", "set", "APP", "wbs-900", "chunks.settled+=disp_c1")
+        ow2 = self.state("owner", "disp_c1")
+        self.assertEqual((ow2.returncode, ow2.stdout.strip()), (0, "APP wbs-900 epic-chunk-settled"))
+
+    def test_apply_chunks_happy_path_collision_idempotency_and_order(self):
+        # Pre-existing closed mission causes -r2 suffix on wbs-904
+        self.mission("APP", "wbs-904", stage="done")
+        # Already-running joined child
+        self.mission("APP", "wbs-900a", stage="build")
+
+        self.state(
+            "epic", "new", "APP", "wbs-900", "--run-id", "run_e",
+            "--kept-tickets", "WBS-901,WBS-902,WBS-903,WBS-904", "--joined", "wbs-900a",
+        )
+        cpath = os.path.join(self.home, "chunks.json")
+        # Intentionally put solo chunk first in JSON to verify tie-break sorting
+        self.write(cpath, json.dumps({
+            "chunks": [
+                {"id": "wbs-904", "title": "Offline sync", "tickets": ["WBS-904"], "why": "Large migration"},
+                {"id": "wbs-901-job-ui", "title": "Job detail fixes", "tickets": ["WBS-903", "WBS-901", "wbs-902"], "why": "Same screen"},
+            ]
+        }))
+        r = self.state("epic", "apply-chunks", "APP", "wbs-900", cpath)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout)
+        self.assertEqual([c["id"] for c in out["chunks"]], ["wbs-901-job-ui", "wbs-904-r2"])
+        self.assertEqual(out["chunks"][0]["tickets"], ["WBS-901", "WBS-902", "WBS-903"])
+        self.assertEqual(out["chunks"][1]["tickets"], ["WBS-904"])
+
+        e = json.loads(self.state("epic", "show", "APP", "wbs-900").stdout)
+        self.assertEqual(e["status"], "planning")
+        self.assertEqual(e["children"], ["wbs-901-job-ui", "wbs-904-r2", "wbs-900a"])
+        self.assertEqual(e["chunks"]["count"], 2)
+        self.assertEqual(e["chunks"]["ticket_count"], 4)
+
+        # Idempotent on second call
+        r2 = self.state("epic", "apply-chunks", "APP", "wbs-900", cpath)
+        self.assertEqual(r2.returncode, 0)
+        self.assertEqual(json.loads(r2.stdout), out)
+
+        # Spawn bundle + solo epic children and verify apply-order works on chunk IDs
+        self.state("new", "APP", "wbs-901-job-ui", "--tickets", "WBS-901,WBS-902,WBS-903", "--title", "Job detail fixes", "--epic", "wbs-900", "--run-id", "run_e")
+        self.state("new", "APP", "wbs-904-r2", "--ticket", "WBS-904", "--title", "Offline sync", "--epic", "wbs-900", "--run-id", "run_e")
+        self.state("set", "APP", "wbs-901-job-ui", "stage=queue", "stages.queue.status=active")
+        self.state("set", "APP", "wbs-904-r2", "stage=queue", "stages.queue.status=active")
+        self.assertEqual(self.state("epic", "status", "APP", "wbs-900").stdout.strip(), "all-planned")
+
+        opath = os.path.join(self.home, "order.json")
+        self.write(opath, json.dumps({
+            "wbs-901-job-ui": {"waits_for": [], "why": "independent"},
+            "wbs-904-r2": {"waits_for": ["wbs-901-job-ui"], "why": "shared repo"},
+            "wbs-900a": {"waits_for": [], "why": "already running"},
+        }))
+        ro = self.state("epic", "apply-order", "APP", "wbs-900", opath)
+        self.assertEqual((ro.returncode, ro.stdout.strip()), (0, "1 waits"))
+
+    def test_apply_chunks_validation_errors(self):
+        self.state("epic", "new", "APP", "wbs-910", "--run-id", "run_e", "--kept-tickets", "WBS-1,WBS-2,WBS-3,WBS-4,WBS-5")
+        cpath = os.path.join(self.home, "bad.json")
+
+        bad_cases = [
+            # missing ticket (WBS-5 omitted)
+            {"chunks": [{"id": "c1", "title": "A", "tickets": ["WBS-1", "WBS-2"]}, {"id": "c2", "title": "B", "tickets": ["WBS-3", "WBS-4"]}]},
+            # duplicate ticket
+            {"chunks": [{"id": "c1", "title": "A", "tickets": ["WBS-1", "WBS-2", "WBS-3"]}, {"id": "c2", "title": "B", "tickets": ["WBS-3", "WBS-4", "WBS-5"]}]},
+            # unknown ticket
+            {"chunks": [{"id": "c1", "title": "A", "tickets": ["WBS-1", "WBS-2", "WBS-999"]}, {"id": "c2", "title": "B", "tickets": ["WBS-3", "WBS-4", "WBS-5"]}]},
+            # exceeds max 4 tickets
+            {"chunks": [{"id": "c1", "title": "All", "tickets": ["WBS-1", "WBS-2", "WBS-3", "WBS-4", "WBS-5"]}]},
+            # duplicate chunk id
+            {"chunks": [{"id": "c1", "title": "A", "tickets": ["WBS-1", "WBS-2"]}, {"id": "c1", "title": "B", "tickets": ["WBS-3", "WBS-4", "WBS-5"]}]},
+            # invalid chunk id
+            {"chunks": [{"id": "Bad_ID!", "title": "A", "tickets": ["WBS-1", "WBS-2"]}, {"id": "c2", "title": "B", "tickets": ["WBS-3", "WBS-4", "WBS-5"]}]},
+        ]
+        for payload in bad_cases:
+            self.write(cpath, json.dumps(payload))
+            r = self.state("epic", "apply-chunks", "APP", "wbs-910", cpath)
+            self.assertEqual(r.returncode, 3, f"expected exit 3 for {payload}, got {r.returncode}: {r.stdout} {r.stderr}")
+
+        # Epic remains in chunking after rejected attempts
+        self.assertEqual(self.state("epic", "status", "APP", "wbs-910").stdout.strip(), "chunking")
+
+    def test_apply_chunks_solo_fallback(self):
+        self.mission("APP", "wbs-2", stage="done")
+        self.state("epic", "new", "APP", "wbs-920", "--run-id", "run_e", "--kept-tickets", "WBS-1,WBS-2,WBS-3")
+        r = self.state("epic", "apply-chunks", "APP", "wbs-920", "--solo")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout)
+        self.assertEqual([c["id"] for c in out["chunks"]], ["wbs-1", "wbs-2-r2", "wbs-3"])
+        self.assertEqual([c["tickets"] for c in out["chunks"]], [["WBS-1"], ["WBS-2"], ["WBS-3"]])
+        e = json.loads(self.state("epic", "show", "APP", "wbs-920").stdout)
+        self.assertEqual(e["status"], "planning")
+        self.assertEqual(e["children"], ["wbs-1", "wbs-2-r2", "wbs-3"])
+
+    def test_epic_regroup_existing_epic_preserves_building_and_rechunks_prebuild(self):
+        # Existing imported epic with 3 pre-build children, 1 building child, 1 aborted child
+        self.state("new", "APP", "wbs-501", "--ticket", "WBS-501", "--epic", "wbs-500", "--run-id", "run_e")
+        self.state("new", "APP", "wbs-502", "--ticket", "WBS-502", "--epic", "wbs-500", "--run-id", "run_e")
+        self.state("new", "APP", "wbs-503", "--ticket", "WBS-503", "--epic", "wbs-500", "--run-id", "run_e")
+        self.state("new", "APP", "wbs-504", "--ticket", "WBS-504", "--epic", "wbs-500", "--run-id", "run_e")
+        self.state("new", "APP", "wbs-505", "--ticket", "WBS-505", "--epic", "wbs-500", "--run-id", "run_e")
+        self.state("set", "APP", "wbs-501", "stage=read")
+        self.state("set", "APP", "wbs-502", "stage=plan")
+        self.state("set", "APP", "wbs-503", "stage=queue", "stages.queue.status=active")
+        self.state("set", "APP", "wbs-504", "stage=build")
+        self.state("abort", "APP", "wbs-505", "--reason", "not needed")
+        self.state(
+            "epic", "new", "APP", "wbs-500", "--run-id", "run_e",
+            "--ticket", "WBS-500", "--children", "wbs-501,wbs-502,wbs-503,wbs-504,wbs-505",
+        )
+
+        r = self.state("epic", "regroup", "APP", "wbs-500")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout)
+        self.assertEqual(out["replace_ids"], ["wbs-501", "wbs-502", "wbs-503"])
+        self.assertEqual(out["kept_tickets"], ["WBS-501", "WBS-502", "WBS-503"])
+        self.assertEqual(out["joined"], ["wbs-504"])
+
+        e = json.loads(self.state("epic", "show", "APP", "wbs-500").stdout)
+        self.assertEqual(e["status"], "chunking")
+        self.assertEqual(e["children"], [])
+        self.assertEqual(e["chunks"]["kept_tickets"], ["WBS-501", "WBS-502", "WBS-503"])
+        self.assertEqual(e["chunks"]["joined"], ["wbs-504"])
+
+        # Refuses regroup while already chunking
+        r_again = self.state("epic", "regroup", "APP", "wbs-500")
+        self.assertEqual(r_again.returncode, 3)
+
+        # Apply chunks works right after regroup (and auto-suffixes wbs-503 -> wbs-503-r2 since wbs-503 exists)
+        cpath = os.path.join(self.home, "regroup-chunks.json")
+        self.write(cpath, json.dumps({
+            "chunks": [
+                {"id": "wbs-501-ui", "title": "UI fixes", "tickets": ["WBS-501", "WBS-502"], "why": "Same screen"},
+                {"id": "wbs-503", "title": "Solo fix", "tickets": ["WBS-503"], "why": "Isolated"},
+            ]
+        }))
+        ra = self.state("epic", "apply-chunks", "APP", "wbs-500", cpath)
+        self.assertEqual(ra.returncode, 0, ra.stderr)
+        applied = json.loads(ra.stdout)
+        self.assertEqual([c["id"] for c in applied["chunks"]], ["wbs-501-ui", "wbs-503-r2"])
+        e2 = json.loads(self.state("epic", "show", "APP", "wbs-500").stdout)
+        self.assertEqual(e2["status"], "planning")
+        self.assertEqual(e2["children"], ["wbs-501-ui", "wbs-503-r2", "wbs-504"])
+
+    def test_epic_regroup_refuses_when_fewer_than_two_prebuild(self):
+        self.state("new", "APP", "wbs-601", "--ticket", "WBS-601", "--epic", "wbs-600", "--run-id", "run_e")
+        self.state("new", "APP", "wbs-602", "--ticket", "WBS-602", "--epic", "wbs-600", "--run-id", "run_e")
+        self.state("set", "APP", "wbs-601", "stage=build")
+        self.state("set", "APP", "wbs-602", "stage=read")
+        self.state("epic", "new", "APP", "wbs-600", "--run-id", "run_e", "--children", "wbs-601,wbs-602")
+        r = self.state("epic", "regroup", "APP", "wbs-600")
+        self.assertEqual(r.returncode, 3)
 
 
 if __name__ == "__main__":

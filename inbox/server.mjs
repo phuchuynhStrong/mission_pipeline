@@ -1850,6 +1850,34 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
       if (!result.ok) return sendJson(res, 502, { ok: false, error: result.error });
       return sendJson(res, 200, { ok: true, message_id: result.message_id, autopilot: body.autopilot });
     }
+    const erg = /^\/api\/epics\/([^/]+)\/([^/]+)\/regroup$/.exec(p);
+    if (erg) {
+      if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+      const body = await readBody(req);
+      let slug, eid;
+      try {
+        slug = decodeURIComponent(erg[1]);
+        eid = decodeURIComponent(erg[2]);
+      } catch {
+        return sendJson(res, 404, { error: 'not_found' });
+      }
+      if (isHub) {
+        const owner = body.machine_id
+          ? { id: String(body.machine_id) }
+          : await findMachineForEpic(home, slug, eid, hubOpts);
+        if (!owner) return sendJson(res, 404, { error: 'not_found' });
+        return dispatchHubCommand(res, { machine_id: owner.id, type: 'regroup_epic', payload: { slug, id: eid } });
+      }
+      if (!hasSender) return sendJson(res, 409, { error: NO_SENDER_ERROR });
+      const result = await sendOutsideAsk({
+        home,
+        subject: `Regroup epic ${eid}`,
+        body: `Regroup epic ${slug}/${eid} into chunks`,
+        ...deliverOpts,
+      });
+      if (!result.ok) return sendJson(res, 502, { ok: false, error: result.error });
+      return sendJson(res, 200, { ok: true, message_id: result.message_id });
+    }
     const mt = /^\/api\/missions\/([^/]+)\/([^/]+)\/transfer$/.exec(p);
     if (mt) {
       if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });

@@ -4993,11 +4993,14 @@ body.modal-open { overflow: hidden; }
     if (!edetail || edetail.key !== key) { edetail = { key, data: null, error: null, loading: false }; loadEpic(false); }
     const d = edetail.data;
     const e = d ? d.epic : ((state && state.epics) || []).find((x) => ekey(x) === key) || { id: r.id, repo_slug: r.slug, children: [], merged: 0 };
+    const preBuildStages = new Set(["read", "validate", "scope", "spec", "plan", "queue"]);
+    const preBuildKids = (e.children || []).filter((c) => !c.stage || preBuildStages.has(c.stage));
     $("ecrumb").replaceChildren(...[h("a", { class: "back", href: "#/missions" }, "← Missions"), epicIcon(e), h("b", {}, str(e.ticket || e.id)),
       h("span", { class: "t2" }, str(e.title)), h("span", { class: "c2 acc" }, "epic"),
       h("span", { class: "c2 ok" }, str(e.merged) + "/" + (e.children || []).length + " merged"),
       e.waits ? h("span", { class: "c2 warn" }, e.waits + " waits") : null,
       linearKeyOf(e.ticket || e.id) ? h("button", { type: "button", class: "btn sm", onclick: () => openLinearModal(linearKeyOf(e.ticket || e.id)) }, "Linear") : null,
+      !e.terminal && e.status !== "chunking" && preBuildKids.length >= 2 ? regroupEpicBtn(e, preBuildKids.length) : null,
       !e.terminal ? autopilotBtn("epics", e.repo_slug, e.id, Boolean(e.autopilot)) : null].filter(Boolean));
     if (!d) {
       $("efeed").replaceChildren(h("p", { class: edetail.error ? "msg err" : "empty" }, edetail.error || "Loading…"));
@@ -7103,6 +7106,42 @@ body.modal-open { overflow: hidden; }
   }
 
   // ---------- schedules, launch modal, autopilot ----------
+  function regroupEpicBtn(e, preBuildCount) {
+    const label = "Re-group into chunks (" + preBuildCount + ")";
+    const b = h("button", {
+      type: "button",
+      class: "btn sm",
+      title: "Group pre-build child missions into 2–4 ticket bundles and restart them as chunks",
+    }, label);
+    b.addEventListener("click", async () => {
+      const ok = window.confirm(
+        "Re-group " + preBuildCount + " pre-build child missions of " + str(e.ticket || e.id) +
+        " into 2–4 ticket chunks?\n\nPre-build child missions will be replaced by chunked bundles; missions already in build/PR/merged stay untouched."
+      );
+      if (!ok) return;
+      b.disabled = true;
+      b.textContent = "Re-grouping…";
+      try {
+        const payload = e.machine_id ? { machine_id: e.machine_id } : {};
+        const r = await api("/api/epics/" + encodeURIComponent(e.repo_slug) + "/" + encodeURIComponent(e.id) + "/regroup",
+          { method: "POST", body: JSON.stringify(payload) });
+        if (!r.ok) {
+          showErr("Re-group failed: " + str(r.body && r.body.error || ("HTTP " + r.status)));
+          toast("Re-group failed", "err");
+        } else {
+          showErr("");
+          toast("Re-grouping " + str(e.ticket || e.id) + " into chunks…");
+          load();
+          loadEpic(true);
+        }
+      } finally {
+        b.disabled = false;
+        b.textContent = label;
+      }
+    });
+    return b;
+  }
+
   function autopilotBtn(kind, slug, id, on) {
     const b = h("button", { type: "button", class: "btn sm" + (on ? " auto-on" : "") }, on ? "Autopilot: ON" : "Autopilot: OFF");
     b.addEventListener("click", async () => {

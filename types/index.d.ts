@@ -31,7 +31,7 @@ export type Mission = {
   merged?: boolean
 }
 
-/** One epic record from `epics/<repo>/<id>.json`. `status`: planning | ordering | building | done | aborted. */
+/** One epic record from `epics/<repo>/<id>.json`. `status`: chunking | planning | ordering | building | done | aborted. */
 export type Epic = {
   id: string
   ticket: string
@@ -39,6 +39,13 @@ export type Epic = {
   repo_slug: string
   status: string
   children: string[]
+  chunks?: {
+    count?: number
+    ticket_count?: number
+    kept_tickets?: string[]
+    joined?: string[]
+    items?: Array<{ id: string; title: string; tickets: string[]; why?: string }>
+  }
   updated?: string
 }
 

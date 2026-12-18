@@ -143,7 +143,7 @@ export function rowsOf(list: Mission[], now: number): Row[] {
 
 export type BoardLine = { kind: 'epic'; id: string; text: string } | { kind: 'row'; row: Row; indent: boolean }
 
-const EPIC_WORD: Record<string, string> = { planning: 'planning', ordering: 'ordering', building: 'order ready' }
+const EPIC_WORD: Record<string, string> = { chunking: 'chunking', planning: 'planning', ordering: 'ordering', building: 'order ready' }
 
 /** Pure: an epic's header line: ticket, merged children of all, children that wait, and the order state. */
 export function epicHeaderOf(e: Epic, kids: Mission[]): string {

@@ -29,21 +29,22 @@ still merge on top. The table below shows the Claude default preset as reference
 |---|---|---|---|---|---|
 | reader (1..N) | claude-haiku-5-5 | high | `path:<repo>` (or another exact registered repo) | mission.md | `--report-path` readings file |
 | validator | opus | medium | `path:<repo>` | mission.md + readings | body `CLEAR` (`--report-path` validate.md) or `UNCLEAR: <n> questions — <line>` (`--report-path` validate.html) |
-| senior (auto) | opus | high | `path:<repo>` | mission.md + readings + validate.md (+ answers) | `--report-path` spec path (spec has an Assumptions section) |
-| senior (brainstorm) | opus | high | `path:<repo>` | mission.md + readings | `--report-path` spec path, after the user confirms it in its terminal |
-| planner (also plan only) | opus | medium | `path:<repo>` | spec | `--report-path` plan path, body `tasks: N; parallel: yes/no; spec-is-plan: yes/no` |
-| implementer | opus | medium (high on fix round) | mission worktree | plan (one task) + factory-lessons.md, or review report (fix round) | `--outcome`, `--files-modified` |
-| reviewer | opus | high | mission worktree | spec + plan + `git diff` | body `APPROVED` (+ writes pr-body.md), `FIX: <line>` or `NEEDS_USER: <line>` |
-| greptile reviewer | opus | high | mission worktree | PR comments via `gh` + code | body `GREPTILE_OK: <score>` or `NEEDS_USER: <score> — <line>` |
-| precheck | opus | medium | mission worktree | ticket + the app ({precheck_method}: /autogate --no-save-tests or /dev-check --auto; read-only) | body `SKIPPED: no app code` or `GATE: <word> — <line>` (`--report-path` report.html) |
+| senior (auto) | opus | medium | `path:<repo>` | mission.md + readings + validate.md (+ answers) | `--report-path` spec path (spec has an Assumptions section) |
+| senior (brainstorm) | opus | medium | `path:<repo>` | mission.md + readings | `--report-path` spec path, after the user confirms it in its terminal |
+| planner (also plan only) | opus | low | `path:<repo>` | spec | `--report-path` plan path, body `tasks: N; parallel: yes/no; spec-is-plan: yes/no` |
+| implementer | opus | low (medium on fix round) | mission worktree | plan (one task) + factory-lessons.md, or review report (fix round) | `--outcome`, `--files-modified` |
+| reviewer | opus | medium | mission worktree | spec + plan + `git diff` | body `APPROVED` (+ writes pr-body.md), `FIX: <line>` or `NEEDS_USER: <line>` |
+| greptile reviewer | opus | medium | mission worktree | PR comments via `gh` + code | body `GREPTILE_OK: <score>` or `NEEDS_USER: <score> — <line>` |
+| precheck | opus | low | mission worktree | ticket + the app ({precheck_method}: /autogate --no-save-tests or /dev-check --auto; read-only) | body `SKIPPED: no app code` or `GATE: <word> — <line>` (`--report-path` report.html) |
 | ticket post | sonnet | medium | mission worktree | precheck.json (else autogate.json) + marked shots | body `POSTED: <url>` (`--report-path` ticket-post.json) |
 | ui reviewer | opus | medium | mission worktree | marked precheck screens + `git diff` + ticket design (skill field-ux-review) | body `APPROVED`, `FIX: <line>` or `NEEDS_USER: <line>` (`--report-path` ui-review-N.md) |
-| owner page | opus | medium | mission worktree | PR, diff, spec, ticket, precheck report | body `RISK: <Low\|Medium\|High> — <line>`, `--report-path` the page |
-| orderer (epic) | opus | medium | `path:<repo>` | epic.md + relations.json + each child's plan | `--report-path` order.json (writes order.html), body `ORDER: <n> waits` |
-| plan re-check (epic) | opus | medium | mission worktree | spec + plan + the merges it waited for | body `PLAN_OK`, `PLAN_UPDATED` + `tasks:` line, `SPEC_STALE: <line>` or `FAILED: <line>` |
-| qa draft | opus | medium | mission worktree | ticket, PR, diff | body `PUBLISHED: <url>` (page published, ticket comment posted) or `CONFIRM: <n>` (not published); `--report-path` the page |
+| owner page | opus | low | mission worktree | PR, diff, spec, ticket, precheck report | body `RISK: <Low\|Medium\|High> — <line>`, `--report-path` the page |
+| chunker (epic) | opus | low | `path:<repo>` | epic.md + children.json + relations.json | `--report-path` chunks.json, body `CHUNKS: <m> chunks from <n> tickets` |
+| orderer (epic) | opus | low | `path:<repo>` | epic.md + relations.json + each child's plan | `--report-path` order.json (writes order.html), body `ORDER: <n> waits` |
+| plan re-check (epic) | opus | low | mission worktree | spec + plan + the merges it waited for | body `PLAN_OK`, `PLAN_UPDATED` + `tasks:` line, `SPEC_STALE: <line>` or `FAILED: <line>` |
+| qa draft | opus | low | mission worktree | ticket, PR, diff | body `PUBLISHED: <url>` (page published, ticket comment posted) or `CONFIRM: <n>` (not published); `--report-path` the page |
 | advisor (autopilot) | claude-fable-5-2 | medium | `path:<repo>` (`--keep-open`, reused via `--terminal`) | mission/epic, spec, plan, detail page, `advisor-log.md` | body `DECISION: <option or answer>` or `ESCALATE_HUMAN: <reason>`; `--report-path` decision note |
-| discuss (inbox Q&A) | opus | medium | worktree or `path:<repo>` (`--keep-open`, reused via `--terminal`) | detail page, spec, diff, inbox thread | body `REPLIED: <summary>`; `--report-path` reply text |
+| discuss (inbox Q&A) | opus | low | worktree or `path:<repo>` (`--keep-open`, reused via `--terminal`) | detail page, spec, diff, inbox thread | body `REPLIED: <summary>`; `--report-path` reply text |
 
 Task-spec templates: `references/roles.md`. Role agent/model/effort config: `references/providers.json` + `references/roles.json` (global provider in `~/.claude/pipeline/provider.json`, per-role overrides in `~/.claude/pipeline/roles.json`; resolve with `python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py role get <role> [--mission <slug> <id>]`). Fill every `{placeholder}`; a worker sees only its spec.
 
@@ -102,7 +103,7 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
 | git, file and PR steps | `python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py <step> <repo-basename> <id>`: it touches only that mission's repo, worktree, branch and files. Never raw `git`, `cp`, `rm`, `mv` or `sed` |
 | worktree | `orca worktree create --repo <selector> --name <id> --base-branch <base> --no-parent`; branch `feature/<id>-<slug>` |
 | epic record | `~/.claude/pipeline/epics/<repo-basename>/<eid>.json`, written only with `state.py epic ...` (Epics) |
-| epic files | `~/.claude/pipeline/files/<repo-basename>/<eid>/` (`<efiles>`): `epic.md`, `relations.json` (you, `state.py file write`); `order.json`, `order.html` (orderer) |
+| epic files | `~/.claude/pipeline/files/<repo-basename>/<eid>/` (`<efiles>`): `epic.md`, `relations.json`, `children.json` (you, `state.py file write`); `chunks.json` (chunker); `order.json`, `order.html` (orderer) |
 
 ## Loop
 
@@ -159,7 +160,8 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
       --repo <owner_repo> --json number,url,state,createdAt`; older than 5 min: start the greptile
       reviewer now; else arm `mission_ops.py greptile-delay` with `--seconds` = the time left.
       Stage `pr` or `ready` → arm `mission_ops.py merge-watch`. Every epic `state.py epic list` shows as
-      `building` → Epics E4; as `planning` → E2's `epic status` check; as `ordering` → `worker-show --dispatch <last order.dispatches id>`:
+      `chunking` → `worker-show --dispatch <last chunks.dispatches id>`: still running → wait; ended
+      with no `chunks.settled` entry → E1b's failure rule; as `building` → Epics E4; as `planning` → E2's `epic status` check; as `ordering` → `worker-show --dispatch <last order.dispatches id>`:
       still running → wait; ended with no `order.settled` entry → E3's failure rule. For every open
       mission or epic with an unsettled `advisor.dispatches` entry → `worker-show`: still running →
       wait; ended with no `worker_done` → fall back to human `state.py escalate`. For any epic with
@@ -612,9 +614,11 @@ the fix-round implementer to revert `<TICKET>`'s changes, and the coordinator ru
 
 ## Epics
 
-Design: `docs/superpowers/specs/2026-12-10-epic-missions-design.md`. An epic is a Linear ticket with
-child tickets. Each kept child is a normal mission with `epic=<eid>`; the epic record
-(`state.py epic ...`) holds the children and the order. You never read `epic.md`, `relations.json`,
+Design: `docs/superpowers/specs/2026-12-10-epic-missions-design.md` and `docs/superpowers/specs/2026-12-18-epic-auto-chunking-design.md`. An epic is a Linear ticket with
+child tickets. When ≥ 2 kept unstarted children exist (unless `--no-chunk` is passed), E1b silently
+chunks them into 2–4 ticket Multi-ticket Bundles (or solo 1-ticket missions for large/isolated items).
+Each chunk is a normal mission with `epic=<eid>`; the epic record (`state.py epic ...`) holds the
+children and the order. You never read `epic.md`, `children.json`, `relations.json`, `chunks.json`,
 `order.json` or `order.html`: paths, one-line bodies and `state.py` exit codes only. `<eid>` = the
 epic ticket lower-case; `<efiles>` = `state.py file dir <repo-basename> <eid>`.
 
@@ -626,29 +630,52 @@ epic ticket lower-case; `<efiles>` = `state.py file dir <repo-basename> <eid>`.
    with its id → it joins (`state.py set <repo-basename> <child id> epic=<eid>`; at stage `merged`
    also `merged=true merge_sha=<sha>`, the sha from `gh pr view <n> --repo <owner_repo> --json
    mergeCommit`); else skip it with a notice `epic <eid>: <TICKET> started with no mission; skipped`.
-   A kept child whose id a closed mission already holds (`state.py list --all`) gets the id
-   `<id>-r<n>`, the first free `n` from 2. Nothing kept or joined → a notice, create nothing.
+   Nothing kept or joined → a notice, create nothing.
 2. Tie-break order: the order in which the children's ticket ids first appear in the epic
    description (its "In this epic" table); children it does not name follow in Linear's order.
-3. `state.py epic new <repo-basename> <eid> --run-id <shared> --ticket <TICKET> --title '<title>'
-   --repo <repo> --base-branch <base> --children <id,...>` (kept and joined, tie-break order).
-4. `state.py file write <repo-basename> <eid> epic.md` (the epic text, heredoc as for mission.md).
-   For each kept child `orca linear issue <child> --relations --json`; write `relations.json` the same
-   way: `{"<child id>": {"blocked_by": ["<ticket>", ...], "blocks": [...]}}`.
-5. Each kept child: the normal Intake with `--epic <eid>` added to `state.py new`, then step 2. All
-   children read, validate, spec and plan at the same time.
-6. Epic ticket: the step 5 ticket rule now (`triage`/`backlog`/`unstarted` → In Progress).
-   `state.py epic set <repo-basename> <eid> events+="<n> missions, <k> skipped: <tickets>"`, a notice.
+3. Write `<efiles>/epic.md` (the epic text), `<efiles>/relations.json` (for each kept child,
+   `orca linear issue <child> --relations --json` → `{"<TICKET>": {"blocked_by": [...], "blocks": [...]}}`),
+   and `<efiles>/children.json` (JSON array of `{ticket, title, description, comments, labels, tie_break, joined}`
+   for all kept + joined children), all via `state.py file write`.
+4. Epic ticket: the step 5 ticket rule now (`triage`/`backlog`/`unstarted` → In Progress).
+5. **Auto-chunking vs direct:**
+   - If `len(kept) >= 2` and `--no-chunk` was NOT passed:
+     `state.py epic new <repo-basename> <eid> --run-id <shared> --ticket <TICKET> --title '<title>'
+     --repo <repo> --base-branch <base> --kept-tickets <T1,T2,...> [--joined <id,...>] [--autopilot]`,
+     then go to **E1b (Chunk)**.
+   - Otherwise (`len(kept) <= 1` or `--no-chunk`): a kept child whose id a closed mission already
+     holds (`state.py list --all`) gets `<id>-r<n>` (first free `n` from 2). Run
+     `state.py epic new <repo-basename> <eid> --run-id <shared> --ticket <TICKET> --title '<title>'
+     --repo <repo> --base-branch <base> --children <id,...> [--autopilot]`, spawn each kept child
+     as a normal mission with `--epic <eid>` + step 2, and record `events+="<n> missions, <k> skipped: <tickets>"`.
+
+**E1b. Chunk.** Silent and automatic (no user stop). Start `chunker` (roles.md "chunker",
+`--worktree path:<repo>`, `{epic_md}` = `<efiles>/epic.md`, `{children_json}` = `<efiles>/children.json`,
+`{relations}` = `<efiles>/relations.json`, `{chunks_json}` = `<efiles>/chunks.json`). Record
+`epic set ... chunks.dispatches+=<id>` (no lane, no mission `dispatches`). End the turn. Routing:
+`state.py owner <dispatchId>` prints `<repo-basename> <eid> epic-chunk-live` → this step;
+`epic-chunk-settled` → no action. On its `worker_done`: `epic set ... chunks.settled+=<id>`, release
+it, then `state.py epic apply-chunks <repo-basename> <eid> <efiles>/chunks.json`:
+- exit 0 → prints `{"chunks": [{"id", "title", "tickets", "why"}, ...]}`. Post notice
+  `epic <eid>: chunked <n> tickets into <m> missions`. For each chunk in the printed JSON:
+  - 1 ticket → normal Intake (`state.py new <repo-basename> <id> --ticket <T> --title '<title>' --epic <eid> ...`) + `mission.md` + step 2.
+  - ≥ 2 tickets → bundle Intake (`state.py new <repo-basename> <id> --tickets <T1,T2,...> --title '<title>' --epic <eid> ...`) + bundle `mission.md` (header + `## <T>: <title>` per ticket) + step 2.
+  All chunk missions read, validate, spec and plan in parallel.
+- exit 3, or the chunker `failed` / escalated / gone (Binding: `worker-show` of the last
+  `chunks.dispatches` id shows it ended with no `worker_done`): first time, retry once
+  (`epic set chunks.retry=1`). Second time: `state.py epic apply-chunks <repo-basename> <eid> --solo`,
+  post notice `epic <eid>: chunking failed twice, running 1 mission per ticket`, then spawn each
+  printed solo chunk as above.
 
 **E2. Queue.** Step 4 of a mission with `epic` ends here, never in step 5:
 `stage=queue stages.queue.status=active note="waits for epic order"`. Then `state.py epic status
-<repo-basename> <eid>`: `waiting <n>` → end the turn; `missing <ids>` (intake stopped early) → E1
-step 5 for each id, then end the turn; `all-planned` and the epic `status` is `planning` (`epic
+<repo-basename> <eid>`: `chunking` or `waiting <n>` → end the turn; `missing <ids>` (intake stopped early) → E1b
+spawn step for each id, then end the turn; `all-planned` and the epic `status` is `planning` (`epic
 show`) → E3. A joined child counts as planned at any stage.
 
 **E3. Order.** `state.py epic set ... status=ordering`. Start the orderer (roles.md "orderer",
-`--worktree path:<repo>`; `{children}` one line per open child in tie-break order: `<id> <TICKET>
-<plan path>`, plus ` running` for a joined child (closed children are left out); `{order_json}` =
+`--worktree path:<repo>`; `{children}` one line per open child in tie-break order: `<id> <T1,T2,...>
+<plan path>` using `mission_tickets(m)`, plus ` running` for a joined child (closed children are left out); `{order_json}` =
 `<efiles>/order.json`, `{order_html}` = `<efiles>/order.html`). It belongs to the epic, not to a
 child, so Finish or Abort of a child never stops it: `epic set ... order.dispatches+=<id>
 order.path=<efiles>/order.html` (no lane, no mission `dispatches`). End the turn. Routing:
@@ -696,8 +723,8 @@ re-check" (roles.md, `--worktree name:<id>`; `{merged}` one line per awaited mis
 status` prints `all-closed merged=<n>`: `n` ≥ 1 → `epic set ... status=done events+="all children
 closed"`, epic ticket by Finish step 2's rule (In Progress → Dev Complete), a notice; `n` = 0 →
 `epic set ... status=aborted`, the ticket stays, a notice. Close `epic.advisor.terminal` if set. "Stop <epic>" from the user →
-`epic set ... status=aborted` FIRST, then Abort (step 10) every open child, stop the orderer if
-it runs, and close `epic.advisor.terminal` if set; the ticket stays. Aborting one child of a `planning` epic → E2's `epic status` check
+`epic set ... status=aborted` FIRST, then Abort (step 10) every open child, stop the chunker or orderer if
+either runs, and close `epic.advisor.terminal` if set; the ticket stays. Aborting one child of a `planning` epic → E2's `epic status` check
 (the order may now run).
 
 ## Auto-pilot (Advisor)
@@ -786,7 +813,8 @@ batch or a `scan` row) carries `id`, `sequence`, `type`, `from_handle` and `payl
    - no `dispatchId` (or payload missing / not JSON), type `question` → **outside ask**
      (Outside asks); any other type → notice, no action.
    - `dispatchId` → `state.py owner <dispatchId>`: exit 0 `… live` → act on that mission as
-     the Loop says; exit 0 `… settled` → a re-sent message, no action; `… epic-live` → the
+     the Loop says; exit 0 `… settled` → a re-sent message, no action; `… epic-chunk-live` → the
+     epic's chunker (Epics E1b); `… epic-chunk-settled` → no action; `… epic-live` → the
      epic's orderer (Epics E3); `… epic-settled` → no action; `… advisor-live` / `… epic-advisor-live` →
      Auto-pilot (Advisor); `… advisor-settled` / `… epic-advisor-settled` → no action; exit 3 (no owner), 4
      or any other code → notice with the message type, Dispatch id and task title, no action.
@@ -846,7 +874,15 @@ and do what it asks, as if the user typed it, then `orca orchestration reply --i
   status") and is never held open.
 - **Predefined actions:** status of all missions; details of one mission; start a mission
   (same as `/pipeline <args>`, repo required, Intake; an epic ticket starts an epic, Epics E1); stop a
-  mission (Abort); stop an epic (Epics E6). Anything else is
+  mission (Abort); stop an epic (Epics E6); **regroup an existing epic into chunks** (subject
+  `Regroup epic <eid>`, body `Regroup epic <slug>/<eid> into chunks`): reply immediately
+  (`regrouping epic <slug>/<eid>`) and `handled answer`, stop any running `orderer` dispatch if
+  `status=ordering`, run `state.py epic regroup <slug> <eid>` (exit 3 → post notice with the reason
+  and stop; exit 0 → prints `{"replace_ids", "kept_tickets", "joined"}`), Abort (step 10) every
+  mission in `replace_ids` (releasing their workers and closing their inbox items), ensure
+  `<efiles>/epic.md`, `<efiles>/relations.json`, and `<efiles>/children.json` exist for
+  `kept_tickets` + `joined` (fetching any missing ticket details via `orca linear issue`), and run
+  **E1b (Chunk)** so the chunker groups them into 2–4 ticket bundles and starts working. Anything else is
   handled like a request the user types.
 - **Status reply** lists every open epic (`state.py epic list`: id, status, children; for a `building` epic
   the waits not met: each child at `queue` with its `waits_for`, and every `state.py epic blocked` line) and every open mission (id, stage, note), every pending decision (mission

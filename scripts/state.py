@@ -31,9 +31,11 @@
   state.py proposal add --title T --why W [--evidence E]... [--target PATH] [--diff PATH] [--draft-eval PATH] | decide <id> approved|rejected [--note N] | list
   state.py lane <slug> <id> end (--dispatch D | --role R --name N) [--outcome succeeded|failed]
   state.py role list [--json] | get <role> [--json] [--flags]
-  state.py epic new <slug> <eid> --run-id R --children a,b [--ticket T --title S --repo P --base-branch B]
+  state.py epic new <slug> <eid> --run-id R (--children a,b | --kept-tickets T1,T2 [--joined j1]) [--ticket T --title S --repo P --base-branch B]
   state.py epic set <slug> <eid> k=v.. | show | path | list [--all] | status | ready | blocked <slug> <eid>
-                    # status: waiting <n> | all-planned | all-closed
+                    # status: chunking | waiting <n> | all-planned | all-closed
+  state.py epic apply-chunks <slug> <eid> (<chunks.json> | --solo)  # exit 3 + one reason line on bad chunks
+  state.py epic regroup <slug> <eid>                                # reset pre-build children into chunking; prints JSON
   state.py epic apply-order <slug> <eid> (<order.json> | --serial)   # exit 3 + one reason line on a bad order
   state.py escalate-close <slug> <id> [--reason R] [--item ITEM]  # open/delivery_failed items (and "sending" ones
                     # not updated for 60 s) of the mission -> closed; prints count; --item: that one item only
@@ -1161,8 +1163,11 @@ def cmd_owner(a):
         adv = m.get("advisor") or {}
         if a.dispatch in (adv.get("dispatches") or []):
             hits.append(f'{s} {m["id"]} {"advisor-settled" if a.dispatch in (adv.get("settled") or []) else "advisor-live"}')
-    # the orderer and advisor of an epic belong to the epic, not to a child (SKILL.md Epics, E3)
+    # the chunker, orderer and advisor of an epic belong to the epic, not to a child (SKILL.md Epics, E1b/E3)
     for s, e in open_epics():
+        chunks = e.get("chunks") or {}
+        if a.dispatch in (chunks.get("dispatches") or []):
+            hits.append(f'{s} {e["id"]} {"epic-chunk-settled" if a.dispatch in (chunks.get("settled") or []) else "epic-chunk-live"}')
         order = e.get("order") or {}
         if a.dispatch in (order.get("dispatches") or []):
             hits.append(f'{s} {e["id"]} {"epic-settled" if a.dispatch in (order.get("settled") or []) else "epic-live"}')
@@ -2013,20 +2018,120 @@ def serial_waits(epic, kids):
     return waits
 
 
+CHUNK_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+MAX_CHUNK_TICKETS = 4
+
+
+def _alloc_chunk_id(slug, base_id, used):
+    """Return base_id if free in mission files and `used`, else base_id-r2, -r3, ..."""
+    cand = base_id
+    n = 2
+    while cand in used or os.path.exists(path_of(slug, cand)):
+        cand = f"{base_id}-r{n}"
+        n += 1
+    used.add(cand)
+    return cand
+
+
+def parse_chunks_spec(epic, slug, raw):
+    """Validate chunks.json against epic.chunks.kept_tickets. Exit 3 on any violation."""
+    if not isinstance(raw, dict):
+        epic_fail("chunks: not an object")
+    items_raw = raw.get("chunks")
+    if not isinstance(items_raw, list) or not items_raw:
+        epic_fail("chunks: missing or empty chunks list")
+    kept = (epic.get("chunks") or {}).get("kept_tickets") or []
+    joined = (epic.get("chunks") or {}).get("joined") or []
+    kept_map = {t.upper(): t for t in kept}
+    tie_idx = {t.upper(): i for i, t in enumerate(kept)}
+    seen_tickets = set()
+    seen_raw_ids = set()
+    used_ids = set(joined)
+    parsed = []
+    for idx, entry in enumerate(items_raw):
+        if not isinstance(entry, dict):
+            epic_fail(f"chunks: item {idx} is not an object")
+        cid = str(entry.get("id") or "").strip().lower()
+        title = str(entry.get("title") or "").strip()
+        why = str(entry.get("why") or "").strip()
+        tlist = entry.get("tickets")
+        if not cid or not CHUNK_ID_RE.match(cid):
+            epic_fail(f"chunks: invalid id {cid!r}")
+        if cid in seen_raw_ids:
+            epic_fail(f"chunks: duplicate id {cid}")
+        seen_raw_ids.add(cid)
+        if not title:
+            epic_fail(f"chunks: {cid}: missing title")
+        if not isinstance(tlist, list) or not tlist or not all(isinstance(t, str) and t.strip() for t in tlist):
+            epic_fail(f"chunks: {cid}: tickets must be a non-empty list of strings")
+        if len(tlist) > MAX_CHUNK_TICKETS:
+            epic_fail(f"chunks: {cid}: {len(tlist)} tickets exceeds max {MAX_CHUNK_TICKETS}")
+        norm_tickets = []
+        for t in tlist:
+            key = t.strip().upper()
+            if key not in kept_map:
+                epic_fail(f"chunks: {cid}: unknown ticket {t.strip()}")
+            if key in seen_tickets:
+                epic_fail(f"chunks: duplicate ticket {kept_map[key]}")
+            seen_tickets.add(key)
+            norm_tickets.append(kept_map[key])
+        norm_tickets.sort(key=lambda t: tie_idx[t.upper()])
+        alloc_id = _alloc_chunk_id(slug, cid, used_ids)
+        parsed.append({
+            "id": alloc_id,
+            "title": title,
+            "tickets": norm_tickets,
+            "why": why,
+            "_tie": min(tie_idx[t.upper()] for t in norm_tickets),
+        })
+    missing = [t for t in kept if t.upper() not in seen_tickets]
+    if missing:
+        epic_fail(f"chunks: missing tickets {', '.join(missing)}")
+    parsed.sort(key=lambda x: x["_tie"])
+    for x in parsed:
+        x.pop("_tie", None)
+    return parsed
+
+
+def solo_chunks(epic, slug):
+    """Fallback: 1-ticket chunk per kept ticket in tie-break order."""
+    kept = (epic.get("chunks") or {}).get("kept_tickets") or []
+    joined = (epic.get("chunks") or {}).get("joined") or []
+    used_ids = set(joined)
+    out = []
+    for t in kept:
+        cid = _alloc_chunk_id(slug, t.lower(), used_ids)
+        out.append({"id": cid, "title": t, "tickets": [t], "why": "solo fallback"})
+    return out
+
+
 def cmd_epic(a):
     act = a.action
     if act == "new":
         if os.path.exists(epic_path(a.slug, a.eid)):
             sys.exit(f"exists: {epic_path(a.slug, a.eid)}")
-        children = [c.strip() for c in a.children.split(",") if c.strip()]
-        if not children:
+        raw_children = getattr(a, "children", None) or ""
+        raw_kept = getattr(a, "kept_tickets", None) or ""
+        raw_joined = getattr(a, "joined", None) or ""
+        children = [c.strip() for c in raw_children.split(",") if c.strip()]
+        kept = parse_tickets_arg(None, raw_kept) if raw_kept else []
+        joined = [c.strip() for c in raw_joined.split(",") if c.strip()]
+        if children:
+            status = "planning"
+        elif kept:
+            status = "chunking"
+        else:
             sys.exit("no children")
         data = {
             "id": a.eid, "ticket": a.ticket or "", "title": a.title or "", "repo": a.repo or "",
             "repo_slug": a.slug, "base_branch": a.base_branch or "", "run_id": a.run_id,
-            "children": children, "status": "planning",
+            "children": children, "status": status,
             "autopilot": bool(getattr(a, "autopilot", False)),
             "advisor": {"terminal": "", "dispatches": [], "settled": [], "queue": []},
+            "chunks": {
+                "json_path": "", "dispatches": [], "settled": [], "retry": 0, "applied_at": "",
+                "count": 0, "ticket_count": len(kept), "kept_tickets": kept, "joined": joined, "items": [],
+            },
             "order": {"path": "", "json_path": "", "dispatches": [], "settled": [], "waits": 0, "applied_at": ""},
             "created": now(), "updated": "", "events": [{"at": now(), "text": "epic created"}],
         }
@@ -2039,7 +2144,7 @@ def cmd_epic(a):
                 key, raw = pair.split("+=", 1)
                 node, last = walk(data, key)
                 node.setdefault(last, [])
-                raw_list = key in ("order.dispatches", "order.settled", "advisor.dispatches", "advisor.settled")  # Orca ids: keep as given
+                raw_list = key in ("chunks.dispatches", "chunks.settled", "order.dispatches", "order.settled", "advisor.dispatches", "advisor.settled")  # Orca ids: keep as given
                 node[last].append({"at": now(), "text": raw} if key == "events" else raw if raw_list else parse_value(raw))
             elif "=" in pair:
                 key, raw = pair.split("=", 1)
@@ -2072,6 +2177,9 @@ def cmd_epic(a):
                 print(f'{s}/{e.get("id")}  status={e.get("status")}  children={len(e.get("children") or [])}')
     elif act == "status":
         epic = load_epic(a.slug, a.eid)
+        if epic.get("status") == "chunking":
+            print("chunking")
+            return
         waiting = closed = merged = 0
         missing = []
         for c in epic["children"]:
@@ -2089,6 +2197,95 @@ def cmd_epic(a):
             print(f"all-closed merged={merged}")  # every child done or aborted: the epic can end
         else:
             print("all-planned" if waiting == 0 else f"waiting {waiting}")
+    elif act == "apply-chunks":
+        epic = load_epic(a.slug, a.eid)
+        if epic.get("status") in ("planning", "ordering", "building", "done", "aborted"):
+            # idempotent on restart: already chunked
+            print(json.dumps({"chunks": (epic.get("chunks") or {}).get("items") or []}))
+            return
+        if a.solo:
+            items = solo_chunks(epic, a.slug)
+        elif a.chunks:
+            try:
+                with open(a.chunks) as f:
+                    raw = json.load(f)
+            except (OSError, ValueError) as e:
+                epic_fail(f"chunks: cannot read {a.chunks}: {e}")
+            items = parse_chunks_spec(epic, a.slug, raw)
+        else:
+            print("apply-chunks needs <chunks.json> or --solo", file=sys.stderr)
+            sys.exit(2)
+        ch = epic.setdefault("chunks", {})
+        joined = ch.get("joined") or []
+        epic["children"] = [x["id"] for x in items] + [j for j in joined if j not in {x["id"] for x in items}]
+        ch["items"] = items
+        ch["count"] = len(items)
+        ch["ticket_count"] = sum(len(x["tickets"]) for x in items)
+        ch["applied_at"] = now()
+        ch["json_path"] = "" if a.solo else os.path.abspath(a.chunks)
+        epic["status"] = "planning"
+        epic["events"].append({
+            "at": now(),
+            "text": f"chunked {ch['ticket_count']} tickets into {ch['count']} missions{' (solo)' if a.solo else ''}",
+        })
+        save_epic(a.slug, a.eid, epic)
+        print(json.dumps({"chunks": items}))
+    elif act == "regroup":
+        epic = load_epic(a.slug, a.eid)
+        st = epic.get("status") or ""
+        if st in ("done", "aborted", "chunking"):
+            epic_fail(f"regroup: epic is {st}")
+        pre_build = set(PLANNING) | {"queue"}
+        replace_ids = []
+        regroup_tickets = []
+        seen_t = set()
+        keep_joined = []
+        for c in epic.get("children") or []:
+            m = kid_of(a.slug, c)
+            if m is None or m.get("stage") in pre_build:
+                replace_ids.append(c)
+                ts = mission_tickets(m) if m is not None else [c.upper()]
+                for t in ts:
+                    k = t.upper()
+                    if k not in seen_t:
+                        seen_t.add(k)
+                        regroup_tickets.append(t)
+            elif m.get("stage") == "aborted":
+                continue
+            else:
+                keep_joined.append(c)
+        if len(regroup_tickets) < 2:
+            epic_fail(f"regroup: need at least 2 pre-build tickets (found {len(regroup_tickets)})")
+        epic["children"] = []
+        epic["status"] = "chunking"
+        old_ch = epic.get("chunks") or {}
+        epic["chunks"] = {
+            "json_path": "",
+            "dispatches": list(old_ch.get("dispatches") or []),
+            "settled": list(old_ch.get("settled") or []),
+            "retry": 0,
+            "applied_at": "",
+            "count": 0,
+            "ticket_count": len(regroup_tickets),
+            "kept_tickets": regroup_tickets,
+            "joined": keep_joined,
+            "items": [],
+        }
+        old_ord = epic.get("order") or {}
+        epic["order"] = {
+            "path": "",
+            "json_path": "",
+            "dispatches": list(old_ord.get("dispatches") or []),
+            "settled": list(old_ord.get("settled") or []),
+            "waits": 0,
+            "applied_at": "",
+        }
+        epic["events"].append({
+            "at": now(),
+            "text": f"regrouping {len(regroup_tickets)} pre-build tickets from {len(replace_ids)} missions into chunks",
+        })
+        save_epic(a.slug, a.eid, epic)
+        print(json.dumps({"replace_ids": replace_ids, "kept_tickets": regroup_tickets, "joined": keep_joined}))
     elif act == "apply-order":
         epic = load_epic(a.slug, a.eid)
         if epic.get("status") in ("building", "done", "aborted"):
@@ -2253,11 +2450,13 @@ def main():
     ep = sub.add_parser("epic"); eps = ep.add_subparsers(dest="action", required=True)
     en = eps.add_parser("new"); en.add_argument("slug"); en.add_argument("eid"); en.add_argument("--run-id", required=True)
     en.add_argument("--ticket"); en.add_argument("--title"); en.add_argument("--repo"); en.add_argument("--base-branch")
-    en.add_argument("--children", required=True); en.add_argument("--autopilot", action="store_true")
+    en.add_argument("--children"); en.add_argument("--kept-tickets"); en.add_argument("--joined"); en.add_argument("--autopilot", action="store_true")
     es_ = eps.add_parser("set"); es_.add_argument("slug"); es_.add_argument("eid"); es_.add_argument("pairs", nargs="+")
-    for name in ("show", "path", "status", "ready", "blocked"):
+    for name in ("show", "path", "status", "ready", "blocked", "regroup"):
         x = eps.add_parser(name); x.add_argument("slug"); x.add_argument("eid")
     eps.add_parser("list").add_argument("--all", action="store_true")
+    ec = eps.add_parser("apply-chunks"); ec.add_argument("slug"); ec.add_argument("eid"); ec.add_argument("chunks", nargs="?")
+    ec.add_argument("--solo", action="store_true")
     eo = eps.add_parser("apply-order"); eo.add_argument("slug"); eo.add_argument("eid"); eo.add_argument("order", nargs="?")
     eo.add_argument("--serial", action="store_true")
     ep.set_defaults(fn=cmd_epic)

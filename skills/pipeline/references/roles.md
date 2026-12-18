@@ -436,17 +436,40 @@ Observable acceptance: {page_path} exists and validates cleanly (`render.py vali
 --report-path {page_path}.
 ```
 
+## chunker
+
+Epic only (SKILL.md Epics, E1b). Read only; it groups epic child tickets into 1–4 ticket chunks (Multi-ticket Bundles or solo missions), never writes code.
+
+```
+Target: {repo}, read only. Epic: {epic_md}. Children metadata: {children_json}. Linear links: {relations}.
+Change: group every kept (non-joined) ticket in {children_json} into coherent mission chunks, then write {chunks_json}. Rules:
+1. Cover EVERY kept ticket in {children_json} (where joined != true) exactly once. Never include joined tickets, never drop a ticket, never duplicate a ticket.
+2. Co-locate related tickets into chunks of 2–4 tickets (HARD MAX 4 tickets per chunk):
+   - Group tickets touching the same screen, flow, feature, or module.
+   - Prefer placing a `blocks`/`blocked_by` pair from {relations} in the SAME chunk (within the 4-ticket cap) so they ship together without a cross-PR merge wait.
+3. Keep genuinely large, risky, architectural, migration, or unrelated tickets as SOLO (1-ticket) chunks.
+4. Preserve tie-break order: order chunks by the earliest tie-break index of their tickets, and keep tickets inside each chunk in tie-break order.
+5. Chunk IDs (lowercase a-z, 0-9, `-` only, max 40 chars, unique):
+   - 1-ticket chunk: `<ticket-lower>` (e.g. `wbs-104`).
+   - Multi-ticket chunk: `<first-ticket-lower>-<short-area-slug>` (e.g. `wbs-101-job-detail`).
+6. Do NOT scan the full codebase. Only peek at a file/folder name if two tickets are genuinely ambiguous from their text.
+{chunks_json}: one JSON object:
+{"chunks": [{"id": "<id>", "title": "<short area or ticket title>", "tickets": ["<T1>", ...], "why": "<one line: shared area / dependency or why solo>"}]}
+Ownership: only {chunks_json}. No code changes.
+Observable acceptance: worker_done --outcome succeeded --report-path {chunks_json}, and the FIRST line
+of its body is exactly: CHUNKS: <m> chunks from <n> tickets
+```
+
 ## orderer
 
 Epic only (SKILL.md Epics, E3). Read only; it writes the order, never code.
 
 ```
 Target: {repo}, read only. Epic: {epic_md}. Linear links: {relations}.
-Children, tie-break order (first = earliest), one per line `<id> <TICKET> <plan path>`, " running" = already building:
+Children, tie-break order (first = earliest), one per line `<id> <TICKET(S)> <plan path>`, " running" = already building:
 {children}
 Change: decide which children wait for which, then write {order_json} and {order_html}. Rules, in this order:
-1. "A blocked by B" in {relations}, both children → A waits for B. A blocker that is not a child: drop
-   it and say so in A's why.
+1. "A blocked by B" in {relations}: map ticket A and ticket B to their owning child mission `<id>` (a chunk child may hold multiple comma-separated tickets). If both map to the SAME child (intra-chunk), ignore the link. If they map to DIFFERENT children, A's child waits for B's child. A blocker that is not in any child: drop it and say so in the child's why.
 2. Two plans whose file maps name the same file → the later child (tie-break order) waits for the
    earlier one, unless that makes a loop with rule 1 (drop the overlap wait) or rule 1 already orders
    the pair, directly or through other children.
@@ -457,7 +480,7 @@ Change: decide which children wait for which, then write {order_json} and {order
 {order_json}: one JSON object with a key for EVERY child id:
 {"<id>": {"waits_for": ["<id>", ...], "why": "<one line: the shared files, or the link>"}}
 {order_html}: write a Page Spec starting from the `epic-order` ak-render recipe to {order_html}
-with `.html` replaced by `.spec.yaml` (one kanban column per wave, each child's ticket, its waits
+with `.html` replaced by `.spec.yaml` (one kanban column per wave, each child's ticket(s), its waits
 and their why, and the dropped links), then compile it to {order_html} via `python3 -I
 {plugin_root}/scripts/render.py compile`.
 Ownership: only {order_json}, {order_html}, and its sibling `.spec.yaml`. No code changes.
@@ -471,7 +494,7 @@ Epic only (SKILL.md Epics, E5): a child that waited, in its new worktree, before
 
 ```
 Target: {repo}, current worktree (branch {branch}). Spec: {spec_path}. Plan: {plan_path}.
-Waited for, one per line `<TICKET> PR #<n> <merge sha>`:
+Waited for, one per line `<TICKET(S)> PR #<n> <merge sha>`:
 {merged}
 Change:
 1. For each merge sha: `git merge-base --is-ancestor <sha> HEAD`. One fails → change nothing; the FIRST
@@ -481,7 +504,8 @@ Change:
    it at {plan_path} in the same style. The spec no longer holds (a merge changed the behaviour it relies
    on) → do not edit it; the FIRST body line is `SPEC_STALE: <one line>`.
 4. The spec or the plan has changes that are not committed (yours, or a spec run again) → commit only
-   those files: `#{TICKET} docs({scope}): re-check plan after {tickets}`. Never --amend, --no-verify or push.
+   those files: `#{TICKET} docs({scope}): re-check plan after {tickets}` (or for a multi-ticket chunk:
+   `docs({scope}): re-check plan after {tickets} (#T1 #T2 ...)`). Never --amend, --no-verify or push.
 Ownership: only {spec_path} and {plan_path}.
 Observable acceptance: worker_done --outcome succeeded, and the FIRST line of its body is exactly one of
 `PLAN_OK`, `PLAN_UPDATED` (then a second line `tasks: <N>; parallel: <yes|no>; spec-is-plan: no`),

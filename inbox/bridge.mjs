@@ -711,6 +711,15 @@ export function createBridge({
         });
         if (!res.ok) error = res.error || 'autopilot_failed';
         else { ok = true; result = { message_id: res.message_id, autopilot: p.autopilot }; }
+      } else if (cmd.type === 'regroup_epic') {
+        const res = await sendOutsideAsk({
+          home: resolvedHome,
+          subject: `Regroup epic ${p.id}`,
+          body: `Regroup epic ${p.slug}/${p.id} into chunks`,
+          ...(await getDeliverOpts()),
+        });
+        if (!res.ok) error = res.error || 'regroup_failed';
+        else { ok = true; result = { message_id: res.message_id }; }
       } else if (cmd.type === 'retry_mission') {
         const stage = p.stage || 'current';
         const res = await sendOutsideAsk({

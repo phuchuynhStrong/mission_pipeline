@@ -552,6 +552,7 @@ test('epicHeaderOf counts merged children and children that wait', () => {
   const kids = [kid('k1', { stage: 'merged', merged: true }), kid('k2', { stage: 'queue', waits_for: ['k1'] }), kid('k3', { stage: 'queue', waits_for: [] })]
   expect(epicHeaderOf(epic, kids)).toBe('▸ WBS-1 epic  1/3 merged · 1 waits · order ready')
   expect(epicHeaderOf({ ...epic, status: 'planning' }, [])).toBe('▸ WBS-1 epic  0/3 merged · 0 waits · planning')
+  expect(epicHeaderOf({ ...epic, status: 'chunking', children: [] }, [])).toBe('▸ WBS-1 epic  0/0 merged · 0 waits · chunking')
 })
 
 test('boardLinesOf groups epic children under one header at the place of the most urgent child', () => {

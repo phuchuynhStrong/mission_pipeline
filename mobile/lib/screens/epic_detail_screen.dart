@@ -96,6 +96,69 @@ class _EpicDetailScreenState extends State<EpicDetailScreen> {
     }
   }
 
+  static const _preBuildStages = <String>{
+    'read',
+    'validate',
+    'scope',
+    'spec',
+    'plan',
+    'queue',
+  };
+
+  int _preBuildChildCount(EpicSummary epic) {
+    return epic.children
+        .where((c) => c.stage == null || c.stage!.isEmpty || _preBuildStages.contains(c.stage))
+        .length;
+  }
+
+  Future<void> _regroupEpic(EpicSummary epic, int preBuildCount) async {
+    HapticFeedback.mediumImpact();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Re-group into chunks?'),
+        content: Text(
+          'Re-group $preBuildCount pre-build child missions of ${epic.ticket ?? epic.id} into 2–4 ticket chunks?\n\n'
+          'Pre-build child missions will be replaced by chunked bundles; missions already in build/PR/merged stay untouched.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Re-group'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await widget.store.regroupEpic(
+        epic.repoSlug,
+        epic.id,
+        machineId: epic.machineId,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Re-grouping ${epic.ticket ?? epic.id} into chunks…',
+            ),
+          ),
+        );
+        await _load();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Re-group failed: $e')),
+        );
+      }
+    }
+  }
+
   void _openArtifact(EpicSummary epic, ArtifactRef artifact) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -901,6 +964,23 @@ class _EpicDetailScreenState extends State<EpicDetailScreen> {
                                 onPressed: widget.store.actionBusy
                                     ? null
                                     : () => _toggleAutopilot(epic),
+                              ),
+                            if (!epic.terminal &&
+                                epic.status != 'chunking' &&
+                                _preBuildChildCount(epic) >= 2)
+                              LinearButton(
+                                key: const Key('epic_regroup_btn'),
+                                label:
+                                    'Re-group (${_preBuildChildCount(epic)})',
+                                icon: Icons.layers_outlined,
+                                variant: LinearButtonVariant.secondary,
+                                compact: true,
+                                onPressed: widget.store.actionBusy
+                                    ? null
+                                    : () => _regroupEpic(
+                                        epic,
+                                        _preBuildChildCount(epic),
+                                      ),
                               ),
                             if (orderPageArtifact != null)
                               LinearButton(
