@@ -366,6 +366,11 @@ async function mutate(id, fn) {
   return res.value;
 }
 
+/** Locked read-modify-write for side features (e.g. side chat) that must not touch delivery state. */
+export async function updateItem(id, fn) {
+  return mutate(id, fn);
+}
+
 export async function recordDelivery(id, { ok, message_id = null, error = null } = {}) {
   return mutate(id, (item) => {
     item.delivery = { ok: Boolean(ok), message_id: message_id ?? null, error: error ?? null, at: isoNow() };

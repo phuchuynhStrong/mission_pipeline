@@ -2118,7 +2118,8 @@ body.modal-open { overflow: hidden; }
 .fleet-box { margin-top: 10px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); display: flex; flex-direction: column; gap: 3px; }
 .fleet-hdr { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 2px 4px 4px; display: flex; justify-content: space-between; align-items: center; }
 .fleet-row { display: flex; align-items: center; gap: 7px; padding: 5px 6px; border-radius: 6px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 12px; cursor: pointer; text-align: left; width: 100%; }
-.fleet-row-wrap { display: flex; align-items: center; gap: 4px; }
+.fleet-row-wrap { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.fleet-row-wrap > .fleet-row { flex: 1 1 auto; width: auto; min-width: 0; }
 .fleet-drain { border: 1px solid var(--border); background: transparent; color: var(--muted); border-radius: 5px; font-size: 10px; padding: 2px 5px; cursor: pointer; flex-shrink: 0; }
 .fleet-drain:hover { background: var(--surface-hover); color: var(--text); }
 .fleet-drain.draining { border-color: var(--warn); color: var(--warn); }
@@ -2143,6 +2144,95 @@ body.modal-open { overflow: hidden; }
 .fleet-dot.offline { background: var(--err, #e5534b); opacity: .75; }
 .c2.mach { border: 1px solid var(--border); background: var(--surface); color: var(--muted); }
 .c2.mach.offline { opacity: .65; text-decoration: line-through; }
+/* ---------- Summary toggle, notices drawer, side chat ---------- */
+.side-pop { display: contents; }
+.side-pop-btn { display: none; }
+.pill-btn { cursor: pointer; font: inherit; }
+.nt-close { display: none; }
+body.summary-closed #digest-bar,
+body.summary-closed #agents-strip { display: none !important; }
+#ink-toggle-summary.on, #ink-toggle-compact.on { color: var(--accent-hi); }
+.ink-qfilters { display: none; }
+
+.dec-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin: -2px 0 2px; }
+.dec-tab {
+  border: 0; background: transparent; color: var(--text-dim); font: 600 12px var(--font);
+  padding: 6px 10px; border-bottom: 2px solid transparent; cursor: pointer; display: inline-flex; gap: 6px; align-items: center;
+}
+.dec-tab:hover { color: var(--text); }
+.dec-tab.on { color: var(--accent-hi); border-bottom-color: var(--accent); }
+.dec-tab .cnt { font: 600 10px var(--mono); background: var(--bg-subtle); border: 1px solid var(--border); border-radius: 999px; padding: 0 5px; }
+.dec-q-wrap .q.clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.q-more { border: 0; background: transparent; color: var(--accent-hi); font-size: 11.5px; cursor: pointer; padding: 0; }
+.side-hint { font-size: 11.5px; color: var(--text-dim); margin: 0; }
+.side-tools { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.side-tools select { font: 12px var(--font); background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--r1); padding: 3px 6px; }
+.tmsg.side-agent { border-color: var(--ok); }
+.tmsg .use-btn { margin-top: 6px; }
+.closed-line { font-size: 12px; color: var(--text-dim); border: 1px dashed var(--border); border-radius: var(--r1); padding: 8px 10px; margin: 0; }
+
+/* ---------- Compact layout (body.compact) ---------- */
+body.compact { font-size: 12.5px; }
+body.compact .shell { grid-template-columns: 56px minmax(0, 1fr); }
+body.compact .side { padding: 10px 6px; align-items: center; gap: 2px; }
+body.compact .brand-row { padding: 0 0 8px; justify-content: center; }
+body.compact .brand-name, body.compact .brand-tag { display: none; }
+body.compact .side-actions { flex-direction: column; gap: 4px; margin-bottom: 6px; }
+body.compact #new-btn { font-size: 0; padding: 7px; gap: 0; }
+body.compact #new-btn svg { width: 15px; height: 15px; }
+body.compact .cmd-btn .kbd { display: none; }
+body.compact .nav { position: relative; padding: 9px; justify-content: center; }
+body.compact .nav .nl { display: none; }
+body.compact .nav .n { position: absolute; top: 1px; right: -2px; font-size: 9px; padding: 0 4px; margin: 0; }
+body.compact .side-pop-btn {
+  display: grid; place-items: center; margin-top: auto; width: 36px; height: 36px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--surface); cursor: pointer;
+}
+body.compact .side-pop { display: none; }
+body.compact.side-pop-open .side-pop {
+  display: flex; flex-direction: column; gap: 8px; position: fixed; left: 62px; bottom: 10px; width: 250px;
+  max-height: calc(100vh - 20px); overflow-y: auto; padding: 10px; z-index: 60;
+  background: var(--bg-subtle); border: 1px solid var(--border-bright); border-radius: 10px; box-shadow: var(--shadow-sm);
+}
+body.compact.side-pop-open .side-pop .side-foot { margin-top: 0; }
+body.compact .vhead { padding-top: 8px; padding-bottom: 6px; }
+body.compact .vhead h1 { font-size: 16px; }
+body.compact .vhead .pill { font-size: 11px; padding: 1px 7px; }
+body.compact .digest-bar, body.compact .agents-strip { margin-top: 0; margin-bottom: 6px; padding-top: 4px; padding-bottom: 4px; }
+body.compact .ink-shell { grid-template-columns: 0 300px minmax(0, 1fr); max-height: calc(100vh - 64px); min-height: calc(100vh - 64px); margin-bottom: 0; }
+body.compact .ink-shell.focus-mode { grid-template-columns: 0 0 minmax(0, 1fr); }
+body.compact .ink-rail { overflow: hidden; border-right: 0; padding: 0; }
+body.compact .ink-mid-head { padding: 6px 9px; }
+body.compact .ink-qfilters { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding: 6px; border-bottom: 1px solid var(--border); background: var(--bg-subtle); }
+body.compact .ink-qfilters .hpill { font-size: 11px; padding: 2px 8px; }
+body.compact .ink-qfilters select { font: 11.5px var(--font); background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--r1); padding: 2px 4px; margin-left: auto; max-width: 120px; }
+body.compact .ink-mid-list { padding: 4px; gap: 3px; }
+body.compact .ink-row { padding: 5px 8px; gap: 2px; min-height: 28px; }
+body.compact .ink-row-q { -webkit-line-clamp: 1; font-size: 12px; }
+body.compact .ink-row:not(.sel) .ink-row-foot { display: none; }
+body.compact .ink-row.sel .ink-row-q { -webkit-line-clamp: 2; }
+body.compact .ink-work-bar { padding: 5px 10px; }
+body.compact .ink-dec-pane { padding: 8px 10px; gap: 7px; }
+body.compact .ink-dec-pane textarea { min-height: 64px; }
+body.compact .tmsg { padding: 6px 8px; }
+body.compact #done-col { display: none; }
+body.compact #ink-toggle-rail { display: none; }
+body.compact #ink-bottom { display: block; padding: 0; }
+body.compact #nt-col { display: none; }
+body.notices-open #nt-col {
+  display: block !important; position: fixed; top: 0; right: 0; bottom: 0; width: min(440px, 92vw); z-index: 70;
+  background: var(--bg-subtle); border-left: 1px solid var(--border-bright); box-shadow: var(--shadow-sm);
+  overflow-y: auto; padding: 12px 14px;
+}
+body.notices-open .nt-close { display: inline-flex; margin-left: auto; }
+.lm-help { margin: 2px 0 6px; font-size: 11.5px; color: var(--text-dim); line-height: 1.45; }
+.lm-kind { margin-top: 6px; display: flex; gap: 8px; align-items: flex-start; font-size: 12px; padding: 7px 9px; border-radius: var(--r1); border: 1px solid var(--border); background: var(--bg-subtle); color: var(--text-sec); line-height: 1.45; }
+.lm-kind b.k { font: 700 10.5px var(--mono); text-transform: uppercase; letter-spacing: .05em; padding: 1px 6px; border-radius: 999px; flex-shrink: 0; background: var(--accent-dim); color: var(--accent-hi); }
+.lm-kind.epic b.k { background: var(--ok-dim); color: var(--ok); }
+.lm-kind.bundle b.k { background: var(--warn-dim); color: var(--warn); }
+.lm-kind.err { border-color: var(--err); }
+.lm-kind.err b.k { background: var(--err-dim); color: var(--err); }
+.lm-kind ul { margin: 3px 0 0; padding-left: 16px; }
 </style>
 </head>
 <body>
@@ -2167,24 +2257,26 @@ body.modal-open { overflow: hidden; }
   </div>
   <a class="nav" id="n-inbox" href="#/inbox">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
-    Inbox <span class="n hot" id="n-inbox-c"></span>
+    <span class="nl">Inbox</span> <span class="n hot" id="n-inbox-c"></span>
   </a>
   <a class="nav" id="n-missions" href="#/missions">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
-    Missions <span class="n" id="n-missions-c"></span>
+    <span class="nl">Missions</span> <span class="n" id="n-missions-c"></span>
   </a>
   <a class="nav" id="n-linear" href="#/linear">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/><circle cx="19" cy="18" r="2"/></svg>
-    Linear <span class="n" id="n-linear-c"></span>
+    <span class="nl">Linear</span> <span class="n" id="n-linear-c"></span>
   </a>
   <a class="nav" id="n-health" href="#/health">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-    Health <span class="n" id="n-health-c"></span>
+    <span class="nl">Health</span> <span class="n" id="n-health-c"></span>
   </a>
   <a class="nav" id="n-improve" href="#/improve">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
-    Improve <span class="n" id="n-improve-c"></span>
+    <span class="nl">Improve</span> <span class="n" id="n-improve-c"></span>
   </a>
+  <button class="side-pop-btn" id="side-pop-btn" type="button" title="Fleet, CLI &amp; coordinator status" aria-label="Fleet and status"><span class="pulse-dot"></span></button>
+  <div class="side-pop" id="side-pop">
   <div class="fleet-box" id="fleet-box" hidden></div>
   <div class="side-foot">
     <div class="coord-box" id="provider-box" style="margin-bottom:8px">
@@ -2218,6 +2310,7 @@ body.modal-open { overflow: hidden; }
     </div>
     <button class="build-meta" id="build-meta" type="button" hidden title="Click to copy version &amp; commit"></button>
   </div>
+  </div>
 </nav>
 
 <div class="content">
@@ -2229,8 +2322,10 @@ body.modal-open { overflow: hidden; }
     <span class="pill hot" id="c-wait">0 waiting for you</span>
     <span class="pill acc" id="c-miss">0 missions moving</span>
     <span class="pill ok" id="c-agents">0 agents live</span>
-    <span class="pill dim" id="c-notices">0 notices</span>
+    <button type="button" class="pill dim pill-btn" id="c-notices" title="Open notices drawer">0 notices</button>
+    <button type="button" class="btn sm ghost" id="ink-toggle-summary" title="Show since-last-check digest and live agents">Summary ▾</button>
     <div style="margin-left:auto;display:flex;align-items:center;gap:6px">
+      <button type="button" class="btn sm ghost" id="ink-toggle-compact" title="Compact layout (⌘⇧C)">Compact</button>
       <button type="button" class="btn sm ghost" id="ink-hist-back" title="Back (⌘[)" disabled>←</button>
       <button type="button" class="btn sm ghost" id="ink-hist-fwd" title="Forward (⌘])" disabled>→</button>
       <button type="button" class="btn sm ghost" id="ink-toggle-rail" title="Toggle filter rail (⌘/)">Rail</button>
@@ -2246,19 +2341,21 @@ body.modal-open { overflow: hidden; }
         <span id="h-wait">Queue</span>
         <span class="pill dim" id="ink-queue-cnt">0</span>
       </div>
+      <div class="ink-qfilters" id="ink-qfilters"></div>
       <div class="ink-mid-list" id="wait"></div>
     </section>
     <section class="ink-work" id="ink-work" aria-label="Active escalation workspace"></section>
   </div>
-  <div class="grid">
-    <section class="col">
+  <div class="grid" id="ink-bottom">
+    <section class="col" id="done-col">
       <div class="nt-head"><p class="label">Answered / closed</p><span class="pill dim" id="done-cnt" hidden></span></div>
       <div id="done"></div>
     </section>
-    <section class="col">
+    <section class="col" id="nt-col">
       <div class="nt-head">
         <p class="label">Notices</p>
         <button type="button" class="btn sm ghost" id="nt-clear-all" hidden>Clear visible</button>
+        <button type="button" class="btn sm ghost nt-close" id="nt-close" title="Close (Esc)">✕</button>
       </div>
       <div class="nt-tools" id="nt-tools" hidden></div>
       <p class="banner" id="werr" hidden></p>
@@ -2380,11 +2477,13 @@ body.modal-open { overflow: hidden; }
   <form class="modal" id="launch-form">
     <h2 id="lm-title">Launch mission or epic</h2>
     <div class="field">
-      <label for="lm-ticket">Linear ticket(s) or epic ID (space/comma-separated for a bundle)</label>
+      <label for="lm-ticket">Linear ticket(s)</label>
+      <p class="lm-help">One parent ticket with sub-issues → <b>epic</b> (chunked into several missions). One ticket → <b>mission</b>. Several tickets → <b>bundle</b> (one mission, one PR).</p>
       <div class="lm-ticket-row">
         <input id="lm-ticket" type="text" placeholder="WBS-15461 or WBS-101, WBS-102">
         <button class="btn sm" id="lm-preview-ticket" type="button" title="View Linear ticket in app">View ticket</button>
       </div>
+      <div class="lm-kind" id="lm-kind" role="status" aria-live="polite" hidden></div>
       <select id="lm-linear-pick" aria-label="Pick from assigned Linear tickets" style="margin-top:6px">
         <option value="">Or pick from your Linear tickets…</option>
       </select>
@@ -4117,6 +4216,91 @@ body.modal-open { overflow: hidden; }
   if ($("ink-hist-back")) $("ink-hist-back").addEventListener("click", () => stepNavHistory(-1));
   if ($("ink-hist-fwd")) $("ink-hist-fwd").addEventListener("click", () => stepNavHistory(1));
 
+  // ---------- Compact layout, summary toggle, notices drawer, sidebar popover ----------
+  const layoutPrefs = {
+    compact: localStorage.getItem("factory-compact") === "1",
+    summary: localStorage.getItem("factory-summary") !== "0",
+    docHidden: localStorage.getItem("factory-doc-hidden") === "1",
+  };
+  function applyLayoutPrefs() {
+    document.body.classList.toggle("compact", layoutPrefs.compact);
+    document.body.classList.toggle("summary-closed", !layoutPrefs.summary);
+    const cb = $("ink-toggle-compact");
+    if (cb) { cb.classList.toggle("on", layoutPrefs.compact); cb.textContent = layoutPrefs.compact ? "Comfortable" : "Compact"; }
+    const sb = $("ink-toggle-summary");
+    if (sb) { sb.classList.toggle("on", layoutPrefs.summary); sb.textContent = layoutPrefs.summary ? "Summary ▴" : "Summary ▾"; }
+  }
+  function toggleCompact() {
+    layoutPrefs.compact = !layoutPrefs.compact;
+    // Compact starts with the summary folded and the doc pane hidden; Comfortable restores both.
+    layoutPrefs.summary = !layoutPrefs.compact;
+    layoutPrefs.docHidden = layoutPrefs.compact;
+    localStorage.setItem("factory-compact", layoutPrefs.compact ? "1" : "0");
+    localStorage.setItem("factory-summary", layoutPrefs.summary ? "1" : "0");
+    localStorage.setItem("factory-doc-hidden", layoutPrefs.docHidden ? "1" : "0");
+    applyLayoutPrefs();
+    render();
+  }
+  function toggleSummary() {
+    layoutPrefs.summary = !layoutPrefs.summary;
+    localStorage.setItem("factory-summary", layoutPrefs.summary ? "1" : "0");
+    applyLayoutPrefs();
+  }
+  function toggleDocPane() {
+    layoutPrefs.docHidden = !layoutPrefs.docHidden;
+    localStorage.setItem("factory-doc-hidden", layoutPrefs.docHidden ? "1" : "0");
+    render();
+  }
+  function setNoticesOpen(open) {
+    document.body.classList.toggle("notices-open", open);
+  }
+  applyLayoutPrefs();
+  if ($("ink-toggle-compact")) $("ink-toggle-compact").addEventListener("click", toggleCompact);
+  if ($("ink-toggle-summary")) $("ink-toggle-summary").addEventListener("click", toggleSummary);
+  if ($("c-notices")) $("c-notices").addEventListener("click", () => setNoticesOpen(!document.body.classList.contains("notices-open")));
+  if ($("nt-close")) $("nt-close").addEventListener("click", () => setNoticesOpen(false));
+  if ($("side-pop-btn")) $("side-pop-btn").addEventListener("click", (e) => { e.stopPropagation(); document.body.classList.toggle("side-pop-open"); });
+  document.addEventListener("click", (e) => {
+    if (document.body.classList.contains("side-pop-open") && !e.target.closest("#side-pop") && !e.target.closest("#side-pop-btn")) {
+      document.body.classList.remove("side-pop-open");
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      document.body.classList.remove("side-pop-open");
+      setNoticesOpen(false);
+    }
+    if ((e.metaKey || e.ctrlKey) && e.shiftKey && (e.key === "c" || e.key === "C")) {
+      e.preventDefault();
+      toggleCompact();
+    }
+  });
+
+  function renderQueueFilters(items) {
+    const host = $("ink-qfilters");
+    if (!host) return;
+    const open = (i) => isItemOpenForTriage(i);
+    const tabs = [
+      ["active", "Active", items.filter((i) => open(i) && i.triage_status !== "on_hold").length],
+      ["on_hold", "Hold", items.filter((i) => open(i) && i.triage_status === "on_hold").length],
+      ["closed", "Done", items.filter((i) => !open(i)).length],
+      ["all", "All", items.length],
+    ];
+    const stations = [...new Set(items.map((i) => str(i.station)).filter(Boolean))].sort();
+    const sel = h("select", { "aria-label": "Filter by station" },
+      h("option", { value: "" }, "All stations"),
+      ...stations.map((st) => h("option", { value: st }, STATION[st] || st)));
+    sel.value = inkState.stationFilter && stations.includes(inkState.stationFilter) ? inkState.stationFilter : "";
+    sel.addEventListener("change", () => { inkState.stationFilter = sel.value; renderInboxWorkspace(items); });
+    host.replaceChildren(
+      ...tabs.map(([key, label, cnt]) => h("button", {
+        type: "button",
+        class: "hpill" + (inkState.triageFilter === key ? " on" : ""),
+        onclick: () => { inkState.triageFilter = key; renderInboxWorkspace(items); },
+      }, `${label} ${cnt}`)),
+      sel);
+  }
+
   function isItemOpenForTriage(it) {
     return it.status === "open" || it.status === "delivery_failed" || it.status === "sending" || pending.has(it.id);
   }
@@ -4341,7 +4525,7 @@ body.modal-open { overflow: hidden; }
     const stationOrder = ["validate", "owner_page", "escalation", "risk_gate", "precheck", "review", "greptile", "question"];
     const stationsToShow = [...new Set([...stationOrder.filter((s) => stationCounts.has(s)), ...stationCounts.keys()])];
 
-    rail.replaceChildren(
+    rail.replaceChildren(...[
       h("div", { class: "ink-rail-sec" },
         h("p", { class: "ink-rail-h" }, "Triage"),
         ...statusBtns.map((s) => h("button", {
@@ -4374,7 +4558,7 @@ body.modal-open { overflow: hidden; }
           class: "ink-rail-btn" + (inkState.repoFilter === rp ? " on" : ""),
           onclick: () => { inkState.repoFilter = (inkState.repoFilter === rp ? "" : rp); renderInboxWorkspace(items); },
         }, h("span", {}, rp), h("span", { class: "ink-rail-cnt" }, String(cnt))))) : null,
-    );
+    ].filter(Boolean));
   }
 
   function renderInboxQueue(filtered) {
@@ -4448,13 +4632,18 @@ body.modal-open { overflow: hidden; }
           onclick: () => patchItemTriage(it.id, { triage_status: onHold ? "active" : "on_hold" }),
         }, onHold ? "Resume Active" : "On Hold") : null,
         it.detail_path ? h("button", {
+          type: "button", class: "btn sm" + (layoutPrefs.docHidden ? " ghost" : " pri"),
+          title: layoutPrefs.docHidden ? "Show the document pane" : "Hide the document pane",
+          onclick: toggleDocPane,
+        }, "Doc") : null,
+        it.detail_path ? h("button", {
           type: "button", class: "btn sm ghost",
           onclick: () => openReviewModal(it),
         }, "Modal") : null));
 
     // Left artifact pane (when detail_path exists)
     let artPane = null;
-    if (it.detail_path) {
+    if (it.detail_path && !layoutPrefs.docHidden) {
       const meta = inkState.artMeta || {};
       const editable = Boolean(meta.editable && inkState.artVersion === "current");
       const currentDraft = docEditDrafts.has(it.id) ? docEditDrafts.get(it.id) : inkState.artText;
@@ -4625,33 +4814,116 @@ body.modal-open { overflow: hidden; }
     const closeBtn = open ? h("button", { type: "button", class: "btn sm ghost", disabled: busy, onclick: () => closeItemUi(it.id) }, "Close") : null;
 
     const n = notes.get(it.id);
+
+    // Question, clamped to 3 lines with More / Less
+    const qText = str(it.question);
+    const qExpanded = inkState.qExpanded === it.id;
+    const qEl = h("p", { class: "q" + (qExpanded ? "" : " clamp") }, qText);
+    const qWrap = h("div", { class: "dec-q-wrap" }, qEl,
+      qText.length > 220 ? h("button", {
+        type: "button", class: "q-more",
+        onclick: () => { inkState.qExpanded = qExpanded ? null : it.id; renderInboxRightWorkspace(it); },
+      }, qExpanded ? "Less" : "More") : null);
+
+    // Tabs: Coordinator (the pipeline's run) | Side agent (separate, local, read-only)
+    const sideThread = Array.isArray(it.side_thread) ? it.side_thread : [];
+    const tab = (inkState.decTab && inkState.decTab[it.id]) || "coord";
+    const setTab = (t) => { inkState.decTab = { ...(inkState.decTab || {}), [it.id]: t }; renderInboxRightWorkspace(it); };
+    const tabs = h("div", { class: "dec-tabs", role: "tablist" },
+      h("button", { type: "button", role: "tab", class: "dec-tab" + (tab === "coord" ? " on" : ""), onclick: () => setTab("coord") },
+        "Coordinator", thread.length ? h("span", { class: "cnt" }, String(thread.length)) : null),
+      h("button", { type: "button", role: "tab", class: "dec-tab" + (tab === "side" ? " on" : ""), title: "Discuss with a separate agent; nothing is sent to the coordinator", onclick: () => setTab("side") },
+        "Side agent", sideThread.length ? h("span", { class: "cnt" }, String(sideThread.length)) : null,
+        it.side_busy ? h("span", { class: "spin", "aria-hidden": "true" }) : null));
+
+    let tabBody;
+    if (tab === "side") {
+      const sideBusy = Boolean(it.side_busy) || sidePending.has(it.id);
+      const sThread = h("div", { class: "thread", "aria-label": "Side agent thread" },
+        ...sideThread.map((tm) => h("div", { class: "tmsg " + (tm.role === "user" ? "user" : "agent side-agent") },
+          h("div", { class: "th" },
+            h("span", {}, tm.role === "user" ? "You" : "Side agent" + (tm.provider ? " · " + tm.provider : "")),
+            tm.at ? h("span", {}, age(tm.at)) : null),
+          str(tm.text),
+          tm.error ? h("div", { class: "terr" }, "Failed: " + str(tm.error)) : null,
+          tm.role !== "user" && tm.text && open ? h("button", {
+            type: "button", class: "btn sm ghost use-btn", title: "Copy into your decision draft on the Coordinator tab",
+            onclick: () => {
+              const cur = str(drafts.get(it.id));
+              setDraft(it.id, (cur ? cur + "\n\n" : "") + str(tm.text));
+              setTab("coord");
+            },
+          }, "Use in decision") : null)),
+        sideBusy ? h("div", { class: "thinking" }, h("span", { class: "spin", "aria-hidden": "true" }), "Side agent is reading and replying…") : null);
+      const sta = h("textarea", { "aria-label": "Message to the side agent", placeholder: "Ask the side agent anything about this item (⌘↵ to send)…", disabled: sideBusy });
+      sta.value = sideDrafts.get(it.id) || "";
+      sta.addEventListener("input", () => sideDrafts.set(it.id, sta.value));
+      sta.addEventListener("keydown", (e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); sideChat(it.id, sta.value); }
+      });
+      const prov = h("select", { "aria-label": "Side agent CLI", title: "CLI used for the side agent" },
+        h("option", { value: "" }, "Global CLI"),
+        h("option", { value: "claude" }, "Claude"),
+        h("option", { value: "codex" }, "Codex"),
+        h("option", { value: "antigravity" }, "AGY"));
+      prov.value = localStorage.getItem("factory-side-provider") || "";
+      prov.addEventListener("change", () => localStorage.setItem("factory-side-provider", prov.value));
+      tabBody = [
+        sideThread.length ? null : h("p", { class: "side-hint" }, "A separate read-only agent that sees this item, its document and the coordinator thread. Nothing you write here goes to the coordinator or into the final decision."),
+        sThread,
+        sta,
+        h("div", { class: "side-tools" },
+          h("button", { type: "button", class: "btn disc", disabled: sideBusy, onclick: () => sideChat(it.id, sta.value) }, sideBusy ? "Waiting…" : "Ask side agent"),
+          prov,
+          sideThread.length ? h("button", { type: "button", class: "btn sm ghost", disabled: sideBusy, onclick: () => resetSide(it.id), style: "margin-left:auto" }, "New session") : null),
+      ];
+    } else {
+      tabBody = [
+        threadEl,
+        annSummary,
+        failed ? h("p", { class: "msg err" }, "Delivery failed: " + str(it.delivery && it.delivery.error || "unknown error")) : null,
+        closed ? h("p", { class: "closed-line" }, "Status: " + str(it.status) + (it.answer && it.answer.text ? " — “" + str(it.answer.text) + "”" : "") + ". Use the Side agent tab to keep discussing.") : null,
+        closed ? null : ta,
+        closed ? null : h("div", { class: "send" }, discussBtn, sendBtn, closeBtn, n ? h("span", { class: "msg" + (n.err ? " err" : "") }, n.text) : null),
+      ];
+    }
+
     const decPane = h("div", { class: "ink-dec-pane" }, ...[
-      h("p", { class: "q" }, str(it.question)),
+      qWrap,
       it.recommendation ? h("div", { class: "rec" }, "Agent suggests: ", h("b", {}, str(it.recommendation))) : null,
       allCheckedBanner,
-      optCtrl.el,
-      threadEl,
-      annSummary,
-      failed ? h("p", { class: "msg err" }, "Delivery failed: " + str(it.delivery && it.delivery.error || "unknown error")) : null,
-      closed ? h("p", { class: "msg" }, "Status: " + str(it.status) + (it.answer && it.answer.text ? " — “" + str(it.answer.text) + "”" : "")) : null,
-      ta,
-      h("div", { class: "send" }, discussBtn, sendBtn, closeBtn, n ? h("span", { class: "msg" + (n.err ? " err" : "") }, n.text) : null),
+      tab === "coord" && !closed ? optCtrl.el : null,
+      tabs,
+      ...tabBody,
     ].filter(Boolean));
 
     const bodyEl = h("div", { class: "ink-work-body" + (artPane ? "" : " no-art") }, artPane, decPane);
+    // Keep focus + caret in the reply boxes across live re-renders (SSE / side-chat polling).
+    const ae = document.activeElement;
+    const keep = ae && ae.tagName === "TEXTAREA" && host.contains(ae)
+      ? { label: ae.getAttribute("aria-label"), s: ae.selectionStart, e: ae.selectionEnd } : null;
     host.replaceChildren(topBar, bodyEl);
+    if (keep && keep.label) {
+      const t = [...host.querySelectorAll("textarea")].find((x) => x.getAttribute("aria-label") === keep.label);
+      if (t && !t.disabled) { t.focus(); try { t.setSelectionRange(keep.s, keep.e); } catch { /* ignore */ } }
+    }
   }
 
   function renderInboxWorkspace(items) {
     applyInkShellClasses();
     renderInboxRail(items);
+    renderQueueFilters(items);
+    scheduleSidePoll(items);
     const filtered = filteredInboxItems(items);
     // Keep selection valid; auto-select first item if none selected
-    if (!inkState.selectedId || !items.some((x) => x.id === inkState.selectedId)) {
+    // Validate against the *filtered* view: once an item is answered/cleared it
+    // leaves the view, so it must not stay open in the workspace.
+    if (!inkState.selectedId || !filtered.some((x) => x.id === inkState.selectedId)) {
       inkState.selectedId = filtered.length ? filtered[0].id : null;
+      if (!inkState.selectedId) inkState.artLoadedForId = null;
     }
     renderInboxQueue(filtered);
-    const selItem = items.find((x) => x.id === inkState.selectedId) || null;
+    const selItem = filtered.find((x) => x.id === inkState.selectedId) || null;
     if (selItem && inkState.artLoadedForId !== selItem.id && !inkState.artLoading) {
       loadInboxArtifact(selItem, "current");
     } else {
@@ -6905,6 +7177,44 @@ body.modal-open { overflow: hidden; }
       h("p", {}, line));
   }
 
+  // ---------- Side chat: a separate local agent, so the coordinator stays clean ----------
+  const sideDrafts = new Map();
+  const sidePending = new Set();
+  let sidePollTimer = null;
+  function scheduleSidePoll(items) {
+    const busy = (items || []).some((x) => x && x.side_busy);
+    if (busy && !sidePollTimer) {
+      sidePollTimer = setTimeout(() => { sidePollTimer = null; load(); }, 4000);
+    }
+  }
+  async function sideChat(id, text) {
+    const msg = str(text).trim();
+    if (!msg || sidePending.has(id)) return;
+    sidePending.add(id); render();
+    try {
+      const provider = localStorage.getItem("factory-side-provider") || "";
+      const r = await api("/api/items/" + encodeURIComponent(id) + "/side", { method: "POST", body: JSON.stringify({ text: msg, provider }) });
+      if (r.ok) {
+        sideDrafts.set(id, "");
+        if (r.body && r.body.item) replaceItem(r.body.item);
+        else await load();
+        toast("Asked the side agent — the coordinator was not contacted");
+      } else if (r.status === 409 && r.body && r.body.reason === "busy") {
+        toast("Side agent is still answering the previous message", "err");
+      } else {
+        toast("Side chat failed: " + str((r.body && (r.body.reason || r.body.error)) || r.status), "err");
+      }
+    } catch (e) { toast("Side chat failed: " + str(e && e.message || e), "err"); }
+    sidePending.delete(id);
+    render();
+  }
+  async function resetSide(id) {
+    if (!confirm("Clear this side chat and start a fresh agent session?")) return;
+    const r = await api("/api/items/" + encodeURIComponent(id) + "/side", { method: "DELETE" });
+    if (r.ok && r.body && r.body.item) replaceItem(r.body.item); else await load();
+    render();
+  }
+
   async function discuss(id, text) {
     if (pending.has(id)) return;
     const anns = (draftAnnotations.get(id) || []).map(({ id: _id, ...rest }) => rest);
@@ -7246,6 +7556,105 @@ body.modal-open { overflow: hidden; }
   }
   $("lm-ticket").addEventListener("input", applyPrefixDefault);
 
+  // ---------- Launch kind preview: tells you whether this becomes an epic, a mission or a bundle ----------
+  // Mirrors the coordinator's intake rules (skills/pipeline/SKILL.md: Intake, Epics E1, Multi-ticket bundles B1).
+  let lmKindSeq = 0;
+  let lmKindTimer = null;
+  const LM_DONE_STATES = new Set(["completed", "canceled", "cancelled", "duplicate"]);
+  function linStateType(x) {
+    const st = x && (x.state || x.status);
+    return str((st && (st.type || st.name)) || x.stateType || st || "").toLowerCase();
+  }
+  async function linFetch(key) {
+    const k = key.toUpperCase();
+    const hit = linCache.get(k);
+    if (hit) return { ok: true, data: hit };
+    const r = await api("/api/linear/issue/" + encodeURIComponent(key));
+    if (!r.ok) return { ok: false, error: str(r.body && r.body.error || ("HTTP " + r.status)) };
+    linCache.set(k, r.body);
+    return { ok: true, data: r.body };
+  }
+  function setLmKind(kind, title, detail) {
+    const el = $("lm-kind");
+    if (!el) return;
+    if (!kind) { el.hidden = true; el.replaceChildren(); return; }
+    el.hidden = false;
+    el.className = "lm-kind " + kind;
+    const label = { epic: "Epic", mission: "Mission", bundle: "Bundle", err: "Won't start", wait: "Checking" }[kind] || kind;
+    el.replaceChildren(h("b", { class: "k" }, label), h("div", {}, h("div", {}, title), detail || null));
+    const t = $("lm-title");
+    if (t) t.textContent = kind === "epic" ? "Launch epic" : kind === "bundle" ? "Launch bundle" : kind === "mission" ? "Launch mission" : "Launch mission or epic";
+    const sb = $("lm-submit");
+    if (sb && !sb.dataset.base) sb.dataset.base = sb.textContent;
+    if (sb) sb.textContent = kind === "epic" ? "Launch epic" : kind === "bundle" ? "Launch bundle" : (sb.dataset.base || sb.textContent);
+  }
+  async function updateLmKind() {
+    const seq = ++lmKindSeq;
+    const tokens = ticketTokensOf($("lm-ticket").value);
+    const keys = tokens.filter((t) => /^[A-Za-z][A-Za-z0-9_-]{0,20}-\d+$/.test(t));
+    if (!tokens.length) {
+      if ($("lm-prompt").value.trim()) setLmKind("mission", "One mission built from your description.");
+      else setLmKind(null);
+      return;
+    }
+    if (keys.length !== tokens.length) {
+      setLmKind("err", "Not a Linear ticket key: " + tokens.filter((t) => !keys.includes(t)).join(", "), h("div", {}, "Use keys like WBS-15469, separated by spaces or commas."));
+      return;
+    }
+    setLmKind("wait", "Looking up " + keys.slice(0, 8).join(", ") + " in Linear…");
+    const res = await Promise.all(keys.slice(0, 8).map(async (k) => ({ key: k.toUpperCase(), ...(await linFetch(k)) })));
+    if (seq !== lmKindSeq) return;
+    const failed = res.filter((r) => !r.ok);
+    if (failed.length === res.length) {
+      setLmKind(keys.length > 1 ? "bundle" : "mission",
+        keys.length > 1 ? `${keys.length} tickets → one mission (bundle).` : "Could not check Linear, so the coordinator will decide.",
+        h("div", { style: "color:var(--text-dim)" }, "Linear lookup failed: " + failed[0].error + ". If this is a parent ticket with sub-issues it will still start as an epic."));
+      return;
+    }
+    const info = res.filter((r) => r.ok).map((r) => {
+      const kids = Array.isArray(r.data.children) ? r.data.children : [];
+      const open = kids.filter((c) => !LM_DONE_STATES.has(linStateType(c)));
+      return { key: r.key, title: str(r.data.issue && r.data.issue.title), state: linStateType(r.data.issue), kids, open };
+    });
+    if (keys.length === 1) {
+      const it = info[0];
+      if (it.kids.length) {
+        const n = it.open.length;
+        setLmKind("epic", `${it.key} has ${it.kids.length} sub-issue${it.kids.length === 1 ? "" : "s"} → epic.`,
+          h("div", {},
+            n >= 2 ? `${n} open sub-issues will be grouped into chunks of 2–4 tickets, each its own mission, built in dependency order.`
+              : n === 1 ? "Only 1 open sub-issue, so it runs as a single mission under the epic."
+              : "No open sub-issues are left; the coordinator will skip them all.",
+            h("ul", {}, ...it.kids.slice(0, 6).map((c) => h("li", {}, str(c.identifier || c.id) + " · " + str(c.title) + (LM_DONE_STATES.has(linStateType(c)) ? " (done, skipped)" : ""))),
+              it.kids.length > 6 ? h("li", {}, `+${it.kids.length - 6} more`) : null)));
+      } else {
+        setLmKind("mission", `${it.key} has no sub-issues → one mission.`,
+          h("div", { style: "color:var(--text-dim)" }, it.title + ". To get an epic, enter its parent ticket instead (it must have sub-issues in Linear)."));
+      }
+      return;
+    }
+    const epics = info.filter((i) => i.kids.length);
+    if (epics.length) {
+      setLmKind("err", `${epics.map((e) => e.key).join(", ")} ${epics.length === 1 ? "is an epic" : "are epics"} — a bundle can't contain an epic.`,
+        h("div", {}, "The coordinator will refuse this and create nothing. Launch the epic on its own, or list only regular tickets."));
+      return;
+    }
+    const done = info.filter((i) => LM_DONE_STATES.has(i.state));
+    const live = keys.length - done.length;
+    setLmKind("bundle", `${keys.length} tickets → one mission (bundle): one branch, one PR, one shared live walk.`,
+      h("div", {},
+        done.length ? `Skipped as already done: ${done.map((d) => d.key).join(", ")}. ` : "",
+        live === 1 ? "Only 1 ticket is left, so it runs as a normal mission. " : "",
+        keys.length > 8 ? "Only the first 8 tickets were checked. " : "",
+        h("span", { style: "color:var(--text-dim)" }, "Not an epic: for chunked parallel missions, create a parent ticket in Linear with these as sub-issues and launch the parent.")));
+  }
+  function scheduleLmKind() {
+    clearTimeout(lmKindTimer);
+    lmKindTimer = setTimeout(updateLmKind, 450);
+  }
+  $("lm-ticket").addEventListener("input", scheduleLmKind);
+  $("lm-prompt").addEventListener("input", () => { if (!ticketTokensOf($("lm-ticket").value).length) scheduleLmKind(); });
+
   let staleWorktrees = [];
   let staleWtLoaded = false;
   async function loadStaleWorktrees(force = false) {
@@ -7292,6 +7701,7 @@ body.modal-open { overflow: hidden; }
     if ($("lm-save-def")) $("lm-save-def").checked = false;
     if (prefill && prefill.ticket) $("lm-ticket").value = prefill.ticket;
     $("launch-modal").hidden = false;
+    updateLmKind();
     const mw = $("lm-machine-wrap");
     const msel = $("lm-machine");
     if (mw && msel) {
@@ -7392,6 +7802,7 @@ body.modal-open { overflow: hidden; }
         $("launch-modal").hidden = true;
         $("lm-ticket").value = ""; if ($("lm-group")) $("lm-group").value = ""; $("lm-prompt").value = ""; $("lm-base").value = "";
         toast(later ? "Mission scheduled" : "Sent to pipeline");
+        setLmKind(null);
         load();
       }
     } finally { $("lm-submit").disabled = false; }

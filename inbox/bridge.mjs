@@ -15,6 +15,7 @@ import { defaultWorkerList, clearNotice, resumeWatchdog } from './lib/overview.m
 import { getItem, listItems, claimAnswer, recordDelivery, closeItem, appendDiscuss, recordDiscussDelivery } from './lib/items.mjs';
 import { deliver, deliverDiscuss, resolveSenderTerminal } from './lib/deliver.mjs';
 import { createDiscussReplyPoller, DEFAULT_DISCUSS_POLL_MS } from './lib/discuss_replies.mjs';
+import { startSideChat, resetSideChat } from './lib/side_chat.mjs';
 import { createSchedule, launchBody, sendOutsideAsk, defaultRepoList } from './lib/schedules.mjs';
 import { writeProvider, restartCoordinator } from './lib/provider.mjs';
 import {
@@ -638,6 +639,19 @@ export function createBridge({
           ok = true;
           result = { item, message: app.message };
         }
+      } else if (cmd.type === 'side_chat') {
+        const r = await startSideChat(p.id, p.text, {
+          provider: p.provider || '',
+          onDone: (sid) => syncDelta(['escalations/' + sid + '.json']).catch(() => {}),
+        });
+        await syncDelta(['escalations/' + p.id + '.json']).catch(() => {});
+        if (!r.ok) { error = r.reason; result = { statusCode: r.reason === 'not_found' ? 404 : 409, reason: r.reason }; }
+        else { ok = true; result = { item: r.item, message: r.message }; }
+      } else if (cmd.type === 'side_chat_reset') {
+        const r = await resetSideChat(p.id);
+        await syncDelta(['escalations/' + p.id + '.json']).catch(() => {});
+        if (!r.ok) { error = r.reason; result = { statusCode: 409, reason: r.reason }; }
+        else { ok = true; result = { item: r.item }; }
       } else if (cmd.type === 'close_escalation') {
         const item = await closeItem(p.id, p.reason || null, { onlyClaimable: true });
         await syncDelta(['escalations/' + p.id + '.json']).catch(() => {});

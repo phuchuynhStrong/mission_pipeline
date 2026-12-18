@@ -19,6 +19,7 @@ import {
 import { searchWorkspace } from './lib/search.mjs';
 import { deliver, deliverDiscuss, resolveSenderTerminal } from './lib/deliver.mjs';
 import { createDiscussReplyPoller, DEFAULT_DISCUSS_POLL_MS } from './lib/discuss_replies.mjs';
+import { startSideChat, resetSideChat } from './lib/side_chat.mjs';
 import { parseGuidedReview, verifyGuidedReviewCoverage } from './lib/guided_review.mjs';
 import { overview, defaultWorkerList, clearNotice, resumeWatchdog } from './lib/overview.mjs';
 import {
@@ -580,6 +581,19 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
     }
     const item = await recordDelivery(id, result);
     return sendJson(res, 200, { item });
+  }
+
+  async function handleSideChat(id, req, res, method) {
+    if (method === 'DELETE') {
+      const r = await resetSideChat(id).catch((e) => ({ ok: false, reason: String(e?.message || e) }));
+      return sendJson(res, r.ok ? 200 : 409, r);
+    }
+    const body = await readBody(req);
+    const text = typeof body.text === 'string' ? body.text.trim() : '';
+    if (!text) return sendJson(res, 400, { error: 'empty_text' });
+    const r = await startSideChat(id, text, { provider: typeof body.provider === 'string' ? body.provider : '' });
+    if (!r.ok) return sendJson(res, r.reason === 'not_found' ? 404 : 409, r);
+    return sendJson(res, 200, r);
   }
 
   async function handleClose(id, req, res) {
@@ -2401,7 +2415,7 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
       return sendJson(res, 200, result);
     }
 
-    const m = /^\/api\/items\/([^/]+)\/(answer|close|detail|detail-edit|checklist-toggle|triage|discuss|option-image|guided-review)$/.exec(p);
+    const m = /^\/api\/items\/([^/]+)\/(answer|close|detail|detail-edit|checklist-toggle|triage|discuss|side|option-image|guided-review)$/.exec(p);
     if (m) {
       let id;
       try {
@@ -2452,6 +2466,16 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
         const wantVersion = url.searchParams.get('version') === 'sent' ? 'sent' : 'current';
         return fetchHubFile(res, { machine_id: owner.id, payload: { kind: 'item_guided_review', id, version: wantVersion } });
       }
+      if (isHub && m[2] === 'side' && (method === 'POST' || method === 'DELETE')) {
+        const body = method === 'POST' ? await readBody(req) : {};
+        const owner = body.machine_id ? { id: String(body.machine_id) } : await findMachineForItem(home, id, hubOpts);
+        if (!owner) return sendJson(res, 404, { error: 'not_found' });
+        if (method === 'DELETE') return dispatchHubCommand(res, { machine_id: owner.id, type: 'side_chat_reset', payload: { id } });
+        const text = typeof body.text === 'string' ? body.text.trim() : '';
+        if (!text) return sendJson(res, 400, { error: 'empty_text' });
+        return dispatchHubCommand(res, { machine_id: owner.id, type: 'side_chat', payload: { id, text, provider: body.provider || '' } });
+      }
+      if (m[2] === 'side' && (method === 'POST' || method === 'DELETE')) return handleSideChat(id, req, res, method);
       if (method === 'POST' && m[2] === 'answer') return handleAnswer(id, req, res);
       if (method === 'POST' && m[2] === 'discuss') return handleDiscuss(id, req, res);
       if (method === 'POST' && m[2] === 'close') return handleClose(id, req, res);
