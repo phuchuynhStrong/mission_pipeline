@@ -82,8 +82,18 @@ def settings(plugin_root, extra_roots=None):
     }
 
 
+AGY_READONLY_GIT = [
+    "command(git status)",
+    "command(git diff)",
+    "command(git log)",
+    "command(git show)",
+    "command(git rev-parse)",
+    "command(git ls-files)",
+]
+
+
 def agy_allow_rules(plugin_root, extra_roots=None):
-    """Narrow Antigravity CLI permissions.allow prefix rules for pipeline python3 scripts."""
+    """Narrow Antigravity CLI permissions.allow prefix rules for pipeline python3 scripts and read-only git in worktrees."""
     roots = [os.path.abspath(os.path.expanduser(plugin_root)).rstrip("/")]
     agy_plugin = os.path.expanduser("~/.gemini/config/plugins/pipeline")
     if os.path.isdir(agy_plugin) and agy_plugin not in roots:
@@ -92,11 +102,12 @@ def agy_allow_rules(plugin_root, extra_roots=None):
         cr = os.path.abspath(os.path.expanduser(r)).rstrip("/")
         if cr and cr not in roots:
             roots.append(cr)
-    return [f"command(python3 -I {r}/scripts/{s})" for r in roots for s in SCRIPTS]
+    py_rules = [f"command(python3 -I {r}/scripts/{s})" for r in roots for s in SCRIPTS]
+    return py_rules + AGY_READONLY_GIT
 
 
-def apply_agy_allow_rules(plugin_root, settings_path=None, extra_roots=None):
-    """Add narrow pipeline python3 prefix rules to Antigravity settings.json and prune exact per-ticket duplicates."""
+def apply_agy_allow_rules(plugin_root, settings_path=None, extra_roots=None, workspaces_root=None):
+    """Add narrow pipeline python3 + read-only git rules and trust Orca workspaces in Antigravity settings.json."""
     target = os.path.abspath(os.path.expanduser(settings_path or "~/.gemini/antigravity-cli/settings.json"))
     data, err = _read_json(target)
     if err or not isinstance(data, dict):
@@ -115,12 +126,32 @@ def apply_agy_allow_rules(plugin_root, settings_path=None, extra_roots=None):
             pruned.append(rule_str)
             added += 1
     data["permissions"]["allow"] = pruned
+
+    # Trust Orca root & workspaces directory so new worktrees do not block on trust prompts,
+    # and ensure non-workspace reads (e.g. ~/.claude/pipeline/files/ and parent .git/worktrees) are allowed.
+    data["allowNonWorkspaceAccess"] = True
+    ws_root = os.path.abspath(os.path.expanduser(workspaces_root or "~/orca/workspaces"))
+    orca_root = os.path.dirname(ws_root)
+    trusted = data.setdefault("trustedWorkspaces", [])
+    trusted_added = []
+    for p in (orca_root, ws_root):
+        if p and p not in trusted:
+            trusted.append(p)
+            trusted_added.append(p)
+
     _write_atomic(target, (json.dumps(data, indent=2) + "\n").encode("utf-8"))
     try:
         os.chmod(target, 0o600)
     except OSError:
         pass
-    return {"ok": True, "path": target, "added": added, "removed": removed, "rules": rules}
+    return {
+        "ok": True,
+        "path": target,
+        "added": added,
+        "removed": removed,
+        "trusted_added": trusted_added,
+        "rules": rules,
+    }
 
 
 def build_plist(plugin_root, workspace, pipeline_home, python_bin="/usr/bin/python3"):
