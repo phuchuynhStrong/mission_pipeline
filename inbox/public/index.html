@@ -5839,9 +5839,19 @@ body.chat-open #chat-drawer { display: flex; }
     if (!confirming) return row;
     return h("div", { class: "mrow-wrap" }, row, mergeConfirmBar(m, "mrow-confirm"));
   }
-  function epicRow(e) {
+  const epicToggleState = new Map(); // ekey -> boolean (true = collapsed)
+  const isEpicCompleted = (e) => Boolean(e && (e.terminal || e.status === "done" || e.status === "aborted"));
+  function isEpicCollapsed(e, kidsCount) {
+    if (!kidsCount) return false;
+    const k = ekey(e);
+    if (epicToggleState.has(k)) return epicToggleState.get(k);
+    if (searchQ) return false; // auto-expand while actively searching
+    return isEpicCompleted(e);
+  }
+  function epicRow(e, kidsCount = 0, collapsed = false) {
     const total = (e.children || []).length || 1;
     const pct = Math.round(((e.merged || 0) / total) * 100);
+    const k = ekey(e);
     return h("a", { class: "mrow epic", href: ehref(e.repo_slug, e.id), title: str(e.title) },
       epicIcon(e),
       h("span", { class: "tt" },
@@ -5854,7 +5864,19 @@ body.chat-open #chat-drawer { display: flex; }
         h("span", { class: "c2 acc" }, "epic"),
         e.autopilot ? h("span", { class: "c2 auto" }, "autopilot") : null,
         h("span", { class: "c2 ok" }, e.merged + "/" + (e.children || []).length + " merged"),
-        e.waits ? h("span", { class: "c2 warn" }, e.waits + " waits") : null),
+        e.waits ? h("span", { class: "c2 warn" }, e.waits + " waits") : null,
+        kidsCount > 0 ? h("button", {
+          type: "button",
+          class: "btn sm ghost",
+          title: collapsed ? "Expand " + kidsCount + " child missions" : "Collapse " + kidsCount + " child missions",
+          "aria-expanded": String(!collapsed),
+          onclick: (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            epicToggleState.set(k, !collapsed);
+            render();
+          },
+        }, (collapsed ? "▸ " : "▾ ") + kidsCount) : null),
       h("span", { class: "when", title: str(e.updated) }, age(e.updated)));
   }
 
@@ -5896,7 +5918,7 @@ body.chat-open #chat-drawer { display: flex; }
     const sorted = (list) => list.sort((a, b) => (urgencyRank(a) - urgencyRank(b)) || (tsort(b) - tsort(a)));
     let rows;
     if (filter === "epics") {
-      rows = sorted([...fEpics]).map(epicRow);
+      rows = sorted([...fEpics]).map((e) => epicRow(e, 0, false));
     } else if (filter === "all") {
       rows = [];
       const shown = new Set();
@@ -5906,10 +5928,14 @@ body.chat-open #chat-drawer { display: flex; }
         if (!e) { rows.push(missionRow(m, liveBy, byId, false)); continue; }
         if (shown.has(k)) continue;
         shown.add(k);
-        rows.push(epicRow(e));
-        for (const kid of sorted(fMissions.filter((x) => x.epic && str(x.repo_slug) + "/" + str(x.epic) === k))) rows.push(missionRow(kid, liveBy, byId, true));
+        const kids = sorted(fMissions.filter((x) => x.epic && str(x.repo_slug) + "/" + str(x.epic) === k));
+        const collapsed = isEpicCollapsed(e, kids.length);
+        rows.push(epicRow(e, kids.length, collapsed));
+        if (!collapsed) {
+          for (const kid of kids) rows.push(missionRow(kid, liveBy, byId, true));
+        }
       }
-      for (const e of fEpics) if (!shown.has(ekey(e))) rows.push(epicRow(e));
+      for (const e of fEpics) if (!shown.has(ekey(e))) rows.push(epicRow(e, 0, false));
     } else {
       const fn = (FILTERS.find((f) => f[0] === filter) || FILTERS[0])[2];
       rows = sorted(fMissions.filter(fn)).map((m) => missionRow(m, liveBy, byId, false));
