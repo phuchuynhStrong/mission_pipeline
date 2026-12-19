@@ -206,3 +206,116 @@ test('done and aborted missions of the last 14 days are listed with terminal tru
   assert.equal(by.d1.greptile, null);
   assert.deepEqual(asked, ['run_a']);
 });
+
+test('awaiting_command classifies ready-to-merge, pr_idle, attention, and excludes active/escalated/terminal missions', async () => {
+  const readyMerge = mission('m_merge', {
+    stage: 'ready',
+    note: 'ready: risk Low; merge when you like',
+    stages: {
+      pr: { status: 'done', number: 101, url: 'https://x/pull/101', greptile: '5/5' },
+      precheck: { status: 'done' },
+      handoff: { status: 'skipped' },
+    },
+  });
+  const readyChecks = mission('m_checks', {
+    stage: 'ready',
+    note: 'ready: dev precheck',
+    stages: {
+      pr: { status: 'done', number: 102, url: 'https://x/pull/102' },
+      precheck: { status: 'active' },
+    },
+  });
+  const readyLiveWorker = mission('m_live', {
+    stage: 'ready',
+    dispatches: ['d_live'],
+    stages: {
+      pr: { status: 'done', number: 103, url: 'https://x/pull/103' },
+    },
+  });
+  const readyWithEsc = mission('m_esc', {
+    stage: 'ready',
+    stages: {
+      pr: { status: 'done', number: 104, url: 'https://x/pull/104' },
+    },
+  });
+  const prIdle = mission('m_pr_idle', {
+    stage: 'pr',
+    note: 'PR opened',
+    stages: {
+      pr: { status: 'active', number: 105, url: 'https://x/pull/105' },
+    },
+  });
+  const attNoEsc = mission('m_att', {
+    stage: 'spec',
+    attention: { terminal: 'term_1', reason: 'brainstorm with senior' },
+    stages: {
+      spec: { status: 'waiting_user' },
+    },
+  });
+  const readyAttNoEsc = mission('m_ready_att', {
+    stage: 'ready',
+    attention: { reason: 'risk Medium: touch auth' },
+    stages: {
+      pr: { status: 'done', number: 106, url: 'https://x/pull/106' },
+      handoff: { status: 'waiting_user' },
+    },
+  });
+  const mergedAlready = mission('m_merged', {
+    stage: 'ready',
+    merged: true,
+    stages: {
+      pr: { status: 'done', number: 107, url: 'https://x/pull/107' },
+    },
+  });
+  const doneMission = mission('m_done', {
+    stage: 'done',
+    stages: {
+      pr: { status: 'done', number: 108, url: 'https://x/pull/108' },
+    },
+  });
+
+  for (const m of [readyMerge, readyChecks, readyLiveWorker, readyWithEsc, prIdle, attNoEsc, readyAttNoEsc, mergedAlready, doneMission]) {
+    put('APP', m);
+  }
+
+  const workerList = async () => [
+    { dispatchId: 'd_live', state: 'running', liveness: 'alive', terminal: 't1' },
+  ];
+  const listItems = async () => [
+    { id: 'esc_1', status: 'open', mission: { repo_slug: 'APP', id: 'm_esc' } },
+    { id: 'esc_closed', status: 'answered', mission: { repo_slug: 'APP', id: 'm_merge' } },
+  ];
+
+  const o = await overview({ workerList, listItems });
+  const by = Object.fromEntries(o.missions.map((m) => [m.id, m]));
+
+  assert.deepEqual(by.m_merge.awaiting_command, {
+    kind: 'merge',
+    label: 'Ready to merge',
+    can_merge: true,
+    reason: 'ready: risk Low; merge when you like',
+  });
+  assert.equal(by.m_checks.awaiting_command, null);
+  assert.equal(by.m_live.awaiting_command, null);
+  assert.equal(by.m_esc.awaiting_command, null);
+  assert.deepEqual(by.m_pr_idle.awaiting_command, {
+    kind: 'pr_idle',
+    label: 'PR idle',
+    can_merge: true,
+    reason: 'PR opened',
+  });
+  assert.deepEqual(by.m_att.awaiting_command, {
+    kind: 'attention',
+    label: 'Waiting for you',
+    can_merge: false,
+    reason: 'brainstorm with senior',
+  });
+  assert.deepEqual(by.m_ready_att.awaiting_command, {
+    kind: 'attention',
+    label: 'Waiting for you',
+    can_merge: true,
+    reason: 'risk Medium: touch auth',
+  });
+  assert.equal(by.m_merged.awaiting_command, null);
+  assert.equal(by.m_done.awaiting_command, null);
+});

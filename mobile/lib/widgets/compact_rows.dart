@@ -30,6 +30,163 @@ EscalationItem? findOpenEscalationForMission(
   return null;
 }
 
+const _postPrStages = <String>['precheck', 'ui_review', 'handoff', 'qa'];
+
+bool hasActivePostPrStage(MissionSummary mission) {
+  for (final st in _postPrStages) {
+    if (mission.stagesSummary[st]?.status == 'active') return true;
+  }
+  return false;
+}
+
+/// Resolves whether [mission] is awaiting an operator command without an open
+/// Inbox escalation. Uses the server-provided [MissionSummary.awaitingCommand]
+/// when present, and falls back to the identical client-side rules for older
+/// bridge/hub payloads.
+AwaitingCommandInfo? resolveAwaitingCommand(
+  FleetState state,
+  MissionSummary mission,
+) {
+  if (mission.terminal || mission.merged) return null;
+  if (mission.hasAwaitingCommandField || mission.awaitingCommand != null) {
+    return mission.awaitingCommand;
+  }
+  if (findOpenEscalationForMission(state, mission) != null) return null;
+
+  final hasLiveWorker = state.workers.any(
+    (w) => w.missionId == mission.id && w.isLive,
+  );
+  final hasPr = mission.prNumber != null && mission.prNumber! > 0;
+  final note = mission.note?.trim();
+
+  if (mission.stage == 'ready' &&
+      hasPr &&
+      !mission.waiting &&
+      !hasActivePostPrStage(mission) &&
+      !hasLiveWorker) {
+    return AwaitingCommandInfo(
+      kind: 'merge',
+      label: 'Ready to merge',
+      canMerge: true,
+      reason: (note != null && note.isNotEmpty)
+          ? note
+          : 'PR #${mission.prNumber} open · merge when you like',
+    );
+  }
+  if (mission.stage == 'pr' && hasPr && !mission.waiting && !hasLiveWorker) {
+    return AwaitingCommandInfo(
+      kind: 'pr_idle',
+      label: 'PR idle',
+      canMerge: true,
+      reason: (note != null && note.isNotEmpty)
+          ? note
+          : 'PR #${mission.prNumber} open · no active agent',
+    );
+  }
+  if (mission.waiting) {
+    final att = mission.attention?.trim();
+    return AwaitingCommandInfo(
+      kind: 'attention',
+      label: 'Waiting for you',
+      canMerge: hasPr && (mission.stage == 'ready' || mission.stage == 'pr'),
+      reason: (att != null && att.isNotEmpty)
+          ? att
+          : ((note != null && note.isNotEmpty)
+              ? note
+              : 'Waiting for your input'),
+    );
+  }
+  return null;
+}
+
+/// Reusable confirmation dialog for merging a mission's PR from Inbox,
+/// Missions, or Mission Detail.
+Future<bool> showMergeMissionDialog(
+  BuildContext context,
+  FleetStore store,
+  MissionSummary mission, {
+  String initialMethod = 'squash',
+}) async {
+  var selectedMethod = initialMethod;
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setDialogState) => AlertDialog(
+        title: Text('Merge PR #${mission.prNumber ?? ''}'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '${mission.ticketLabel} · ${mission.displayTitle}',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+            ),
+            const SizedBox(height: 10),
+            const Text('Choose merge method and run Finish:'),
+            const SizedBox(height: 8),
+            DropdownButtonFormField<String>(
+              initialValue: selectedMethod,
+              decoration: const InputDecoration(isDense: true),
+              items: const [
+                DropdownMenuItem(value: 'squash', child: Text('Squash & merge')),
+                DropdownMenuItem(
+                  value: 'merge',
+                  child: Text('Create merge commit'),
+                ),
+                DropdownMenuItem(value: 'rebase', child: Text('Rebase & merge')),
+              ],
+              onChanged: (v) {
+                if (v != null) setDialogState(() => selectedMethod = v);
+              },
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: Key('confirm_merge_btn_${mission.id}'),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Confirm merge'),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (confirmed != true || !context.mounted) return false;
+  HapticFeedback.mediumImpact();
+  try {
+    await store.missionAction(
+      mission.repoSlug,
+      mission.id,
+      action: 'merge',
+      method: selectedMethod,
+      machineId: mission.machineId,
+    );
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Merge PR #${mission.prNumber ?? ''} requested ($selectedMethod)',
+          ),
+        ),
+      );
+    }
+    return true;
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Merge failed: $e')),
+      );
+    }
+    return false;
+  }
+}
+
 /// Compact 1-line live pulse strip summarizing what needs attention vs. what
 /// is actively running. Adapts cleanly down to 320px viewports via Wrap.
 class OperatorPulseStrip extends StatelessWidget {
@@ -39,6 +196,8 @@ class OperatorPulseStrip extends StatelessWidget {
     required this.waitingCount,
     required this.runningCount,
     required this.queuedCount,
+    this.readyCount = 0,
+    this.onTapReady,
     this.onTapRunning,
   });
 
@@ -46,6 +205,8 @@ class OperatorPulseStrip extends StatelessWidget {
   final int waitingCount;
   final int runningCount;
   final int queuedCount;
+  final int readyCount;
+  final VoidCallback? onTapReady;
   final VoidCallback? onTapRunning;
 
   @override
@@ -88,6 +249,17 @@ class OperatorPulseStrip extends StatelessWidget {
             color: waitingCount > 0 ? p.signalAmber : p.textTertiary,
             emphasized: waitingCount > 0,
           ),
+          if (readyCount > 0)
+            GestureDetector(
+              onTap: onTapReady,
+              behavior: HitTestBehavior.opaque,
+              child: _PulseMetric(
+                count: readyCount,
+                label: 'ready',
+                color: p.signalGreen,
+                emphasized: true,
+              ),
+            ),
           GestureDetector(
             onTap: onTapRunning,
             behavior: HitTestBehavior.opaque,
@@ -160,29 +332,38 @@ class CompactMissionRow extends StatelessWidget {
     required this.mission,
     required this.onTap,
     this.onAnswer,
+    this.awaitingCommand,
+    this.onMerge,
     this.wide = false,
   });
 
   final MissionSummary mission;
   final VoidCallback onTap;
   final VoidCallback? onAnswer;
+  final AwaitingCommandInfo? awaitingCommand;
+  final VoidCallback? onMerge;
   final bool wide;
 
   @override
   Widget build(BuildContext context) {
     final p = FleetPalette.of(context);
     final updatedAge = formatIsoAge(mission.updated);
-    final dotColor = stageStatusColor(
-      mission.stage,
-      mission.status,
-      waiting: mission.waiting,
-      palette: p,
-    );
+    final cmd = awaitingCommand;
+    final dotColor = cmd != null
+        ? (cmd.isMergeReady ? p.signalGreen : p.signalAmber)
+        : stageStatusColor(
+            mission.stage,
+            mission.status,
+            waiting: mission.waiting,
+            palette: p,
+          );
 
     final metaParts = <String>[
       mission.repoSlug,
       if (mission.machineName != null) mission.machineName!,
       if (mission.prNumber != null) 'PR #${mission.prNumber}',
+      if (mission.greptile != null && mission.greptile!.isNotEmpty)
+        'G ${mission.greptile}',
       if (mission.autopilot) 'Auto',
     ];
 
@@ -197,13 +378,13 @@ class CompactMissionRow extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Line 1: dot + ticket + title + optional Answer action + stage + age
+            // Line 1: dot + ticket + title + optional Answer/Merge action + stage + age
             Row(
               children: [
                 StatusDot(
                   color: dotColor,
                   size: 7,
-                  glow: mission.waiting,
+                  glow: mission.waiting || cmd != null,
                 ),
                 const SizedBox(width: 8),
                 Text(
@@ -256,10 +437,70 @@ class CompactMissionRow extends StatelessWidget {
                       ),
                     ),
                   ),
+                ] else if (cmd != null) ...[
+                  const SizedBox(width: 8),
+                  Container(
+                    key: Key('mission_cmd_badge_${mission.id}'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 2.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: (cmd.isMergeReady ? p.signalGreen : p.signalAmber)
+                          .withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(FleetTheme.radiusSm),
+                      border: Border.all(
+                        color: (cmd.isMergeReady ? p.signalGreen : p.signalAmber)
+                            .withValues(alpha: 0.32),
+                      ),
+                    ),
+                    child: Text(
+                      cmd.label,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        color: cmd.isMergeReady ? p.signalGreen : p.signalAmber,
+                      ),
+                    ),
+                  ),
+                  if (cmd.canMerge && onMerge != null) ...[
+                    const SizedBox(width: 6),
+                    GestureDetector(
+                      onTap: onMerge,
+                      child: Container(
+                        key: Key('mission_quick_merge_${mission.id}'),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: p.signalGreen.withValues(alpha: 0.16),
+                          borderRadius:
+                              BorderRadius.circular(FleetTheme.radiusSm),
+                          border: Border.all(
+                            color: p.signalGreen.withValues(alpha: 0.42),
+                          ),
+                        ),
+                        child: Text(
+                          'Merge',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: p.signalGreen,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ] else if (mission.stage != null) ...[
                   const SizedBox(width: 8),
                   Text(
-                    mission.waiting ? 'waiting' : mission.stage!,
+                    mission.waiting
+                        ? 'waiting'
+                        : (mission.stage == 'ready' &&
+                                hasActivePostPrStage(mission)
+                            ? 'ready · checks'
+                            : mission.stage!),
                     style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w500,

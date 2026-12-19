@@ -205,6 +205,39 @@ class _InboxScreenState extends State<InboxScreen> {
     );
   }
 
+  Widget _buildAwaitingCommandSection({
+    required FleetPalette p,
+    required FleetStore store,
+    required List<({MissionSummary mission, AwaitingCommandInfo cmd})> entries,
+    required bool wide,
+  }) {
+    return Column(
+      key: const Key('inbox_awaiting_command_section'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        LinearSectionHeader(
+          title: 'Ready for Your Command',
+          count: entries.length,
+        ),
+        LinearGroup(
+          children: entries.map((entry) {
+            final m = entry.mission;
+            final cmd = entry.cmd;
+            return CompactMissionRow(
+              mission: m,
+              wide: wide,
+              awaitingCommand: cmd,
+              onTap: () => _openMission(m),
+              onMerge: cmd.canMerge && !store.actionBusy
+                  ? () => showMergeMissionDialog(context, store, m)
+                  : null,
+            );
+          }).toList(growable: false),
+        ),
+      ],
+    );
+  }
+
   Widget _buildInProgressSection({
     required FleetPalette p,
     required FleetStore store,
@@ -561,9 +594,31 @@ class _InboxScreenState extends State<InboxScreen> {
             ? allItems
             : allItems.where((i) => i.isClaimable).toList(growable: false);
 
-        // Active (non-terminal) missions sorted with waiting first.
+        // Missions awaiting operator command without an open Inbox escalation.
+        const cmdOrder = {'merge': 0, 'pr_idle': 1, 'attention': 2};
+        final awaitingCommandEntries = <({
+          MissionSummary mission,
+          AwaitingCommandInfo cmd,
+        })>[];
+        final awaitingIds = <String>{};
+        for (final m in store.state.missions) {
+          final cmd = resolveAwaitingCommand(store.state, m);
+          if (cmd != null) {
+            awaitingCommandEntries.add((mission: m, cmd: cmd));
+            awaitingIds.add('${m.repoSlug}/${m.id}');
+          }
+        }
+        awaitingCommandEntries.sort((a, b) {
+          final oa = cmdOrder[a.cmd.kind] ?? 9;
+          final ob = cmdOrder[b.cmd.kind] ?? 9;
+          if (oa != ob) return oa.compareTo(ob);
+          return (b.mission.updated ?? '').compareTo(a.mission.updated ?? '');
+        });
+
+        // Active (non-terminal) missions not already shown in Awaiting Command.
         final activeMissions = store.state.missions
-            .where((m) => !m.terminal)
+            .where((m) =>
+                !m.terminal && !awaitingIds.contains('${m.repoSlug}/${m.id}'))
             .toList(growable: false)
           ..sort((a, b) {
             if (a.waiting != b.waiting) return a.waiting ? -1 : 1;
@@ -661,6 +716,14 @@ class _InboxScreenState extends State<InboxScreen> {
                 store: store,
                 items: items,
               );
+              final awaitingCommandWidget = awaitingCommandEntries.isNotEmpty
+                  ? _buildAwaitingCommandSection(
+                      p: p,
+                      store: store,
+                      entries: awaitingCommandEntries,
+                      wide: isTwoCol,
+                    )
+                  : null;
               final inProgressWidget = _buildInProgressSection(
                 p: p,
                 store: store,
@@ -693,8 +756,12 @@ class _InboxScreenState extends State<InboxScreen> {
                       OperatorPulseStrip(
                         sseConnected: store.sseConnected,
                         waitingCount: waitingCount,
+                        readyCount: awaitingCommandEntries.length,
                         runningCount: runningCount,
                         queuedCount: queue.length,
+                        onTapReady: widget.onNavigateTab != null
+                            ? () => widget.onNavigateTab!(1)
+                            : null,
                         onTapRunning: widget.onNavigateTab != null
                             ? () => widget.onNavigateTab!(1)
                             : null,
@@ -710,6 +777,10 @@ class _InboxScreenState extends State<InboxScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
                                   attentionWidget,
+                                  if (awaitingCommandWidget != null) ...[
+                                    const SizedBox(height: 20),
+                                    awaitingCommandWidget,
+                                  ],
                                   if (noticesWidget != null) ...[
                                     const SizedBox(height: 22),
                                     noticesWidget,
@@ -726,6 +797,10 @@ class _InboxScreenState extends State<InboxScreen> {
                         )
                       else ...[
                         attentionWidget,
+                        if (awaitingCommandWidget != null) ...[
+                          const SizedBox(height: 20),
+                          awaitingCommandWidget,
+                        ],
                         const SizedBox(height: 20),
                         inProgressWidget,
                         if (noticesWidget != null) ...[

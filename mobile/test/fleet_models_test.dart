@@ -534,4 +534,39 @@ void main() {
       expect(state.coordinatorChat.thread.last.text, 'Hi there');
     });
   });
+
+  group('AwaitingCommandInfo parsing', () {
+    test('parses awaiting_command from MissionSummary json', () {
+      final m = MissionSummary.fromJson({
+        'repo_slug': 'APP',
+        'id': 'm-ready',
+        'ticket': 'WBS-201',
+        'title': 'Ready PR',
+        'stage': 'ready',
+        'pr': {'number': 44, 'url': 'https://github.com/org/repo/pull/44'},
+        'awaiting_command': {
+          'kind': 'merge',
+          'label': 'Ready to merge',
+          'can_merge': true,
+          'reason': 'ready: risk Low; merge when you like',
+        },
+      });
+      expect(m.hasAwaitingCommandField, isTrue);
+      expect(m.awaitingCommand, isNotNull);
+      expect(m.awaitingCommand!.kind, 'merge');
+      expect(m.awaitingCommand!.label, 'Ready to merge');
+      expect(m.awaitingCommand!.canMerge, isTrue);
+      expect(m.awaitingCommand!.isMergeReady, isTrue);
+      expect(m.awaitingCommand!.reason, 'ready: risk Low; merge when you like');
+
+      final nullField = MissionSummary.fromJson({
+        'repo_slug': 'APP',
+        'id': 'm-running',
+        'stage': 'ready',
+        'awaiting_command': null,
+      });
+      expect(nullField.hasAwaitingCommandField, isTrue);
+      expect(nullField.awaitingCommand, isNull);
+    });
+  });
 }

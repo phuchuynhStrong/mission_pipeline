@@ -355,6 +355,42 @@ class DroppedTicket {
   }
 }
 
+class AwaitingCommandInfo {
+  const AwaitingCommandInfo({
+    required this.kind,
+    required this.label,
+    this.canMerge = false,
+    this.reason,
+  });
+
+  final String kind; // 'merge' | 'pr_idle' | 'attention'
+  final String label;
+  final bool canMerge;
+  final String? reason;
+
+  bool get isMergeReady => kind == 'merge';
+
+  static AwaitingCommandInfo? fromJson(dynamic raw) {
+    if (raw == null || raw is! Map) return null;
+    final json = _asMap(raw);
+    final kind = _asString(json['kind']);
+    if (kind.isEmpty) return null;
+    final label = _asString(json['label']);
+    return AwaitingCommandInfo(
+      kind: kind,
+      label: label.isNotEmpty
+          ? label
+          : (kind == 'merge'
+              ? 'Ready to merge'
+              : kind == 'pr_idle'
+                  ? 'PR idle'
+                  : 'Waiting for you'),
+      canMerge: _asBool(json['can_merge']),
+      reason: _asNullableString(json['reason']),
+    );
+  }
+}
+
 class MissionSummary {
   const MissionSummary({
     required this.repoSlug,
@@ -384,6 +420,8 @@ class MissionSummary {
     this.machineId,
     this.machineName,
     this.machineStatus,
+    this.awaitingCommand,
+    this.hasAwaitingCommandField = false,
   });
 
   final String repoSlug;
@@ -413,6 +451,8 @@ class MissionSummary {
   final String? machineId;
   final String? machineName;
   final String? machineStatus;
+  final AwaitingCommandInfo? awaitingCommand;
+  final bool hasAwaitingCommandField;
 
   bool get isBundle => tickets.length > 1;
 
@@ -469,6 +509,8 @@ class MissionSummary {
       machineId: _asNullableString(json['machine_id']),
       machineName: _asNullableString(json['machine_name']),
       machineStatus: _asNullableString(json['machine_status']),
+      awaitingCommand: AwaitingCommandInfo.fromJson(json['awaiting_command']),
+      hasAwaitingCommandField: json.containsKey('awaiting_command'),
     );
   }
 }
@@ -1483,6 +1525,12 @@ class WorkerInfo {
   final String? missionId;
   final String? machineId;
   final String? machineName;
+
+  bool get isLive {
+    if (liveness == 'live' || liveness == 'alive') return true;
+    if (liveness == 'exited' || liveness == 'dead') return false;
+    return state == 'running' || state == 'waiting';
+  }
 
   factory WorkerInfo.fromJson(dynamic raw) {
     final json = _asMap(raw);

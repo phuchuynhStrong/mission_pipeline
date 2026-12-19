@@ -981,6 +981,113 @@ void main() {
     expect(store.state.coordinatorChat.discussing, isTrue);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+      'InboxScreen & MissionsScreen surface awaiting-command PRs with inline Merge',
+      (tester) async {
+    Map<String, dynamic>? mergePayload;
+    final stateJson = <String, dynamic>{
+      'mode': 'hub',
+      'machines': [
+        {'id': 'mac-1', 'name': 'MacBook Pro', 'status': 'online'},
+      ],
+      'items': <dynamic>[],
+      'workers': <dynamic>[],
+      'missions': [
+        {
+          'repo_slug': 'app',
+          'id': 'm-ready',
+          'ticket': 'WBS-501',
+          'title': 'Ready PR waiting for merge',
+          'stage': 'ready',
+          'pr': {'number': 88, 'url': 'https://github.com/org/repo/pull/88'},
+          'greptile': '5/5',
+          'machine_id': 'mac-1',
+          'machine_name': 'MacBook Pro',
+          'awaiting_command': {
+            'kind': 'merge',
+            'label': 'Ready to merge',
+            'can_merge': true,
+            'reason': 'ready: risk Low; merge when you like',
+          },
+        },
+        {
+          'repo_slug': 'app',
+          'id': 'm-build',
+          'ticket': 'WBS-502',
+          'title': 'Active build mission',
+          'stage': 'build',
+          'machine_id': 'mac-1',
+          'machine_name': 'MacBook Pro',
+          'awaiting_command': null,
+        },
+      ],
+      'notices': <dynamic>[],
+      'queue': <dynamic>[],
+    };
+
+    final mock = MockClient((req) async {
+      if (req.url.path == '/api/missions/app/m-ready/action' &&
+          req.method == 'POST') {
+        mergePayload = jsonDecode(req.body) as Map<String, dynamic>;
+        return http.Response(jsonEncode({'ok': true}), 200);
+      }
+      if (req.url.path == '/api/state') {
+        return http.Response(jsonEncode(stateJson), 200);
+      }
+      return http.Response('{}', 200);
+    });
+
+    final store = FleetStore(
+      storage: InMemoryConnectionStorage(),
+      clientFactory: (url, tok) =>
+          HubClient(baseUrl: url, token: tok, httpClient: mock),
+      enableSse: false,
+    );
+    store.seedForTest(
+      config: const ConnectionConfig(
+        hubUrl: 'https://hub.example.com',
+        token: 'tok',
+      ),
+      state: FleetState.fromJson(stateJson),
+    );
+
+    // 1. InboxScreen shows Ready for Your Command with inline Merge
+    await tester.pumpWidget(_wrap(InboxScreen(store: store)));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const Key('inbox_awaiting_command_section')),
+      findsOneWidget,
+    );
+    expect(find.text('Ready for Your Command'), findsOneWidget);
+    expect(find.text('Ready to merge'), findsOneWidget);
+    expect(find.byKey(const Key('mission_quick_merge_m-ready')), findsOneWidget);
+
+    // Tap inline Merge and confirm
+    await tester.tap(find.byKey(const Key('mission_quick_merge_m-ready')));
+    await tester.pumpAndSettle();
+    expect(find.text('Merge PR #88'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('confirm_merge_btn_m-ready')));
+    await tester.pumpAndSettle();
+    expect(mergePayload?['action'], 'merge');
+    expect(mergePayload?['method'], 'squash');
+    expect(mergePayload?['machine_id'], 'mac-1');
+
+    // 2. MissionsScreen shows Awaiting filter and Awaiting Command group
+    await tester.pumpWidget(_wrap(MissionsScreen(store: store)));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Awaiting (1)'), findsOneWidget);
+    expect(find.text('Awaiting Command'), findsOneWidget);
+
+    await tester.tap(find.text('Awaiting (1)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Ready PR waiting for merge'), findsOneWidget);
+    expect(find.text('Active build mission'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }
 
 class _FakeOtaUpdater implements OtaUpdater {

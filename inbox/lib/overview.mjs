@@ -82,6 +82,81 @@ async function readMissions(home, nowMs) {
   return out;
 }
 
+const POST_PR_STAGES = ['precheck', 'ui_review', 'handoff', 'qa'];
+
+function isWorkerLive(w) {
+  if (!w || typeof w !== 'object') return false;
+  if (w.liveness === 'live' || w.liveness === 'alive') return true;
+  if (w.liveness === 'exited' || w.liveness === 'dead') return false;
+  return w.state === 'running' || w.state === 'waiting';
+}
+
+function isOpenEscalationForMission(it, m) {
+  if (!it || typeof it !== 'object') return false;
+  if (it.status !== 'open' && it.status !== 'delivery_failed' && it.status !== 'sending') return false;
+  const im = it.mission;
+  if (!im || typeof im !== 'object') return false;
+  if (im.id && im.id === m.id && (!im.repo_slug || im.repo_slug === m.repo_slug)) return true;
+  if (im.ticket) {
+    if (m.ticket && im.ticket === m.ticket) return true;
+    if (Array.isArray(m.tickets) && m.tickets.includes(im.ticket)) return true;
+  }
+  return false;
+}
+
+function cleanText(v) {
+  if (typeof v !== 'string') return null;
+  const s = v.trim();
+  return s || null;
+}
+
+function attentionReason(m) {
+  if (!m.attention) return null;
+  if (typeof m.attention === 'string') return cleanText(m.attention);
+  if (typeof m.attention === 'object') return cleanText(m.attention.reason);
+  return null;
+}
+
+/**
+ * Classify whether an open, unmerged mission is waiting for the operator's command
+ * without an open escalation in the Inbox.
+ */
+export function computeAwaitingCommand(m, { items = [], workers = [] } = {}) {
+  if (!m || m.terminal || m.merged) return null;
+  if (items.some((it) => isOpenEscalationForMission(it, m))) return null;
+
+  const hasLiveWorker = workers.some((w) => w && w.mission_id === m.id && isWorkerLive(w));
+  const hasPr = Boolean(m.pr && m.pr.number);
+  const sum = m.stages_summary && typeof m.stages_summary === 'object' ? m.stages_summary : {};
+  const hasActivePostPr = POST_PR_STAGES.some((st) => sum[st]?.status === 'active');
+
+  if (m.stage === 'ready' && hasPr && !m.waiting && !hasActivePostPr && !hasLiveWorker) {
+    return {
+      kind: 'merge',
+      label: 'Ready to merge',
+      can_merge: true,
+      reason: cleanText(m.note) || `PR #${m.pr.number} open · merge when you like`,
+    };
+  }
+  if (m.stage === 'pr' && hasPr && !m.waiting && !hasLiveWorker) {
+    return {
+      kind: 'pr_idle',
+      label: 'PR idle',
+      can_merge: true,
+      reason: cleanText(m.note) || `PR #${m.pr.number} open · no active agent`,
+    };
+  }
+  if (m.waiting) {
+    return {
+      kind: 'attention',
+      label: 'Waiting for you',
+      can_merge: hasPr && (m.stage === 'ready' || m.stage === 'pr'),
+      reason: attentionReason(m) || cleanText(m.note) || 'Waiting for your input',
+    };
+  }
+  return null;
+}
+
 export function missionView(m) {
   const stages = m.stages && typeof m.stages === 'object' ? m.stages : {};
   const status = stages[m.stage]?.status ?? null;
@@ -331,6 +406,10 @@ export async function overview({ workerList = defaultWorkerList, listItems, home
 
   const { readCoordinatorChat } = await import('./coordinator_chat.mjs');
   const coordinator_chat = await readCoordinatorChat(home);
+
+  for (const m of missions) {
+    m.awaiting_command = computeAwaitingCommand(m, { items, workers });
+  }
 
   return {
     generated: new Date(now()).toISOString(),

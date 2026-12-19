@@ -10,7 +10,7 @@ import '../widgets/status_badges.dart';
 import 'epic_detail_screen.dart';
 import 'mission_detail_screen.dart';
 
-enum _MissionStatusFilter { active, waiting, epics, all, done }
+enum _MissionStatusFilter { active, waiting, awaiting, epics, all, done }
 
 /// Compact, Active-first Missions & Queue browser — collapsible search,
 /// urgency-grouped 2-line mission rows with inline Answer chips, and
@@ -56,7 +56,7 @@ class _MissionsScreenState extends State<MissionsScreen> {
         (d?.toLowerCase().contains(q) ?? false);
   }
 
-  bool _matchesStatus(MissionSummary m) {
+  bool _matchesStatus(FleetState state, MissionSummary m) {
     switch (_statusFilter) {
       case _MissionStatusFilter.all:
         return true;
@@ -64,6 +64,8 @@ class _MissionsScreenState extends State<MissionsScreen> {
         return !m.terminal;
       case _MissionStatusFilter.waiting:
         return m.waiting;
+      case _MissionStatusFilter.awaiting:
+        return resolveAwaitingCommand(state, m) != null;
       case _MissionStatusFilter.done:
         return m.terminal;
       case _MissionStatusFilter.epics:
@@ -155,21 +157,34 @@ class _MissionsScreenState extends State<MissionsScreen> {
 
         final activeCount = allMissions.where((m) => !m.terminal).length;
         final waitingCount = allMissions.where((m) => m.waiting).length;
+        final awaitingCount = allMissions
+            .where((m) => resolveAwaitingCommand(store.state, m) != null)
+            .length;
         final doneCount = allMissions.where((m) => m.terminal).length;
 
         final missions = allMissions
             .where(
               (m) =>
-                  _matchesStatus(m) &&
+                  _matchesStatus(store.state, m) &&
                   _matchesQuery(m.title, m.ticket, m.repoSlug, m.stage),
             )
             .toList(growable: false);
 
+        final awaitingCommandMissions = missions
+            .where((m) => resolveAwaitingCommand(store.state, m) != null)
+            .toList(growable: false);
+        final awaitingSet = awaitingCommandMissions
+            .map((m) => '${m.repoSlug}/${m.id}')
+            .toSet();
         final waitingMissions = missions
-            .where((m) => m.waiting)
+            .where((m) =>
+                m.waiting && !awaitingSet.contains('${m.repoSlug}/${m.id}'))
             .toList(growable: false);
         final runningMissions = missions
-            .where((m) => !m.waiting && !m.terminal)
+            .where((m) =>
+                !m.waiting &&
+                !m.terminal &&
+                !awaitingSet.contains('${m.repoSlug}/${m.id}'))
             .toList(growable: false);
         final completedMissions = missions
             .where((m) => m.terminal && !m.waiting)
@@ -216,12 +231,17 @@ class _MissionsScreenState extends State<MissionsScreen> {
               LinearGroup(
                 children: list.map((m) {
                   final esc = findOpenEscalationForMission(store.state, m);
+                  final cmd = resolveAwaitingCommand(store.state, m);
                   return CompactMissionRow(
                     mission: m,
                     wide: wide,
+                    awaitingCommand: cmd,
                     onTap: () => openMission(m),
                     onAnswer: esc != null
                         ? () => showQuickEscalationSheet(context, store, esc)
+                        : null,
+                    onMerge: cmd != null && cmd.canMerge && !store.actionBusy
+                        ? () => showMergeMissionDialog(context, store, m)
                         : null,
                   );
                 }).toList(growable: false),
@@ -333,6 +353,8 @@ class _MissionsScreenState extends State<MissionsScreen> {
                                   'Active ($activeCount)',
                                 _MissionStatusFilter.waiting =>
                                   'Waiting ($waitingCount)',
+                                _MissionStatusFilter.awaiting =>
+                                  'Awaiting ($awaitingCount)',
                                 _MissionStatusFilter.epics =>
                                   'Epics (${allEpics.length})',
                                 _MissionStatusFilter.all =>
@@ -347,7 +369,10 @@ class _MissionsScreenState extends State<MissionsScreen> {
                                   dotColor: f == _MissionStatusFilter.waiting &&
                                           waitingCount > 0
                                       ? p.signalAmber
-                                      : null,
+                                      : f == _MissionStatusFilter.awaiting &&
+                                              awaitingCount > 0
+                                          ? p.signalGreen
+                                          : null,
                                   selected: selected,
                                   onTap: () {
                                     HapticFeedback.selectionClick();
@@ -568,6 +593,12 @@ class _MissionsScreenState extends State<MissionsScreen> {
                             buildMissionGroup(
                               'Waiting for you',
                               waitingMissions,
+                              wide,
+                            ),
+                          if (awaitingCommandMissions.isNotEmpty)
+                            buildMissionGroup(
+                              'Awaiting Command',
+                              awaitingCommandMissions,
                               wide,
                             ),
                           if (runningMissions.isNotEmpty)

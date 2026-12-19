@@ -296,6 +296,56 @@ a:hover { text-decoration: underline; }
 .agent-pill:hover { border-color: var(--accent); }
 .agent-pill .t { color: var(--text-dim); font: 11px var(--mono); }
 
+/* Awaiting-command strip (PRs ready to merge / idle PRs / non-inbox attention) */
+.cmd-strip {
+  margin: 0 20px 12px;
+  border: 1px solid rgba(52, 211, 153, .38);
+  border-radius: var(--r2);
+  background: var(--surface);
+  overflow: hidden;
+}
+.cmd-strip.has-warn { border-color: rgba(251, 191, 36, .45); }
+.cmd-strip[hidden] { display: none; }
+.cmd-head {
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 12px; background: var(--ok-dim);
+  border-bottom: 1px solid var(--border);
+}
+.cmd-strip.has-warn .cmd-head { background: var(--warn-dim); }
+.cmd-strip.collapsed .cmd-head { border-bottom: 0; }
+.cmd-head .lbl { font: 600 11px var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--text); }
+.cmd-list { display: flex; flex-direction: column; }
+.cmd-strip.collapsed .cmd-list { display: none; }
+.cmd-row {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 8px 12px; border-bottom: 1px solid var(--border);
+}
+.cmd-row:last-child { border-bottom: 0; }
+.cmd-row:hover { background: var(--surface-hover); }
+.cmd-main { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 280px; text-decoration: none; color: inherit; }
+.cmd-main:hover { text-decoration: none; }
+.cmd-main .tt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.cmd-main .tt b { margin-right: 6px; font-weight: 700; }
+.cmd-main .repo-b { font: 500 11px var(--mono); color: var(--text-dim); margin-right: 6px; }
+.cmd-reason { color: var(--text-dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 280px; }
+.cmd-acts { display: flex; align-items: center; gap: 6px; margin-left: auto; flex-shrink: 0; }
+.cmd-confirm {
+  width: 100%; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin-top: 4px; padding: 7px 10px;
+  border: 1px solid rgba(52, 211, 153, .4); border-radius: var(--r1);
+  background: var(--bg-subtle); font-size: 12px;
+}
+.cmd-confirm select {
+  background: var(--surface); color: var(--text); border: 1px solid var(--border-bright);
+  border-radius: var(--r1); padding: 3px 7px; font-size: 12px;
+}
+.mrow-wrap { border-bottom: 1px solid var(--border); }
+.mrow-wrap:last-child { border-bottom: 0; }
+.mrow-wrap .mrow { border-bottom: 0; }
+.mrow-confirm { margin: 0 14px 10px 38px; width: auto; }
+body.compact .cmd-strip { margin-top: 0; margin-bottom: 6px; }
+body.compact .cmd-row { padding: 5px 10px; }
+
 /* Inbox grid */
 .grid { display: grid; grid-template-columns: minmax(340px, 1.35fr) minmax(300px, .95fr); gap: 20px; padding: 6px 20px 20px; max-width: 1480px; }
 @media (max-width: 960px) { .grid { grid-template-columns: minmax(0, 1fr); padding: 6px 14px; } }
@@ -2333,6 +2383,7 @@ body.chat-open #chat-drawer { display: flex; }
   <header class="vhead">
     <h1 id="h-inbox">Inbox</h1>
     <span class="pill hot" id="c-wait">0 waiting for you</span>
+    <button type="button" class="pill ok pill-btn" id="c-cmd" hidden title="PRs &amp; missions waiting for your command">0 awaiting command</button>
     <span class="pill acc" id="c-miss">0 missions moving</span>
     <span class="pill ok" id="c-agents">0 agents live</span>
     <button type="button" class="pill dim pill-btn" id="c-notices" title="Open notices drawer">0 notices</button>
@@ -2348,6 +2399,7 @@ body.chat-open #chat-drawer { display: flex; }
   </header>
   <div class="digest-bar" id="digest-bar" hidden></div>
   <div class="agents-strip" id="agents-strip" hidden></div>
+  <section class="cmd-strip" id="cmd-strip" aria-label="Awaiting your command" hidden></section>
   <div class="ink-shell" id="ink-shell">
     <aside class="ink-rail" id="ink-rail" aria-label="Inbox filters"></aside>
     <section class="ink-mid" aria-labelledby="h-wait">
@@ -4190,9 +4242,17 @@ body.chat-open #chat-drawer { display: flex; }
     const needYou = waiting.filter((i) => i.status !== "sending" && !pending.has(i.id)).length;
     const liveWorkers = workers.filter(isLive);
     const moving = missions.filter((m) => !m.terminal).length;
+    const awaitingCmd = missions.filter((m) => Boolean(awaitingCommandOf(m, items, workers)));
 
     $("c-wait").textContent = needYou + " waiting for you";
     $("c-wait").className = needYou ? "pill hot" : "pill ok";
+    const cCmd = $("c-cmd");
+    if (cCmd) {
+      cCmd.hidden = awaitingCmd.length === 0;
+      const hasWarnCmd = awaitingCmd.some((m) => awaitingCommandOf(m, items, workers)?.kind !== "merge");
+      cCmd.className = "pill pill-btn " + (hasWarnCmd ? "hot" : "ok");
+      cCmd.textContent = awaitingCmd.length + " awaiting command";
+    }
     $("c-miss").textContent = moving + (moving === 1 ? " mission moving" : " missions moving");
     $("c-agents").textContent = liveWorkers.length + (liveWorkers.length === 1 ? " agent live" : " agents live");
     $("c-notices").textContent = notices.length + (notices.length === 1 ? " notice" : " notices");
@@ -4201,12 +4261,13 @@ body.chat-open #chat-drawer { display: flex; }
     $("n-missions-c").textContent = moving ? String(moving) : "";
     const nr = pdata ? (pdata.proposals || []).filter((p) => p.status === "needs_review").length : 0;
     $("n-improve-c").textContent = nr ? String(nr) : "";
-    document.title = (needYou ? "(" + needYou + ") " : "") + "Factory Mission Control";
+    document.title = (needYou ? "(" + needYou + ") " : awaitingCmd.length ? "(" + awaitingCmd.length + " ready) " : "") + "Factory Mission Control";
     updateAppBadge(needYou);
 
     if (r.view === "inbox") {
       renderDigest(missions, items, notices);
       renderAgentsStrip(liveWorkers, missions);
+      renderAwaitingCommand(missions, items, workers);
       renderInboxWorkspace(items);
       renderDone(done);
       renderNotices(notices, missions);
@@ -5555,11 +5616,169 @@ body.chat-open #chat-drawer { display: flex; }
     return h("div", { class: "prog", title: "Stage: " + str(m.stage) }, segs);
   }
 
+  // ---------- awaiting your command (non-inbox PRs & missions) ----------
+  const POST_PR_STAGES = ["precheck", "ui_review", "handoff", "qa"];
+  let cmdStripCollapsed = localStorage.getItem("factory-cmd-collapsed") === "1";
+  let cmdConfirmKey = null;
+  let cmdMergeMethod = "squash";
+  let cmdBusyKey = null;
+
+  function hasActivePostPr(m) {
+    const sum = m && m.stages_summary && typeof m.stages_summary === "object" ? m.stages_summary : {};
+    return POST_PR_STAGES.some((st) => sum[st] && sum[st].status === "active");
+  }
+
+  function awaitingCommandOf(m, items, workers) {
+    if (!m || m.terminal || m.merged) return null;
+    if (Object.prototype.hasOwnProperty.call(m, "awaiting_command")) {
+      return m.awaiting_command || null;
+    }
+    const allItems = Array.isArray(items) ? items : (state && Array.isArray(state.items) ? state.items : []);
+    const allWorkers = Array.isArray(workers) ? workers : (state && Array.isArray(state.workers) ? state.workers : []);
+    const hasOpenEsc = allItems.some((it) => {
+      if (!it || (it.status !== "open" && it.status !== "delivery_failed" && it.status !== "sending")) return false;
+      const im = it.mission;
+      if (!im) return false;
+      if (im.id && im.id === m.id && (!im.repo_slug || im.repo_slug === m.repo_slug)) return true;
+      if (im.ticket && (im.ticket === m.ticket || (Array.isArray(m.tickets) && m.tickets.includes(im.ticket)))) return true;
+      return false;
+    });
+    if (hasOpenEsc) return null;
+    const hasLive = allWorkers.some((w) => w && w.mission_id === m.id && isLive(w));
+    const hasPr = Boolean(m.pr && m.pr.number);
+    if (m.stage === "ready" && hasPr && !m.waiting && !hasActivePostPr(m) && !hasLive) {
+      return { kind: "merge", label: "Ready to merge", can_merge: true, reason: str(m.note).trim() || ("PR #" + str(m.pr.number) + " open · merge when you like") };
+    }
+    if (m.stage === "pr" && hasPr && !m.waiting && !hasLive) {
+      return { kind: "pr_idle", label: "PR idle", can_merge: true, reason: str(m.note).trim() || ("PR #" + str(m.pr.number) + " open · no active agent") };
+    }
+    if (m.waiting) {
+      const attReason = typeof m.attention === "string" ? m.attention.trim() : (m.attention && typeof m.attention.reason === "string" ? m.attention.reason.trim() : "");
+      return { kind: "attention", label: "Waiting for you", can_merge: hasPr && (m.stage === "ready" || m.stage === "pr"), reason: attReason || str(m.note).trim() || "Waiting for your input" };
+    }
+    return null;
+  }
+
+  async function runQuickMerge(m) {
+    const key = mkey(m.repo_slug, m.id);
+    if (cmdBusyKey) return;
+    cmdBusyKey = key; render();
+    try {
+      const payload = {
+        action: "merge",
+        method: cmdMergeMethod,
+        ...(m.machine_id ? { machine_id: m.machine_id } : {}),
+      };
+      const res = await api("/api/missions/" + encodeURIComponent(m.repo_slug) + "/" + encodeURIComponent(m.id) + "/action", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        cmdConfirmKey = null;
+        toast("Merge PR #" + str(m.pr && m.pr.number) + " requested (" + cmdMergeMethod + ")");
+        load();
+      } else {
+        toast("Merge failed: " + str(res.body && (res.body.message || res.body.error) || res.status), "err");
+      }
+    } finally {
+      cmdBusyKey = null; render();
+    }
+  }
+
+  function mergeConfirmBar(m, extraCls) {
+    const key = mkey(m.repo_slug, m.id);
+    const busy = cmdBusyKey === key;
+    const sel = h("select", { "aria-label": "Merge method", disabled: busy },
+      h("option", { value: "squash", selected: cmdMergeMethod === "squash" }, "Squash & merge"),
+      h("option", { value: "merge", selected: cmdMergeMethod === "merge" }, "Create merge commit"),
+      h("option", { value: "rebase", selected: cmdMergeMethod === "rebase" }, "Rebase & merge"));
+    sel.addEventListener("change", (e) => { cmdMergeMethod = e.target.value; });
+    return h("div", { class: "cmd-confirm" + (extraCls ? " " + extraCls : ""), onclick: (e) => e.stopPropagation() },
+      h("span", {}, "Merge PR #" + str(m.pr && m.pr.number) + " and run Finish?"),
+      sel,
+      h("button", { type: "button", class: "btn sm ok", disabled: busy, onclick: () => runQuickMerge(m) }, busy ? "Merging…" : "Confirm merge"),
+      h("button", { type: "button", class: "btn sm ghost", disabled: busy, onclick: () => { cmdConfirmKey = null; render(); } }, "Cancel"));
+  }
+
+  const CMD_ORDER = { merge: 0, pr_idle: 1, attention: 2 };
+  function renderAwaitingCommand(missions, items, workers) {
+    const host = $("cmd-strip");
+    if (!host) return;
+    const entries = missions
+      .map((m) => ({ m, cmd: awaitingCommandOf(m, items, workers) }))
+      .filter((x) => Boolean(x.cmd))
+      .sort((a, b) => ((CMD_ORDER[a.cmd.kind] ?? 9) - (CMD_ORDER[b.cmd.kind] ?? 9)) || (tsort(b.m) - tsort(a.m)));
+    if (!entries.length) {
+      host.hidden = true;
+      host.replaceChildren();
+      return;
+    }
+    const hasWarn = entries.some((x) => x.cmd.kind !== "merge");
+    host.hidden = false;
+    host.className = "cmd-strip" + (hasWarn ? " has-warn" : "") + (cmdStripCollapsed ? " collapsed" : "");
+    const head = h("div", { class: "cmd-head" },
+      h("span", { class: "lbl" }, "Awaiting your command"),
+      h("span", { class: "pill " + (hasWarn ? "hot" : "ok") }, String(entries.length)),
+      h("span", { class: "muted", style: "font-size:12px" }, "PRs & missions waiting without an Inbox escalation"),
+      h("button", {
+        type: "button",
+        class: "btn sm ghost",
+        style: "margin-left:auto",
+        onclick: () => {
+          cmdStripCollapsed = !cmdStripCollapsed;
+          localStorage.setItem("factory-cmd-collapsed", cmdStripCollapsed ? "1" : "0");
+          render();
+        },
+      }, cmdStripCollapsed ? "Show ▾" : "Hide ▴"));
+    const list = h("div", { class: "cmd-list" }, ...entries.map(({ m, cmd }) => {
+      const key = mkey(m.repo_slug, m.id);
+      const prUrl = m.pr && safeUrl(m.pr.url);
+      const confirming = cmdConfirmKey === key;
+      const busy = cmdBusyKey === key;
+      const badgeCls = cmd.kind === "merge" ? "c2 ok" : "c2 warn";
+      return h("div", { class: "cmd-row", "data-cmd-key": key },
+        h("a", { class: "cmd-main", href: mhref(m), title: str(m.title) },
+          h("span", { class: badgeCls }, str(cmd.label)),
+          h("span", { class: "tt" },
+            h("span", { class: "repo-b" }, str(m.repo_slug)),
+            h("b", {}, ticketLabelOf(m)),
+            str(m.title)),
+          m.machine_name ? h("span", { class: "c2 mach" + (m.machine_status === "offline" ? " offline" : "") }, str(m.machine_name)) : null,
+          m.greptile ? h("span", { class: "c2 ok" }, "G " + str(m.greptile)) : null),
+        cmd.reason ? h("span", { class: "cmd-reason", title: str(cmd.reason) }, str(cmd.reason)) : null,
+        h("span", { class: "when", title: str(m.updated) }, age(m.updated)),
+        h("span", { class: "cmd-acts" },
+          prUrl ? h("a", { class: "btn sm ghost", href: prUrl, target: "_blank", rel: "noopener noreferrer" }, "PR #" + str(m.pr.number) + " ↗") : null,
+          cmd.can_merge ? h("button", {
+            type: "button",
+            class: "btn sm ok",
+            disabled: busy,
+            onclick: () => { cmdConfirmKey = confirming ? null : key; render(); },
+          }, "Merge") : null,
+          h("a", { class: "btn sm", href: mhref(m) }, "Open")),
+        confirming ? mergeConfirmBar(m) : null);
+    }));
+    host.replaceChildren(head, list);
+  }
+
+  if ($("c-cmd")) {
+    $("c-cmd").addEventListener("click", () => {
+      if (cmdStripCollapsed) {
+        cmdStripCollapsed = false;
+        localStorage.setItem("factory-cmd-collapsed", "0");
+        render();
+      }
+      const strip = $("cmd-strip");
+      if (strip && !strip.hidden) strip.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+  }
+
   // ---------- missions list ----------
   const FILTERS = [
     ["all", "All", () => true],
     ["moving", "Moving", (m) => !m.terminal && !m.waiting && m.stage !== "ready"],
     ["waiting", "Waiting", (m) => !m.terminal && m.waiting],
+    ["awaiting", "Awaiting", (m) => Boolean(awaitingCommandOf(m))],
     ["ready", "Ready", (m) => !m.terminal && m.stage === "ready"],
     ["done", "Done", (m) => m.stage === "done"],
     ["aborted", "Aborted", (m) => m.stage === "aborted"],
@@ -5575,10 +5794,21 @@ body.chat-open #chat-drawer { display: flex; }
   function missionRow(m, liveBy, byId, indent) {
     const pr = m.pr && safeUrl(m.pr.url);
     const nLive = liveBy.get(m.id) || 0;
+    const cmd = awaitingCommandOf(m);
+    const key = mkey(m.repo_slug, m.id);
+    const confirming = Boolean(cmd && cmd.can_merge && cmdConfirmKey === key);
+    const busy = cmdBusyKey === key;
     const waits = m.stage === "queue" && Array.isArray(m.waits_for) && m.waits_for.length
       ? "waits " + m.waits_for.map((w) => str((byId.get(str(m.repo_slug) + "/" + w) || {}).ticket || w)).join(", ") : "";
     const tkTitle = Array.isArray(m.tickets) && m.tickets.length > 1 ? m.tickets.join(", ") : str(m.title);
-    return h("a", { class: "mrow" + (indent ? " ind" : ""), href: mhref(m), title: tkTitle },
+    const stageChip = cmd
+      ? h("span", { class: "c2 " + (cmd.kind === "merge" ? "ok" : "warn"), title: str(cmd.reason || cmd.label) }, str(cmd.label))
+      : !m.terminal && m.stage === "ready" && hasActivePostPr(m)
+        ? h("span", { class: "c2", title: "Post-PR checks running" }, "ready · checks")
+        : !m.terminal
+          ? h("span", { class: "c2" + (m.waiting ? " warn" : "") }, str(m.stage))
+          : null;
+    const row = h("a", { class: "mrow" + (indent ? " ind" : ""), href: mhref(m), title: tkTitle },
       statusIcon(m),
       h("span", { class: "tt" },
         h("span", { class: "repo-b" }, str(m.repo_slug)),
@@ -5588,12 +5818,26 @@ body.chat-open #chat-drawer { display: flex; }
       h("span", { class: "chips" },
         m.machine_name ? h("span", { class: "c2 mach" + (m.machine_status === "offline" ? " offline" : ""), title: "Machine: " + str(m.machine_name) + " (" + str(m.machine_status || "unknown") + ")" }, str(m.machine_name)) : null,
         m.autopilot ? h("span", { class: "c2 auto" }, "autopilot") : null,
-        !m.terminal ? h("span", { class: "c2" + (m.waiting ? " warn" : "") }, str(m.stage)) : null,
+        stageChip,
         waits ? h("span", { class: "c2 warn" }, waits) : null,
         nLive ? h("span", { class: "c2 acc" }, nLive + (nLive === 1 ? " agent" : " agents")) : null,
         pr ? h("span", { class: "c2" }, "PR #" + str(m.pr.number)) : null,
-        m.greptile ? h("span", { class: "c2 ok" }, "G " + str(m.greptile)) : null),
+        m.greptile ? h("span", { class: "c2 ok" }, "G " + str(m.greptile)) : null,
+        cmd && cmd.can_merge ? h("button", {
+          type: "button",
+          class: "btn sm ok",
+          disabled: busy,
+          title: "Merge PR #" + str(m.pr.number),
+          onclick: (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            cmdConfirmKey = confirming ? null : key;
+            render();
+          },
+        }, "Merge") : null),
       h("span", { class: "when", title: str(m.updated) }, age(m.updated)));
+    if (!confirming) return row;
+    return h("div", { class: "mrow-wrap" }, row, mergeConfirmBar(m, "mrow-confirm"));
   }
   function epicRow(e) {
     const total = (e.children || []).length || 1;
@@ -5633,7 +5877,7 @@ body.chat-open #chat-drawer { display: flex; }
     const fEpics = epics.filter(matchSearch);
 
     const counts = (k, fn) => (k === "epics" ? fEpics.length : fMissions.filter(fn).length);
-    $("filters").replaceChildren(...[...FILTERS.slice(0, 4), ["epics", "Epics", null], ...FILTERS.slice(4)].map(([k, label, fn]) => {
+    $("filters").replaceChildren(...[...FILTERS.slice(0, 5), ["epics", "Epics", null], ...FILTERS.slice(5)].map(([k, label, fn]) => {
       const n = counts(k, fn);
       const b = h("button", { type: "button", role: "tab", "aria-selected": String(filter === k), "aria-label": label + ", " + n, class: filter === k ? "on" : "" }, label, h("span", { class: "c" }, String(n)));
       b.addEventListener("click", () => { filter = k; render(); });
@@ -5643,7 +5887,13 @@ body.chat-open #chat-drawer { display: flex; }
     for (const w of workers) if (isLive(w) && w.mission_id) liveBy.set(w.mission_id, (liveBy.get(w.mission_id) || 0) + 1);
     const byId = new Map(missions.map((m) => [str(m.repo_slug) + "/" + str(m.id), m]));
     const epicBy = new Map(fEpics.map((e) => [ekey(e), e]));
-    const sorted = (list) => list.sort((a, b) => (a.terminal - b.terminal) || (tsort(b) - tsort(a)));
+    const urgencyRank = (x) => {
+      if (x.terminal) return 3;
+      if (x.waiting) return 0;
+      if (awaitingCommandOf(x)) return 1;
+      return 2;
+    };
+    const sorted = (list) => list.sort((a, b) => (urgencyRank(a) - urgencyRank(b)) || (tsort(b) - tsort(a)));
     let rows;
     if (filter === "epics") {
       rows = sorted([...fEpics]).map(epicRow);
