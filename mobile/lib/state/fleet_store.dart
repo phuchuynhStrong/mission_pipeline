@@ -1131,6 +1131,11 @@ class FleetStore extends ChangeNotifier {
     (c) => c.clearNotice(noticeId, machineId: machineId),
   );
 
+  Future<void> sendCoordinatorMessage(String text, {String? machineId}) =>
+      _runAction(
+        (c) => c.sendCoordinatorMessage(text, machineId: machineId),
+      );
+
   Future<int> clearNotices(List<NoticeInfo> notices) async {
     final client = _client;
     if (client == null) {

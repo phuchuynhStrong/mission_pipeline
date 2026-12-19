@@ -1898,6 +1898,67 @@ class EpicChunkingTest(StateCase):
         r = self.state("epic", "regroup", "APP", "wbs-600")
         self.assertEqual(r.returncode, 3)
 
+    def test_escalate_general_and_close(self):
+        # Refuses without coordinator.json run_id
+        r0 = self.state("escalate", "--general", "--question", "Which repo?")
+        self.assertEqual(r0.returncode, 3)
+
+        self.state("run", "--set", "run_coord_1")
+        r1 = self.state("escalate", "--general", "--title", "Missing repo", "--question", "Which repo?", "--option", "APP")
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        id1 = r1.stdout.strip()
+        self.assertIn("-coordinator-coordinator-", id1)
+
+        item_path = os.path.join(self.root, "escalations", f"{id1}.json")
+        with open(item_path, encoding="utf-8") as f:
+            it = json.load(f)
+        self.assertIsNone(it["mission"])
+        self.assertEqual(it["station"], "coordinator")
+        self.assertEqual(it["title"], "Missing repo")
+        self.assertEqual(it["route"], {"kind": "outside_ask", "run_id": "run_coord_1"})
+
+        # Identical open question dedups
+        r1_dup = self.state("escalate", "--general", "--question", "Which repo?")
+        self.assertEqual(r1_dup.returncode, 0)
+        self.assertEqual(r1_dup.stdout.strip(), id1)
+
+        # Distinct general question coexists
+        r2 = self.state("escalate", "--general", "--question", "Restart coordinator?")
+        self.assertEqual(r2.returncode, 0)
+        id2 = r2.stdout.strip()
+        self.assertNotEqual(id1, id2)
+
+        # Close only id1
+        rc1 = self.state("escalate-close", "--general", "--item", id1, "--reason", "answered")
+        self.assertEqual(rc1.returncode, 0)
+        self.assertEqual(rc1.stdout.strip(), "1")
+        with open(item_path, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["status"], "closed")
+        with open(os.path.join(self.root, "escalations", f"{id2}.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["status"], "open")
+
+    def test_chat_post_reply_show(self):
+        empty = json.loads(self.state("chat", "show").stdout)
+        self.assertEqual(empty["thread"], [])
+        self.assertFalse(empty["discussing"])
+
+        r_user = self.state("chat", "post", "--role", "user", "--text", "Status?")
+        self.assertEqual(r_user.returncode, 0, r_user.stderr)
+        r_agent = self.state("chat", "reply", "--text", "All clear")
+        self.assertEqual(r_agent.returncode, 0, r_agent.stderr)
+
+        shown = json.loads(self.state("chat", "show").stdout)
+        self.assertEqual(len(shown["thread"]), 2)
+        self.assertEqual(shown["thread"][0]["role"], "user")
+        self.assertEqual(shown["thread"][0]["text"], "Status?")
+        self.assertEqual(shown["thread"][1]["role"], "agent")
+        self.assertEqual(shown["thread"][1]["text"], "All clear")
+        self.assertFalse(shown["discussing"])
+
+        limited = json.loads(self.state("chat", "show", "--limit", "1").stdout)
+        self.assertEqual(len(limited["thread"]), 1)
+        self.assertEqual(limited["thread"][0]["text"], "All clear")
+
 
 if __name__ == "__main__":
     unittest.main()

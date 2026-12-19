@@ -955,6 +955,22 @@ and do what it asks, as if the user typed it, then `orca orchestration reply --i
   the Loop step that acts on it, skip its `state.py escalate-close`: the server has marked the
   item answered. Run `escalate-close` only when the stop ends another way (chat reply, another
   ask, Finish, Abort).
+- **Coordinator chat (no mission).** An ask whose subject is `Coordinator chat` (body starts
+  `Coordinator chat message (no mission)`) is a general message from the Web Inbox or Mobile app
+  not tied to any mission. Answer directly with `orca orchestration reply --id <id> --body
+  '<answer>' --json` AND write the reply into the persistent chat thread with
+  `python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py chat reply --text '<answer>'` (or `--file
+  <path>`), then `handled answer`.
+- **Reaching the user without a mission.**
+  - When you need a **decision or answer** without a mission (intake ambiguity, missing repo,
+    binding/recovery stop, general question): run
+    `python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py escalate --general --question '<question>'
+    [--title '<short title>'] [--option '<o>']...` (station defaults to `coordinator`; `run_id`
+    is read from `coordinator.json`). Close later with `state.py escalate-close --general --item
+    <id> --reason '<why>'` if answered outside the inbox.
+  - When sending a **conversational update** without a mission: run
+    `python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py chat post --text '<message>'`.
+  - Status/error notices (`state.py notice add`) are also pushed to paired mobile devices.
 - When an ask leads to a decision or a pending item, `state.py note add '<one line>'` before
   `handled answer`.
 - Never answer an outside ask with "Decide yourself…"; that is for mission workers only.

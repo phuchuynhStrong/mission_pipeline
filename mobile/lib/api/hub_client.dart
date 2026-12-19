@@ -695,6 +695,16 @@ class HubClient {
     });
   }
 
+  Future<Map<String, dynamic>> sendCoordinatorMessage(
+    String text, {
+    String? machineId,
+  }) async {
+    return _postJson('/api/coordinator/chat', {
+      'text': text.trim(),
+      if (machineId != null && machineId.isNotEmpty) 'machine_id': machineId,
+    });
+  }
+
   Future<LinearListResult> fetchLinearList({
     String filter = 'assigned',
     String team = '',

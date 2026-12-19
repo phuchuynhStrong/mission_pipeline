@@ -723,7 +723,10 @@ class _CompactEscalationCardState extends State<CompactEscalationCard> {
 
     final metaParts = <String>[
       item.station.replaceAll('_', ' '),
-      if (item.missionTicket != null) item.missionTicket!,
+      if (item.missionTicket != null)
+        item.missionTicket!
+      else if (item.isMissionless)
+        (item.title ?? 'Coordinator'),
       if (item.machineName != null) item.machineName!,
     ];
 

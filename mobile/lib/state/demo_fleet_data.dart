@@ -692,6 +692,30 @@ class DemoFleetHub {
         }
         return http.Response(jsonEncode({'ok': true}), 200, headers: jsonHeaders);
       }
+      if (path == '/api/coordinator/chat' && req.method == 'POST') {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        final text = (body['text'] ?? '').toString().trim();
+        final cc = (stateJson['coordinator_chat'] as Map<String, dynamic>?) ??
+            <String, dynamic>{'updated': null, 'discussing': false, 'thread': <dynamic>[]};
+        final thread = (cc['thread'] as List?) ?? <dynamic>[];
+        final msg = <String, dynamic>{
+          'id': 'cc-demo-${thread.length + 1}',
+          'role': 'user',
+          'text': text,
+          'at': DateTime.now().toUtc().toIso8601String(),
+          'status': 'sent',
+        };
+        thread.add(msg);
+        cc['thread'] = thread;
+        cc['discussing'] = true;
+        cc['updated'] = msg['at'];
+        stateJson['coordinator_chat'] = cc;
+        return http.Response(
+          jsonEncode({'ok': true, 'message': msg, 'chat': cc}),
+          200,
+          headers: jsonHeaders,
+        );
+      }
       if (path.startsWith('/api/notices/') && path.endsWith('/clear')) {
         final parts = path.split('/');
         final nid = parts.length > 3 ? Uri.decodeComponent(parts[3]) : '';

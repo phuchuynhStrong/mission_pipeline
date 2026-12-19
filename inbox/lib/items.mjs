@@ -6,7 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 
 export const STATIONS = ['review', 'greptile', 'implementer_failed', 'escalation', 'validate', 'risk_gate', 'question', 'precheck', 'ui_review', 'qa_confirm',
-  'recheck', 'epic_wait']; // scripts/state.py STATIONS, same order
+  'recheck', 'epic_wait', 'coordinator']; // scripts/state.py STATIONS, same order
 export const TRIAGE_STATUSES = ['active', 'on_hold'];
 const CLAIMABLE = new Set(['open', 'delivery_failed']);
 const STALE_LOCK_MS = 30_000;
@@ -257,8 +257,15 @@ async function withLock(id, fn, home = null) {
 
 export async function createItem(fields = {}) {
   if (!STATIONS.includes(fields.station)) throw new Error('createItem: bad station ' + fields.station);
-  const m = fields.mission;
-  if (!m || !m.repo_slug || !m.id) throw new Error('createItem: mission.repo_slug and mission.id are required');
+  const hasMission = fields.mission !== null && fields.mission !== undefined;
+  let missionMeta = null;
+  let idPart = 'coordinator';
+  if (hasMission) {
+    const m = fields.mission;
+    if (!m || !m.repo_slug || !m.id) throw new Error('createItem: mission.repo_slug and mission.id are required');
+    missionMeta = { repo_slug: m.repo_slug, id: m.id, ticket: m.ticket ?? null, title: m.title ?? '' };
+    idPart = safePart(m.id);
+  }
   const r = fields.route;
   if (!r || !r.run_id) throw new Error('createItem: route.run_id is required');
   let route;
@@ -271,8 +278,9 @@ export async function createItem(fields = {}) {
 
   const now = new Date();
   const at = isoNow(now);
+  const title = !hasMission && typeof fields.title === 'string' && fields.title.trim() ? fields.title.trim() : null;
   for (;;) {
-    const id = compactStamp(now) + '-' + safePart(m.id) + '-' + fields.station + '-' + crypto.randomBytes(2).toString('hex');
+    const id = compactStamp(now) + '-' + idPart + '-' + fields.station + '-' + crypto.randomBytes(2).toString('hex');
     if (fs.existsSync(itemPath(id))) continue; // 4-hex clash in the same second: pick again
     const detail_path = fields.detail_path ?? null;
     const detail_snapshot = detail_path ? await captureDetailSnapshot(id, detail_path, at) : null;
@@ -281,7 +289,7 @@ export async function createItem(fields = {}) {
       created: at,
       updated: at,
       station: fields.station,
-      mission: { repo_slug: m.repo_slug, id: m.id, ticket: m.ticket ?? null, title: m.title ?? '' },
+      mission: missionMeta,
       question: fields.question,
       options: normalizeOptions(fields.options),
       recommendation: fields.recommendation ?? null,
@@ -292,6 +300,7 @@ export async function createItem(fields = {}) {
       delivery: null,
       closed_reason: null,
     };
+    if (title) item.title = title;
     if (detail_snapshot) item.detail_snapshot = detail_snapshot;
     await writeAtomic(itemPath(id), item);
     return item;

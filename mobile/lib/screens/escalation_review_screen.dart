@@ -1030,9 +1030,9 @@ class _EscalationReviewScreenState extends State<EscalationReviewScreen> {
                 ),
               ),
             ),
-            if (item.missionTicket != null)
+            if (item.missionTicket != null || item.isMissionless)
               Text(
-                item.missionTicket!,
+                item.missionTicket ?? item.title ?? 'Coordinator',
                 style: TextStyle(
                   fontFamily: FleetTheme.monoFont,
                   fontSize: 11.5,
@@ -1223,7 +1223,8 @@ class _EscalationReviewScreenState extends State<EscalationReviewScreen> {
         final item = _liveItem;
         final p = FleetPalette.of(context);
         final drafts = widget.store.draftAnnotationsFor(item.id);
-        final title = item.missionTicket ?? item.station.replaceAll('_', ' ');
+        final title = item.missionTicket ??
+            (item.isMissionless ? (item.title ?? 'Coordinator') : item.station.replaceAll('_', ' '));
 
         return LayoutBuilder(
           builder: (context, constraints) {

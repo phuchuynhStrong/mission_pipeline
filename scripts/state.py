@@ -763,8 +763,10 @@ def cmd_file(a):
     print(p)
 
 
+COORD_CHAT = os.path.join(ROOT, "coordinator-chat.json")  # persistent user <-> coordinator chat (no mission)
+MAX_CHAT_MESSAGES = 200
 STATIONS = ["review", "greptile", "implementer_failed", "escalation", "validate", "risk_gate", "question", "precheck", "ui_review", "qa_confirm",
-            "recheck", "epic_wait"]
+            "recheck", "epic_wait", "coordinator"]
 CLOSABLE = ("open", "delivery_failed")
 PENDING = ("open", "sending", "delivery_failed")  # escalate reuses (open, no answer) or replaces these
 SENDING_STALE_S = 60  # escalate-close also closes a "sending" item not updated for this long
@@ -926,7 +928,7 @@ def read_items():
         try:
             with open(p, encoding="utf-8") as f:
                 item = json.load(f)
-            if isinstance(item, dict) and isinstance(item.get("mission"), dict):
+            if isinstance(item, dict) and (isinstance(item.get("mission"), dict) or item.get("mission") is None):
                 out.append((p, item))
         except (OSError, ValueError):
             continue
@@ -934,7 +936,10 @@ def read_items():
 
 
 def of_mission(item, slug, mid):
-    return (item["mission"].get("repo_slug"), item["mission"].get("id")) == (slug, mid)
+    m = item.get("mission")
+    if not isinstance(m, dict):
+        return False
+    return (m.get("repo_slug"), m.get("id")) == (slug, mid)
 
 
 def closable(item):
@@ -954,32 +959,57 @@ def closable(item):
 
 
 def cmd_escalate(a):
-    if not (safe_part(a.slug) and safe_part(a.id)):
-        print("refused: bad slug or id", file=sys.stderr)
-        sys.exit(3)
+    is_general = bool(getattr(a, "general", False)) or (a.slug in (None, "-") and a.id in (None, "-"))
     if bool(a.msg_id) != bool(a.from_handle):
         print("refused: --msg-id and --from-handle go together", file=sys.stderr)
         sys.exit(3)
-    try:
-        m = load(a.slug, a.id)
-    except (OSError, ValueError):
-        print(f"refused: no readable mission {path_of(a.slug, a.id)}", file=sys.stderr)
-        sys.exit(3)
-    run_id = m.get("run_id")
-    if not isinstance(run_id, str) or not run_id:
-        print(f"refused: mission {a.slug}/{a.id} has no run_id", file=sys.stderr)
-        sys.exit(3)
+    if is_general:
+        station = a.station or "coordinator"
+        coord = read_coord()
+        run_id = coord.get("run_id") if isinstance(coord, dict) else None
+        if not isinstance(run_id, str) or not run_id:
+            print("refused: no coordinator run_id", file=sys.stderr)
+            sys.exit(3)
+        mission_meta = None
+        id_mid = "coordinator"
+        title = getattr(a, "title", None)
+        title = title.strip() if isinstance(title, str) and title.strip() else None
+    else:
+        if not a.station:
+            print("refused: --station is required for mission escalations", file=sys.stderr)
+            sys.exit(3)
+        station = a.station
+        if not (safe_part(a.slug) and safe_part(a.id)):
+            print("refused: bad slug or id", file=sys.stderr)
+            sys.exit(3)
+        try:
+            m = load(a.slug, a.id)
+        except (OSError, ValueError):
+            print(f"refused: no readable mission {path_of(a.slug, a.id)}", file=sys.stderr)
+            sys.exit(3)
+        run_id = m.get("run_id")
+        if not isinstance(run_id, str) or not run_id:
+            print(f"refused: mission {a.slug}/{a.id} has no run_id", file=sys.stderr)
+            sys.exit(3)
+        mission_meta = {"repo_slug": a.slug, "id": a.id, "ticket": m.get("ticket") or None, "title": m.get("title") or ""}
+        if isinstance(m.get("tickets"), list) and m.get("tickets"):
+            mission_meta["tickets"] = list(m["tickets"])
+        id_mid = a.id
+        title = None
     if a.msg_id:
         route = {"kind": "worker_reply", "run_id": run_id, "msg_id": a.msg_id, "from_handle": a.from_handle}
     else:
         route = {"kind": "outside_ask", "run_id": run_id}
     resolved_by = getattr(a, "resolved_by", None)
     if not resolved_by:
-        # One pending item per mission and station. An open item with no answer is reused (a Recovery
-        # re-run writes none); any other pending one is closed and replaced by a new item.
+        # One pending item per mission and station (for missionless items, dedup only identical open question).
         for p, old in read_items():
-            if not (of_mission(old, a.slug, a.id) and old.get("station") == a.station and old.get("status") in PENDING):
-                continue
+            if is_general:
+                if not (old.get("mission") is None and old.get("station") == station and old.get("question") == a.question and old.get("status") == "open" and old.get("answer") is None):
+                    continue
+            else:
+                if not (of_mission(old, a.slug, a.id) and old.get("station") == station and old.get("status") in PENDING):
+                    continue
             lock = lock_item(p)
             if lock is None:
                 continue  # the server holds it: leave it, write a new item
@@ -989,7 +1019,7 @@ def cmd_escalate(a):
                 if old.get("status") == "open" and old.get("answer") is None:
                     print(old.get("id"))
                     return
-                if old.get("status") in PENDING:
+                if not is_general and old.get("status") in PENDING:
                     old["status"] = "closed"
                     old["closed_reason"] = "replaced by a new stop"
                     old["updated"] = now()
@@ -1004,19 +1034,16 @@ def cmd_escalate(a):
     d = os.path.join(ROOT, ESCALATIONS)
     stamp = datetime.datetime.now().strftime("%Y%m%dT%H%M%S")
     while True:
-        iid = f"{stamp}-{a.id}-{a.station}-{secrets.token_hex(2)}"
+        iid = f"{stamp}-{id_mid}-{station}-{secrets.token_hex(2)}"
         if not os.path.exists(os.path.join(d, f"{iid}.json")):
             break
     at = now()
     detail_abs = os.path.abspath(a.detail) if a.detail else None
     options = parse_structured_options(a.option, getattr(a, "option_json", None))
     detail_snapshot = capture_detail_snapshot(d, iid, detail_abs, at) if detail_abs else None
-    mission_meta = {"repo_slug": a.slug, "id": a.id, "ticket": m.get("ticket") or None, "title": m.get("title") or ""}
-    if isinstance(m.get("tickets"), list) and m.get("tickets"):
-        mission_meta["tickets"] = list(m["tickets"])
     item = {
         "id": iid, "created": at, "updated": at,
-        "station": a.station,
+        "station": station,
         "mission": mission_meta,
         "question": a.question, "options": options,
         "recommendation": a.recommendation, "detail_path": detail_abs,
@@ -1026,6 +1053,8 @@ def cmd_escalate(a):
         "delivery": None,
         "closed_reason": f"resolved by {resolved_by}" if resolved_by else None,
     }
+    if title:
+        item["title"] = title
     if detail_snapshot:
         item["detail_snapshot"] = detail_snapshot
     if resolved_by:
@@ -1037,9 +1066,11 @@ def cmd_escalate(a):
 
 
 def cmd_escalate_close(a):
+    is_general = bool(getattr(a, "general", False)) or (a.slug in (None, "-") and a.id in (None, "-"))
     count, skipped = 0, []
     for p, item in read_items():
-        if not of_mission(item, a.slug, a.id) or (a.item and item.get("id") != a.item) or not closable(item):
+        matched = (item.get("mission") is None) if is_general else of_mission(item, a.slug, a.id)
+        if not matched or (a.item and item.get("id") != a.item) or not closable(item):
             continue
         lock = lock_item(p)
         if lock is None:
@@ -1066,6 +1097,61 @@ def cmd_escalate_close(a):
         print(f"skipped {iid}")
     if skipped:
         sys.exit(4)
+
+
+def read_chat():
+    try:
+        with open(COORD_CHAT, encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            return {"updated": None, "discussing": False, "thread": []}
+        thread = data.get("thread")
+        return {
+            "updated": data.get("updated"),
+            "discussing": bool(data.get("discussing")),
+            "thread": thread if isinstance(thread, list) else [],
+        }
+    except (OSError, ValueError):
+        return {"updated": None, "discussing": False, "thread": []}
+
+
+def cmd_chat(a):
+    if a.action == "show":
+        data = read_chat()
+        limit = getattr(a, "limit", None)
+        if limit is not None and limit >= 0:
+            data = dict(data)
+            data["thread"] = data["thread"][-limit:] if limit > 0 else []
+        print(json.dumps(data, indent=2))
+        return
+    if a.file:
+        with open(a.file, encoding="utf-8") as f:
+            text = f.read().strip()
+    elif getattr(a, "stdin", False):
+        text = sys.stdin.read().strip()
+    elif a.text is not None:
+        text = a.text.strip()
+    else:
+        print("refused: provide --text, --file, or --stdin", file=sys.stderr)
+        sys.exit(3)
+    if not text:
+        print("refused: empty chat text", file=sys.stderr)
+        sys.exit(3)
+    data = read_chat()
+    at = now()
+    mid = f"cc-{secrets.token_hex(4)}"
+    role = getattr(a, "role", "agent") or "agent"
+    thread = list(data.get("thread") or [])
+    thread.append({"id": mid, "role": role, "text": text, "at": at})
+    if len(thread) > MAX_CHAT_MESSAGES:
+        thread = thread[-MAX_CHAT_MESSAGES:]
+    out = {
+        "updated": at,
+        "discussing": False if role == "agent" else bool(data.get("discussing")),
+        "thread": thread,
+    }
+    write_item(COORD_CHAT, out)
+    print(mid)
 
 
 def cmd_escalate_reply(a):
@@ -2397,14 +2483,23 @@ def main():
     fa = fs.add_parser("append"); fa.add_argument("slug"); fa.add_argument("id"); fa.add_argument("name")
     fd = fs.add_parser("dir"); fd.add_argument("slug"); fd.add_argument("id")
     fl.set_defaults(fn=cmd_file)
-    es = sub.add_parser("escalate"); es.add_argument("slug"); es.add_argument("id")
-    es.add_argument("--station", required=True, choices=STATIONS); es.add_argument("--question", required=True)
+    es = sub.add_parser("escalate"); es.add_argument("slug", nargs="?"); es.add_argument("id", nargs="?")
+    es.add_argument("--general", action="store_true"); es.add_argument("--title")
+    es.add_argument("--station", choices=STATIONS); es.add_argument("--question", required=True)
     es.add_argument("--option", action="append"); es.add_argument("--option-json", action="append")
     es.add_argument("--recommendation"); es.add_argument("--detail")
     es.add_argument("--msg-id"); es.add_argument("--from-handle")
     es.add_argument("--resolved-by"); es.add_argument("--decision"); es.set_defaults(fn=cmd_escalate)
-    ec = sub.add_parser("escalate-close"); ec.add_argument("slug"); ec.add_argument("id"); ec.add_argument("--reason")
+    ec = sub.add_parser("escalate-close"); ec.add_argument("slug", nargs="?"); ec.add_argument("id", nargs="?")
+    ec.add_argument("--general", action="store_true"); ec.add_argument("--reason")
     ec.add_argument("--item"); ec.set_defaults(fn=cmd_escalate_close)
+    ch = sub.add_parser("chat"); chs = ch.add_subparsers(dest="action", required=True)
+    for cname in ("post", "reply"):
+        cp = chs.add_parser(cname)
+        cp.add_argument("--role", default="agent", choices=["agent", "user"])
+        cp.add_argument("--text"); cp.add_argument("--file"); cp.add_argument("--stdin", action="store_true")
+    csh = chs.add_parser("show"); csh.add_argument("--limit", type=int)
+    ch.set_defaults(fn=cmd_chat)
     er = sub.add_parser("escalate-reply"); er.add_argument("item")
     er.add_argument("--role", default="agent", choices=["agent", "user"])
     er.add_argument("--text"); er.add_argument("--file"); er.add_argument("--stdin", action="store_true")

@@ -15,6 +15,8 @@ export const DEFAULT_LAST_SEEN_THROTTLE_MS = 60_000;
 
 export const DEFAULT_DEVICE_PREFS = Object.freeze({
   escalations: true,
+  notices: true,
+  coordinator_chat: true,
   machine_offline: true,
   mission_failed: true,
   mission_done: false,

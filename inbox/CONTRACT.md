@@ -162,6 +162,17 @@ All extensions are 100% backwards-compatible with existing item JSON files and F
 - `scripts/state.py escalate` no longer auto-starts a local `inbox/server.mjs` (`maybe_autostart_inbox()` returns `False`); Fleet Hub + Mac Bridge is used instead.
 - When `INBOX_AUTOSTART=1` is passed explicitly to `inbox/server.mjs`, it still uses `deliver.mjs` `resolveSenderTerminal()` as a fallback for headless `outside_ask` sends.
 
+### 6. Missionless Escalations, Notice Pushes & Coordinator Chat
+- **Missionless escalations**: `station: "coordinator"` (added to `STATIONS` in both `scripts/state.py` and `inbox/lib/items.mjs`), `mission: null`, optional `title: string`.
+  - Created via `state.py escalate --general --question <q> [--title <t>] [--station <s>] [--option <o>]...` (reads `run_id` from `coordinator.json`; dedups only identical open questions with no answer).
+  - Closed via `state.py escalate-close --general [--item <id>] [--reason <r>]`.
+- **Coordinator chat**: persistent file `<PIPELINE_HOME>/coordinator-chat.json` with `{ updated, discussing, thread: [{ id, role: "user"|"agent", text, at, status?, message_id?, in_reply_to?, error? }] }` (capped to 200 messages).
+  - CLI: `state.py chat post|reply (--text <t> | --file <p> | --stdin) [--role agent|user]` and `state.py chat show [--limit <n>]`.
+  - HTTP: `GET /api/coordinator/chat[?machine=<id>]` and `POST /api/coordinator/chat { text, machine_id? }` (local send or hub relay command `message_coordinator`).
+  - Synced by Mac Bridge (`TOP_LEVEL_SYNC_FILES` includes `coordinator-chat.json`); reply polling handled by `inbox/lib/discuss_replies.mjs`.
+  - Included in `overview()` and aggregated across machines in `hubOverview()` as `coordinator_chat`.
+- **Push notification prefs**: `DEFAULT_DEVICE_PREFS` adds `notices: true` and `coordinator_chat: true`. `dispatchFleetNotifications()` dispatches pushes for new open `notices.jsonl` entries (`kind: "notice"`) and new/recent `coordinator_chat` agent messages (`kind: "coordinator_chat"`).
+
 ## Inkdrop-Inspired UX Extensions (Phases 1–4)
 All extensions are 100% backwards-compatible with existing item JSON files, `scripts/state.py`, `deliver.mjs`, and Flutter mobile clients.
 

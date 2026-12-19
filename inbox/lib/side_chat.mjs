@@ -55,7 +55,7 @@ export function sidePrompt(item, userText, { detail = '', history = [] } = {}) {
     'Answer the human directly and concisely in Markdown.',
     '',
     `Inbox item: ${item.id}`,
-    `Mission: ${m.repo_slug ? m.repo_slug + '/' : ''}${m.id ?? ''} (${m.ticket ?? ''}) ${m.title ?? ''}`,
+    m.id ? `Mission: ${m.repo_slug ? m.repo_slug + '/' : ''}${m.id} (${m.ticket ?? ''}) ${m.title ?? ''}` : 'Scope: coordinator (no mission)',
     `Station: ${item.station}  Status: ${item.status}`,
     `Question from the pipeline: ${item.question}`,
   ];

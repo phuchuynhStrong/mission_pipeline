@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildCommand, bodyText, deliver, deliverDiscuss, resolveSenderTerminal } from '../lib/deliver.mjs';
+import { buildCommand, bodyText, discussBody, deliver, deliverDiscuss, resolveSenderTerminal } from '../lib/deliver.mjs';
 
 let savedOrca;
 before(() => {
@@ -223,4 +223,24 @@ test('resolveSenderTerminal: prefers inbox-terminal.json, else non-orphaned non-
     else process.env.ORCA_TERMINAL_HANDLE = saved;
     fs.rmSync(home, { recursive: true, force: true });
   }
+});
+
+test('buildCommand, bodyText, and discussBody handle missionless coordinator items', () => {
+  const item = {
+    id: '20261219-coordinator-coordinator-abcd',
+    station: 'coordinator',
+    mission: null,
+    title: 'Missing repo',
+    question: 'Which repo?',
+    route: { kind: 'outside_ask', run_id: 'run_c' },
+    answer: { text: 'APP' },
+    thread: [{ role: 'user', text: 'Is it APP or WEB?', status: 'sent' }],
+  };
+  const cmd = buildCommand(item, '/tmp/body.txt', { from: 'term_1' });
+  assert.ok(cmd.args.includes('Inbox Missing repo coordinator'));
+  const body = bodyText(item);
+  assert.match(body, /Decision for coordinator item \(station coordinator\): APP/);
+  assert.doesNotMatch(body, /mission undefined/i);
+  const disc = discussBody(item, 'Is it APP or WEB?');
+  assert.match(disc, /Scope: coordinator \(no mission\), station coordinator/);
 });

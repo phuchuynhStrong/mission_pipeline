@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:fleet_mobile/api/hub_client.dart';
 import 'package:fleet_mobile/models/fleet_models.dart';
+import 'package:fleet_mobile/screens/coordinator_chat_screen.dart';
 import 'package:fleet_mobile/screens/epic_detail_screen.dart';
 import 'package:fleet_mobile/screens/fleet_screen.dart';
 import 'package:fleet_mobile/screens/health_screen.dart';
@@ -884,6 +885,100 @@ void main() {
     expect(find.text('WAVE 2 · 1'), findsOneWidget);
     expect(find.byKey(const Key('epic_artifacts_section')), findsOneWidget);
     expect(find.byKey(const Key('epic_activity_section')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('CoordinatorChatScreen renders thread and sends a message', (
+    tester,
+  ) async {
+    String? sentText;
+    final state = _sampleStateJson()
+      ..['coordinator_chat'] = {
+        'updated': '2026-12-19T12:00:00Z',
+        'discussing': false,
+        'thread': [
+          {
+            'id': 'cc-1',
+            'role': 'user',
+            'text': 'Any blockers?',
+            'status': 'sent',
+          },
+          {
+            'id': 'cc-2',
+            'role': 'agent',
+            'text': 'No blockers right now.',
+          },
+        ],
+      };
+
+    final mockClient = MockClient((req) async {
+      if (req.url.path == '/api/state') {
+        return http.Response(
+          jsonEncode(state),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (req.url.path == '/api/coordinator/chat' && req.method == 'POST') {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        sentText = body['text'] as String?;
+        final cc = Map<String, dynamic>.from(
+          state['coordinator_chat'] as Map<String, dynamic>,
+        );
+        cc['thread'] = [
+          ...(cc['thread'] as List),
+          {
+            'id': 'cc-3',
+            'role': 'user',
+            'text': sentText,
+            'status': 'sent',
+          },
+        ];
+        cc['discussing'] = true;
+        state['coordinator_chat'] = cc;
+        return http.Response(
+          jsonEncode({'ok': true, 'chat': cc}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('{}', 200);
+    });
+
+    final store = FleetStore(
+      storage: InMemoryConnectionStorage(),
+      clientFactory: (url, tok) =>
+          HubClient(baseUrl: url, token: tok, httpClient: mockClient),
+      enableSse: false,
+    );
+    store.seedForTest(
+      config: const ConnectionConfig(
+        hubUrl: 'https://hub.example',
+        token: 'tok',
+      ),
+      state: FleetState.fromJson(state),
+    );
+
+    await tester.pumpWidget(_wrap(CoordinatorChatScreen(store: store)));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Coordinator Chat'), findsOneWidget);
+    expect(find.text('Any blockers?'), findsOneWidget);
+    expect(find.text('No blockers right now.'), findsOneWidget);
+
+    await tester.enterText(
+      find.byKey(const Key('coord_chat_input')),
+      'Start WBS-900',
+    );
+    await tester.tap(find.byKey(const Key('coord_chat_send_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(sentText, 'Start WBS-900');
+    expect(find.text('Start WBS-900'), findsOneWidget);
+    // Scroll down in case the ListView hadn't scrolled to show the spinner row yet.
+    expect(store.state.coordinatorChat.discussing, isTrue);
     expect(tester.takeException(), isNull);
   });
 }

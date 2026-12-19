@@ -1212,6 +1212,7 @@ class EscalationItem {
     this.missionId,
     this.missionTicket,
     this.missionTitle,
+    this.title,
     required this.question,
     this.options = const [],
     this.structuredOptions = const [],
@@ -1241,6 +1242,7 @@ class EscalationItem {
   final String? missionId;
   final String? missionTicket;
   final String? missionTitle;
+  final String? title;
   final String question;
   final List<String> options;
   final List<EscalationOption> structuredOptions;
@@ -1261,6 +1263,7 @@ class EscalationItem {
   final String? machineName;
   final String? machineStatus;
 
+  bool get isMissionless => missionId == null || missionId!.isEmpty;
   bool get isClaimable => status == 'open' || status == 'delivery_failed';
   bool get isOnHold => triageStatus == 'on_hold';
   bool get hasChecklist => checklist != null && checklist!.total > 0;
@@ -1285,6 +1288,7 @@ class EscalationItem {
       missionId: _asNullableString(mission['id']),
       missionTicket: _asNullableString(mission['ticket']),
       missionTitle: _asNullableString(mission['title']),
+      title: _asNullableString(json['title']),
       question: _asString(json['question']),
       options: parsedOpts.map((o) => o.label).toList(growable: false),
       structuredOptions: parsedOpts,
@@ -1531,6 +1535,69 @@ class CoordinatorInfo {
   }
 }
 
+class CoordinatorChatMessage {
+  const CoordinatorChatMessage({
+    required this.id,
+    required this.role,
+    required this.text,
+    this.at,
+    this.status,
+    this.error,
+    this.machineId,
+    this.machineName,
+  });
+
+  final String id;
+  final String role; // user | agent
+  final String text;
+  final String? at;
+  final String? status; // sending | sent | failed
+  final String? error;
+  final String? machineId;
+  final String? machineName;
+
+  bool get isUser => role == 'user';
+  bool get isFailed => status == 'failed';
+
+  factory CoordinatorChatMessage.fromJson(dynamic raw) {
+    final json = _asMap(raw);
+    return CoordinatorChatMessage(
+      id: _asString(json['id']),
+      role: _asString(json['role'], 'agent'),
+      text: _asString(json['text']),
+      at: _asNullableString(json['at']),
+      status: _asNullableString(json['status']),
+      error: _asNullableString(json['error']),
+      machineId: _asNullableString(json['machine_id']),
+      machineName: _asNullableString(json['machine_name']),
+    );
+  }
+}
+
+class CoordinatorChatState {
+  const CoordinatorChatState({
+    this.updated,
+    this.discussing = false,
+    this.thread = const [],
+  });
+
+  final String? updated;
+  final bool discussing;
+  final List<CoordinatorChatMessage> thread;
+
+  factory CoordinatorChatState.fromJson(dynamic raw) {
+    if (raw == null) return const CoordinatorChatState();
+    final json = _asMap(raw);
+    return CoordinatorChatState(
+      updated: _asNullableString(json['updated']),
+      discussing: _asBool(json['discussing']),
+      thread: _asList(json['thread'])
+          .map(CoordinatorChatMessage.fromJson)
+          .toList(growable: false),
+    );
+  }
+}
+
 class FleetState {
   const FleetState({
     this.mode = 'hub',
@@ -1544,6 +1611,7 @@ class FleetState {
     this.queue = const [],
     this.scheduler = const SchedulerConfig(),
     this.coordinator = const CoordinatorInfo(),
+    this.coordinatorChat = const CoordinatorChatState(),
     this.serverBuild,
   });
 
@@ -1558,6 +1626,7 @@ class FleetState {
   final List<QueuedMission> queue;
   final SchedulerConfig scheduler;
   final CoordinatorInfo coordinator;
+  final CoordinatorChatState coordinatorChat;
   final ServerBuildInfo? serverBuild;
 
   int get openEscalationCount => items.where((i) => i.isClaimable).length;
@@ -1590,6 +1659,7 @@ class FleetState {
           .toList(growable: false),
       scheduler: SchedulerConfig.fromJson(json['scheduler']),
       coordinator: CoordinatorInfo.fromJson(json['coordinator']),
+      coordinatorChat: CoordinatorChatState.fromJson(json['coordinator_chat']),
       serverBuild: ServerBuildInfo.tryParse(json['build']),
     );
   }

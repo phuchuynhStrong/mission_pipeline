@@ -25,6 +25,9 @@ import { overview, defaultWorkerList, clearNotice, resumeWatchdog } from './lib/
 import {
   missionDetail, appendMissionMessage, recordMissionMessageDelivery, missionMessageBody,
 } from './lib/mission.mjs';
+import {
+  readCoordinatorChat, appendCoordinatorUserMessage, recordCoordinatorMessageDelivery, coordinatorMessageBody,
+} from './lib/coordinator_chat.mjs';
 import { epicDetail } from './lib/epic.mjs';
 import {
   health, setMetric, listProposals, decideProposal, evalsDir,
@@ -1572,6 +1575,59 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
           if (err?.code === 'BAD_VALUE') return sendJson(res, 400, { error: String(err.message) });
           throw err;
         }
+      }
+      return sendJson(res, 405, { error: 'method_not_allowed' });
+    }
+    if (p === '/api/coordinator/chat') {
+      if (method === 'GET') {
+        if (isHub) {
+          const ov = await hubOverview(home, { ...hubOpts, machineFilter: url.searchParams.get('machine') || null });
+          return sendJson(res, 200, ov.coordinator_chat);
+        }
+        return sendJson(res, 200, await readCoordinatorChat(home));
+      }
+      if (method === 'POST') {
+        const body = await readBody(req);
+        const text = typeof body.text === 'string' ? body.text.trim() : '';
+        if (!text) return sendJson(res, 400, { error: 'text_required' });
+        if (isHub) {
+          let targetMachine = typeof body.machine_id === 'string' ? body.machine_id.trim() : '';
+          if (!targetMachine) {
+            const machines = await listMachines(home, hubOpts);
+            const online = machines.filter((m) => m.status !== 'offline');
+            if (online.length === 1) targetMachine = online[0].id;
+            else if (online.length === 0) return sendJson(res, 503, { error: 'no_online_machine' });
+            else return sendJson(res, 400, { error: 'machine_id_required' });
+          }
+          return dispatchHubCommand(res, {
+            machine_id: targetMachine,
+            type: 'message_coordinator',
+            payload: { text },
+          });
+        }
+        const effOpts = await resolveDeliverOpts();
+        if (!effOpts) return sendJson(res, 409, { error: NO_SENDER_ERROR });
+        const app = await appendCoordinatorUserMessage(text, { home });
+        if (!app.ok) return sendJson(res, 400, { error: app.reason });
+        const dRes = await sendOutsideAsk({
+          home,
+          subject: 'Coordinator chat',
+          body: coordinatorMessageBody(text, { thread: app.chat.thread }),
+          ...effOpts,
+        });
+        const sender = effOpts.from || (hasSender ? senderHandle.trim() : null);
+        const chat = await recordCoordinatorMessageDelivery(app.message.id, {
+          home,
+          ok: dRes.ok,
+          message_id: dRes.message_id || null,
+          error: dRes.error || null,
+          sender_handle: sender,
+        });
+        scheduleChange();
+        if (!dRes.ok) {
+          return sendJson(res, 502, { ok: false, error: dRes.error || 'message_failed', message: app.message, chat });
+        }
+        return sendJson(res, 200, { ok: true, message_id: dRes.message_id, message: app.message, chat });
       }
       return sendJson(res, 405, { error: 'method_not_allowed' });
     }

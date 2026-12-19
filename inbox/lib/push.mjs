@@ -174,12 +174,19 @@ export async function sendPush(device, notification, { config = null, env = proc
 }
 
 export function buildEscalationNotification(item) {
-  const station = item?.station ? `${item.station} stop` : 'Escalation';
-  const ticket = item?.mission?.ticket || item?.mission?.id || item?.id || '';
+  const hasMission = Boolean(item?.mission?.id);
   const machine = item?.machine_name || item?.machine_id || '';
-  const titleParts = [station];
-  if (ticket) titleParts.push(ticket);
-  const title = titleParts.join(' · ') + (machine ? ` (${machine})` : '');
+  let title;
+  if (hasMission) {
+    const station = item?.station ? `${item.station} stop` : 'Escalation';
+    const ticket = item?.mission?.ticket || item?.mission?.id || item?.id || '';
+    const titleParts = [station];
+    if (ticket) titleParts.push(ticket);
+    title = titleParts.join(' · ') + (machine ? ` (${machine})` : '');
+  } else {
+    const label = item?.title || item?.station || 'Message';
+    title = `Coordinator · ${label}` + (machine ? ` (${machine})` : '');
+  }
   const body = String(item?.question || item?.summary || item?.subject || 'Action needed in Fleet Hub').trim();
   return {
     title,
@@ -190,6 +197,43 @@ export function buildEscalationNotification(item) {
       machine_id: item?.machine_id || '',
       slug: item?.mission?.repo_slug || '',
       mission_id: item?.mission?.id || '',
+    },
+  };
+}
+
+export function buildNoticeNotification(notice) {
+  const kind = notice?.kind ? String(notice.kind).trim() : '';
+  const mission = notice?.mission ? String(notice.mission).trim() : '';
+  const machine = notice?.machine_name || notice?.machine_id || '';
+  const parts = ['Notice'];
+  if (kind) parts.push(kind);
+  if (mission) parts.push(mission);
+  const title = parts.join(' · ') + (machine ? ` (${machine})` : '');
+  const body = String(notice?.line || 'Coordinator notice').trim();
+  return {
+    title,
+    body,
+    data: {
+      kind: 'notice',
+      notice_id: notice?.id || '',
+      notice_kind: kind,
+      mission,
+      machine_id: notice?.machine_id || '',
+    },
+  };
+}
+
+export function buildCoordinatorChatNotification(msg) {
+  const machine = msg?.machine_name || msg?.machine_id || '';
+  const title = 'Coordinator' + (machine ? ` (${machine})` : '');
+  const body = String(msg?.text || 'New message from coordinator').trim().slice(0, 240);
+  return {
+    title,
+    body,
+    data: {
+      kind: 'coordinator_chat',
+      message_id: msg?.id || '',
+      machine_id: msg?.machine_id || '',
     },
   };
 }
@@ -381,6 +425,48 @@ export async function dispatchFleetNotifications(
         });
       }
     }
+  }
+
+  // 5. Open notices (deduped by machine_id + notice.id)
+  const nextNotices = Array.isArray(nextOverview.notices) ? nextOverview.notices : [];
+  for (const n of nextNotices) {
+    if (!n || typeof n.id !== 'string' || !n.id) continue;
+    const dedupId = `notice:${n.machine_id || 'local'}:${n.id}`;
+    if (seen.has(dedupId)) continue;
+    events.push({
+      dedupId,
+      prefKey: 'notices',
+      notification: buildNoticeNotification(n),
+    });
+  }
+
+  // 6. Coordinator chat agent messages (new vs prevOverview, or within last 10 min on initial boot)
+  const prevChatIds = new Set(
+    (Array.isArray(prevOverview?.coordinator_chat?.thread) ? prevOverview.coordinator_chat.thread : [])
+      .map((m) => m?.id)
+      .filter((id) => typeof id === 'string' && id),
+  );
+  const nextChatThread = Array.isArray(nextOverview.coordinator_chat?.thread)
+    ? nextOverview.coordinator_chat.thread
+    : [];
+  const nowMs = now();
+  const INITIAL_CHAT_WINDOW_MS = 10 * 60_000;
+  for (const m of nextChatThread) {
+    if (!m || m.role !== 'agent' || typeof m.id !== 'string' || !m.id) continue;
+    const isNew = prevOverview !== null
+      ? !prevChatIds.has(m.id)
+      : (() => {
+          const ts = Date.parse(m.at || '');
+          return Number.isFinite(ts) && nowMs - ts <= INITIAL_CHAT_WINDOW_MS;
+        })();
+    if (!isNew) continue;
+    const dedupId = `coord_chat:${m.machine_id || 'local'}:${m.id}`;
+    if (seen.has(dedupId)) continue;
+    events.push({
+      dedupId,
+      prefKey: 'coordinator_chat',
+      notification: buildCoordinatorChatNotification(m),
+    });
   }
 
   if (events.length === 0) {

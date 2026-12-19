@@ -329,9 +329,12 @@ export async function overview({ workerList = defaultWorkerList, listItems, home
   coordinator.active_workers = activeWorkers;
   coordinator.safe_to_restart = !workers_error && activeWorkers === 0;
 
+  const { readCoordinatorChat } = await import('./coordinator_chat.mjs');
+  const coordinator_chat = await readCoordinatorChat(home);
+
   return {
     generated: new Date(now()).toISOString(),
-    missions, workers, workers_error, notices, items, epics, schedules, coordinator,
+    missions, workers, workers_error, notices, items, epics, schedules, coordinator, coordinator_chat,
     provider: providerInfo.provider,
     providers: providerInfo.providers,
   };

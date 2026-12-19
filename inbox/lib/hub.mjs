@@ -14,7 +14,7 @@ import { readMetrics, summarize, listProposals } from './health.mjs';
 export const DEFAULT_OFFLINE_AFTER_MS = 45_000;
 const MACHINE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const SEG_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
-const TOP_LEVEL_SYNC_FILES = new Set(['notices.jsonl', 'metrics.jsonl', 'coordinator.json', 'heartbeat', 'watchdog.json']);
+const TOP_LEVEL_SYNC_FILES = new Set(['notices.jsonl', 'metrics.jsonl', 'coordinator.json', 'coordinator-chat.json', 'heartbeat', 'watchdog.json']);
 const RESERVED_DIRS = new Set(['files', 'escalations', 'proposals', 'epics', 'schedules']);
 const META_FILE = '_machine.json';
 const COMMANDS_FILE = '_commands.json';
@@ -33,7 +33,7 @@ export const DEFAULT_SCHEDULER = {
 export const ALLOWED_COMMAND_TYPES = [
   'answer_escalation', 'discuss_escalation', 'close_escalation',
   'dispatch_mission', 'set_autopilot', 'regroup_epic', 'retry_mission',
-  'fix_mission', 'message_mission', 'mission_action',
+  'fix_mission', 'message_mission', 'message_coordinator', 'mission_action',
   'resume_watchdog', 'clear_notice', 'import_mission', 'set_drain', 'fetch_file',
   'linear_query',
 ];
@@ -355,6 +355,9 @@ export async function hubOverview(hubHome, { now = Date.now, offlineAfterMs = DE
   const items = [];
   const epics = [];
   const schedules = [];
+  const coordChatThread = [];
+  let coordChatUpdated = null;
+  let coordChatDiscussing = false;
   let onlineMachines = 0;
 
   for (const meta of metas) {
@@ -390,11 +393,29 @@ export async function hubOverview(hubHome, { now = Date.now, offlineAfterMs = DE
     for (const it of ov.items) items.push(tag(it, mv));
     for (const ep of ov.epics) epics.push(tag(ep, mv));
     for (const sc of ov.schedules) schedules.push(tag(sc, mv));
+    const cc = ov.coordinator_chat;
+    if (cc && typeof cc === 'object') {
+      if (cc.discussing) coordChatDiscussing = true;
+      if (typeof cc.updated === 'string' && (!coordChatUpdated || Date.parse(cc.updated) > Date.parse(coordChatUpdated))) {
+        coordChatUpdated = cc.updated;
+      }
+      if (Array.isArray(cc.thread)) {
+        for (const msg of cc.thread) {
+          if (msg && typeof msg === 'object') coordChatThread.push(tag(msg, mv));
+        }
+      }
+    }
   }
 
   missions.sort((a, b) => (Date.parse(b.updated || '') || 0) - (Date.parse(a.updated || '') || 0));
   items.sort((a, b) => (Date.parse(b.created || '') || 0) - (Date.parse(a.created || '') || 0));
   notices.sort((a, b) => (Date.parse(b.at || '') || 0) - (Date.parse(a.at || '') || 0));
+  coordChatThread.sort((a, b) => (Date.parse(a.at || '') || 0) - (Date.parse(b.at || '') || 0));
+  const coordinator_chat = {
+    updated: coordChatUpdated,
+    discussing: coordChatDiscussing,
+    thread: coordChatThread,
+  };
 
   const activeWorkers = workers.filter((w) => w.liveness === 'live' || w.state === 'running' || w.state === 'waiting').length;
   const coordinator = {
@@ -434,6 +455,7 @@ export async function hubOverview(hubHome, { now = Date.now, offlineAfterMs = DE
     epics,
     schedules,
     coordinator,
+    coordinator_chat,
     queue,
     scheduler,
   };

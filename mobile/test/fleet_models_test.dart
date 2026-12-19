@@ -499,4 +499,39 @@ void main() {
       expect(m.droppedTickets.single.reason, 'unclear at validate');
     });
   });
+
+  group('Missionless EscalationItem and CoordinatorChatState', () {
+    test('parses missionless EscalationItem with title', () {
+      final item = EscalationItem.fromJson({
+        'id': '20261219-coordinator-coordinator-ab12',
+        'station': 'coordinator',
+        'mission': null,
+        'title': 'Missing repo',
+        'question': 'Which repo?',
+        'status': 'open',
+      });
+      expect(item.isMissionless, isTrue);
+      expect(item.title, 'Missing repo');
+      expect(item.missionId, isNull);
+    });
+
+    test('parses FleetState.coordinatorChat', () {
+      final state = FleetState.fromJson({
+        'mode': 'hub',
+        'coordinator_chat': {
+          'updated': '2026-12-19T12:00:00Z',
+          'discussing': true,
+          'thread': [
+            {'id': 'cc-1', 'role': 'user', 'text': 'Hello', 'status': 'sent'},
+            {'id': 'cc-2', 'role': 'agent', 'text': 'Hi there'},
+          ],
+        },
+      });
+      expect(state.coordinatorChat.discussing, isTrue);
+      expect(state.coordinatorChat.thread, hasLength(2));
+      expect(state.coordinatorChat.thread.first.isUser, isTrue);
+      expect(state.coordinatorChat.thread.last.isUser, isFalse);
+      expect(state.coordinatorChat.thread.last.text, 'Hi there');
+    });
+  });
 }

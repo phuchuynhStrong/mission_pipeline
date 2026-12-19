@@ -2225,6 +2225,19 @@ body.notices-open #nt-col {
   overflow-y: auto; padding: 12px 14px;
 }
 body.notices-open .nt-close { display: inline-flex; margin-left: auto; }
+#chat-drawer {
+  display: none; position: fixed; top: 0; right: 0; bottom: 0; width: min(440px, 94vw); z-index: 75;
+  background: var(--bg-subtle); border-left: 1px solid var(--border-bright); box-shadow: var(--shadow-sm);
+  flex-direction: column;
+}
+body.chat-open #chat-drawer { display: flex; }
+.chat-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+.chat-head .label { margin: 0; }
+.chat-head select { font: 11.5px var(--font); background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--r1); padding: 2px 6px; }
+.chat-list { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.chat-compose { border-top: 1px solid var(--border); padding: 10px 14px; display: flex; flex-direction: column; gap: 6px; background: var(--bg-subtle); }
+.chat-compose textarea { width: 100%; min-height: 64px; resize: vertical; font: 12.5px/1.45 var(--font); background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--r1); padding: 7px 9px; }
+.chat-compose-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .lm-help { margin: 2px 0 6px; font-size: 11.5px; color: var(--text-dim); line-height: 1.45; }
 .lm-kind { margin-top: 6px; display: flex; gap: 8px; align-items: flex-start; font-size: 12px; padding: 7px 9px; border-radius: var(--r1); border: 1px solid var(--border); background: var(--bg-subtle); color: var(--text-sec); line-height: 1.45; }
 .lm-kind b.k { font: 700 10.5px var(--mono); text-transform: uppercase; letter-spacing: .05em; padding: 1px 6px; border-radius: 999px; flex-shrink: 0; background: var(--accent-dim); color: var(--accent-hi); }
@@ -2323,6 +2336,7 @@ body.notices-open .nt-close { display: inline-flex; margin-left: auto; }
     <span class="pill acc" id="c-miss">0 missions moving</span>
     <span class="pill ok" id="c-agents">0 agents live</span>
     <button type="button" class="pill dim pill-btn" id="c-notices" title="Open notices drawer">0 notices</button>
+    <button type="button" class="pill dim pill-btn" id="c-chat" title="Open coordinator chat">Chat</button>
     <button type="button" class="btn sm ghost" id="ink-toggle-summary" title="Show since-last-check digest and live agents">Summary ▾</button>
     <div style="margin-left:auto;display:flex;align-items:center;gap:6px">
       <button type="button" class="btn sm ghost" id="ink-toggle-compact" title="Compact layout (⌘⇧C)">Compact</button>
@@ -2364,6 +2378,21 @@ body.notices-open .nt-close { display: inline-flex; margin-left: auto; }
   </div>
 </section>
 
+<aside id="chat-drawer" aria-label="Coordinator chat">
+  <div class="chat-head">
+    <p class="label">Coordinator chat</p>
+    <select id="chat-machine" hidden aria-label="Target machine"></select>
+    <button type="button" class="btn sm ghost" id="chat-close" style="margin-left:auto" title="Close (Esc)">✕</button>
+  </div>
+  <div class="chat-list" id="chat-list"></div>
+  <div class="chat-compose">
+    <textarea id="chat-input" placeholder="Message the coordinator (no mission)… (⌘/Ctrl+Enter to send)"></textarea>
+    <div class="chat-compose-foot">
+      <span class="muted" id="chat-status" style="font-size:11px"></span>
+      <button type="button" class="btn sm pri" id="chat-send">Send</button>
+    </div>
+  </div>
+</aside>
 <section class="view" id="v-missions" aria-labelledby="h-missions" hidden>
   <header class="vhead">
     <h1 id="h-missions">Missions</h1>
@@ -2750,7 +2779,7 @@ body.notices-open .nt-close { display: inline-flex; margin-left: auto; }
     review: "Review", greptile: "Greptile", implementer_failed: "Implementer failed",
     escalation: "Escalation", validate: "Validate", risk_gate: "Risk gate", question: "Question",
     precheck: "Dev precheck", ui_review: "UI/UX review", qa_confirm: "QA handoff CONFIRM",
-    recheck: "Plan re-check", epic_wait: "Epic wait",
+    recheck: "Plan re-check", epic_wait: "Epic wait", coordinator: "Coordinator",
   };
   const DONE_LIMIT = 10;
   const MAYBE_DELIVERED = "server stopped during send; it may have been delivered";
@@ -3509,15 +3538,59 @@ body.notices-open .nt-close { display: inline-flex; margin-left: auto; }
     }));
   }
 
+  let lastReviewRightKey = "";
+  let lastReviewRightCtx = "";
+  let lastReviewRightMsgCount = 0;
+
   function renderReviewRight() {
     const host = $("review-right");
     const it = currentReviewItem();
-    if (!it) { host.replaceChildren(h("p", { class: "empty" }, "Escalation closed or not found.")); return; }
+    if (!it) {
+      lastReviewRightKey = "";
+      lastReviewRightCtx = "";
+      lastReviewRightMsgCount = 0;
+      host.replaceChildren(h("p", { class: "empty" }, "Escalation closed or not found."));
+      return;
+    }
 
     const failed = it.status === "delivery_failed";
     const maybe = failed && it.delivery && it.delivery.error === MAYBE_DELIVERED;
     const closed = it.status === "answered" || it.status === "closed";
     const busy = pending.has(it.id) || it.status === "sending" || closed;
+    const thread = Array.isArray(it.thread) ? it.thread : [];
+    const anns = getDraftAnns(it.id);
+    const n = notes.get(it.id);
+
+    const annSig = anns.map((a) => `${a.id}:${a.comment || ""}:${a.line_start || ""}:${a.line_end || ""}:${a.x_pct || ""}:${a.y_pct || ""}`).join("|");
+    const key = [
+      it.id, it.status, str(it.question), str(it.recommendation),
+      JSON.stringify(Array.isArray(it.options) ? it.options : []),
+      busy ? 1 : 0, pending.has(it.id) ? 1 : 0, it.discussing ? 1 : 0,
+      threadSig(thread), annSig, reviewState.editingAnnId || "",
+      failed ? str(it.delivery && it.delivery.error) : "",
+      closed ? str(it.answer && it.answer.text) : "",
+      n ? `${n.err ? 1 : 0}:${n.text}` : "",
+    ].join("\x1d");
+
+    if (key === lastReviewRightKey && host.childElementCount > 0) {
+      host.querySelectorAll("[data-at]").forEach((el) => { el.textContent = age(el.dataset.at); });
+      return;
+    }
+
+    const prevHostScroll = host.scrollTop;
+    const prevThread = host.querySelector(".thread");
+    const sameCtx = lastReviewRightCtx === it.id;
+    let prevThreadScroll = 0;
+    let wasAtBottom = true;
+    if (prevThread && sameCtx) {
+      prevThreadScroll = prevThread.scrollTop;
+      wasAtBottom = (prevThread.scrollHeight - prevThread.scrollTop - prevThread.clientHeight) <= 24;
+    }
+    const prevMsgCount = sameCtx ? lastReviewRightMsgCount : -1;
+
+    const ae = document.activeElement;
+    const keepFocus = ae && ae.tagName === "TEXTAREA" && host.contains(ae)
+      ? { label: ae.getAttribute("aria-label"), s: ae.selectionStart, e: ae.selectionEnd, st: ae.scrollTop } : null;
 
     if (!drafts.has(it.id)) drafts.set(it.id, failed && it.answer ? str(it.answer.text) : "");
     const ta = h("textarea", {
@@ -3537,19 +3610,17 @@ body.notices-open .nt-close { display: inline-flex; margin-left: auto; }
       }
     });
 
-    const thread = Array.isArray(it.thread) ? it.thread : [];
     const threadEl = (thread.length || it.discussing) ? h("div", { class: "thread", "aria-label": "Discussion thread" },
       ...thread.map((tm) => h("div", { class: "tmsg " + (tm.role === "user" ? "user" : "agent") },
         h("div", { class: "th" },
           h("span", {}, tm.role === "user" ? "You" : "Agent"),
-          tm.at ? h("span", {}, age(tm.at)) : null,
+          tm.at ? h("span", { "data-at": tm.at }, age(tm.at)) : null,
           Array.isArray(tm.annotations) && tm.annotations.length ? h("span", { class: "chip" }, `${tm.annotations.length} note${tm.annotations.length === 1 ? "" : "s"}`) : null,
           tm.status === "sending" ? h("span", {}, "· sending…") : null),
         str(tm.text),
         tm.status === "failed" ? h("div", { class: "terr" }, "Failed: " + str(tm.error || "delivery error")) : null)),
       it.discussing ? h("div", { class: "thinking" }, h("span", { class: "spin", "aria-hidden": "true" }), "Agent is reviewing and replying…") : null) : null;
 
-    const anns = getDraftAnns(it.id);
     const annBox = anns.length ? h("div", { class: "draft-ann-box", "aria-label": "Draft annotations" },
       h("div", { class: "draft-ann-head" },
         h("span", {}, `Draft annotations (${anns.length})`),
@@ -3592,7 +3663,6 @@ body.notices-open .nt-close { display: inline-flex; margin-left: auto; }
       pending.has(it.id) ? "Sending…" : (anns.length ? `Finalize (+${anns.length})` : "Finalize decision"));
     sendBtn.addEventListener("click", () => { if (maybe && !confirm(MAYBE_CONFIRM)) return; answer(it.id, ta.value); });
 
-    const n = notes.get(it.id);
     host.replaceChildren(...[
       h("p", { class: "q" }, str(it.question)),
       it.recommendation ? h("div", { class: "rec" }, "Agent suggests: ", h("b", {}, str(it.recommendation))) : null,
@@ -3604,6 +3674,28 @@ body.notices-open .nt-close { display: inline-flex; margin-left: auto; }
       ta,
       h("div", { class: "send" }, discussBtn, sendBtn, n ? h("span", { class: "msg" + (n.err ? " err" : "") }, n.text) : null),
     ].filter(Boolean));
+
+    lastReviewRightKey = key;
+    lastReviewRightCtx = it.id;
+    lastReviewRightMsgCount = thread.length;
+
+    if (sameCtx) host.scrollTop = prevHostScroll;
+    const nextThread = host.querySelector(".thread");
+    if (nextThread) {
+      if (!sameCtx || (thread.length > prevMsgCount && wasAtBottom)) {
+        nextThread.scrollTop = nextThread.scrollHeight;
+      } else {
+        nextThread.scrollTop = prevThreadScroll;
+      }
+    }
+    if (keepFocus && keepFocus.label) {
+      const t = [...host.querySelectorAll("textarea")].find((x) => x.getAttribute("aria-label") === keepFocus.label);
+      if (t && !t.disabled) {
+        t.focus({ preventScroll: true });
+        t.scrollTop = keepFocus.st;
+        try { t.setSelectionRange(keepFocus.s, keepFocus.e); } catch { /* ignore */ }
+      }
+    }
   }
 
   function openReviewModal(it) {
@@ -3623,7 +3715,9 @@ body.notices-open .nt-close { display: inline-flex; margin-left: auto; }
     reviewState.editingAnnId = null;
 
     const label = STATION[it.station] || str(it.station) || "Stop";
-    const mTitle = str(it.mission && (it.mission.ticket || it.mission.id)) + " · " + str(it.mission && it.mission.title || label);
+    const mTitle = it.mission && it.mission.id
+      ? str(it.mission.ticket || it.mission.id) + " · " + str(it.mission.title || label)
+      : "Coordinator · " + str(it.title || label);
     $("review-title").textContent = mTitle;
     $("review-station").textContent = label;
     $("review-station").hidden = false;
@@ -4100,6 +4194,7 @@ body.notices-open .nt-close { display: inline-flex; margin-left: auto; }
     $("c-miss").textContent = moving + (moving === 1 ? " mission moving" : " missions moving");
     $("c-agents").textContent = liveWorkers.length + (liveWorkers.length === 1 ? " agent live" : " agents live");
     $("c-notices").textContent = notices.length + (notices.length === 1 ? " notice" : " notices");
+    renderCoordinatorChat(state.coordinator_chat);
     $("n-inbox-c").textContent = needYou ? String(needYou) : "";
     $("n-missions-c").textContent = moving ? String(moving) : "";
     const nr = pdata ? (pdata.proposals || []).filter((p) => p.status === "needs_review").length : 0;
@@ -4126,7 +4221,7 @@ body.notices-open .nt-close { display: inline-flex; margin-left: auto; }
       renderEpic(r);
     }
     if (reviewState.open) renderReviewRight();
-    checkNotifications(items, notices);
+    checkNotifications(items, notices, state.coordinator_chat);
   }
 
   // ---------- Inkdrop-inspired 3-Pane Triage, Direct-Edit, Checklists & History ----------
@@ -4252,13 +4347,108 @@ body.notices-open .nt-close { display: inline-flex; margin-left: auto; }
     render();
   }
   function setNoticesOpen(open) {
+    if (open) setChatOpen(false);
     document.body.classList.toggle("notices-open", open);
+  }
+  function setChatOpen(open) {
+    if (open) document.body.classList.remove("notices-open");
+    document.body.classList.toggle("chat-open", open);
+    if (open && $("chat-input")) setTimeout(() => $("chat-input").focus(), 40);
+    if (open && state) renderCoordinatorChat(state.coordinator_chat);
+  }
+  let chatSending = false;
+  let seenChatAgentIds = null;
+  function renderCoordinatorChat(cc) {
+    const thread = Array.isArray(cc && cc.thread) ? cc.thread : [];
+    const discussing = Boolean(cc && cc.discussing);
+    const btn = $("c-chat");
+    if (btn) {
+      btn.textContent = discussing ? "Chat ●" : (thread.length ? "Chat · " + thread.length : "Chat");
+      btn.className = "pill pill-btn " + (discussing ? "acc" : "dim");
+    }
+    const sel = $("chat-machine");
+    const machines = Array.isArray(state && state.machines) ? state.machines : [];
+    if (sel) {
+      if (machines.length > 1) {
+        const cur = sel.value;
+        sel.hidden = false;
+        sel.replaceChildren(...machines.map((m) => h("option", { value: m.id }, str(m.name || m.id) + (m.status === "offline" ? " (offline)" : ""))));
+        if (cur && machines.some((m) => m.id === cur)) sel.value = cur;
+      } else {
+        sel.hidden = true;
+      }
+    }
+    const list = $("chat-list");
+    if (!list) return;
+    const nodes = [];
+    if (!thread.length && !discussing) {
+      nodes.push(h("p", { class: "empty" }, "Send a general message to the coordinator without starting a mission."));
+    } else {
+      for (const m of thread) {
+        const isUser = m.role === "user";
+        nodes.push(h("div", { class: "tmsg " + (isUser ? "user" : "agent") },
+          h("div", { class: "th" },
+            h("span", {}, isUser ? "You" : "Coordinator"),
+            m.machine_name && machines.length > 1 ? h("span", { class: "chip" }, str(m.machine_name)) : null,
+            m.at ? h("span", {}, age(m.at)) : null,
+            m.status === "sending" ? h("span", {}, "· sending…") : null),
+          str(m.text),
+          m.status === "failed" ? h("div", { class: "terr" }, "Failed: " + str(m.error || "delivery error")) : null));
+      }
+    }
+    if (discussing) {
+      nodes.push(h("div", { class: "thinking" }, h("span", { class: "spin", "aria-hidden": "true" }), "Waiting for coordinator reply…"));
+    }
+    const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
+    list.replaceChildren(...nodes);
+    if (nearBottom) list.scrollTop = list.scrollHeight;
+  }
+  async function sendCoordinatorChat() {
+    if (chatSending) return;
+    const ta = $("chat-input");
+    const text = ta ? ta.value.trim() : "";
+    if (!text) return;
+    const sel = $("chat-machine");
+    const machine_id = sel && !sel.hidden ? sel.value : undefined;
+    chatSending = true;
+    const sendBtn = $("chat-send");
+    const st = $("chat-status");
+    if (sendBtn) sendBtn.disabled = true;
+    if (st) st.textContent = "Sending…";
+    try {
+      const payload = machine_id ? { text, machine_id } : { text };
+      const r = await api("/api/coordinator/chat", { method: "POST", body: JSON.stringify(payload) });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        if (st) st.textContent = str(data.error || "Failed to send");
+        toast("Coordinator chat failed: " + str(data.error || r.status), "err");
+      } else {
+        if (ta) ta.value = "";
+        if (st) st.textContent = "";
+        if (data.chat && state) {
+          state.coordinator_chat = data.chat;
+          renderCoordinatorChat(data.chat);
+        }
+        toast("Sent to coordinator");
+      }
+    } catch (err) {
+      if (st) st.textContent = str(err && err.message || err);
+    } finally {
+      chatSending = false;
+      if (sendBtn) sendBtn.disabled = false;
+    }
   }
   applyLayoutPrefs();
   if ($("ink-toggle-compact")) $("ink-toggle-compact").addEventListener("click", toggleCompact);
   if ($("ink-toggle-summary")) $("ink-toggle-summary").addEventListener("click", toggleSummary);
   if ($("c-notices")) $("c-notices").addEventListener("click", () => setNoticesOpen(!document.body.classList.contains("notices-open")));
   if ($("nt-close")) $("nt-close").addEventListener("click", () => setNoticesOpen(false));
+  if ($("c-chat")) $("c-chat").addEventListener("click", () => setChatOpen(!document.body.classList.contains("chat-open")));
+  if ($("chat-close")) $("chat-close").addEventListener("click", () => setChatOpen(false));
+  if ($("chat-send")) $("chat-send").addEventListener("click", sendCoordinatorChat);
+  if ($("chat-input")) $("chat-input").addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); sendCoordinatorChat(); }
+  });
   if ($("side-pop-btn")) $("side-pop-btn").addEventListener("click", (e) => { e.stopPropagation(); document.body.classList.toggle("side-pop-open"); });
   document.addEventListener("click", (e) => {
     if (document.body.classList.contains("side-pop-open") && !e.target.closest("#side-pop") && !e.target.closest("#side-pop-btn")) {
@@ -4269,6 +4459,7 @@ body.notices-open .nt-close { display: inline-flex; margin-left: auto; }
     if (e.key === "Escape") {
       document.body.classList.remove("side-pop-open");
       setNoticesOpen(false);
+      setChatOpen(false);
     }
     if ((e.metaKey || e.ctrlKey) && e.shiftKey && (e.key === "c" || e.key === "C")) {
       e.preventDefault();
@@ -4588,7 +4779,7 @@ body.notices-open .nt-close { display: inline-flex; margin-left: auto; }
       },
         h("div", { class: "ink-row-top" },
           pinBtn,
-          h("span", { class: "ink-row-ticket" }, str(it.mission && (it.mission.ticket || it.mission.id) || it.id)),
+          h("span", { class: "ink-row-ticket" }, str(it.mission && (it.mission.ticket || it.mission.id) || it.title || "Coordinator")),
           h("span", { class: "chip" }, STATION[it.station] || str(it.station)),
           it.triage_status === "on_hold" ? h("span", { class: "pill dim", style: "font-size:10px;padding:1px 6px" }, "On Hold") : null,
           h("span", { class: "ink-row-time" }, age(it.created))),
@@ -4604,308 +4795,566 @@ body.notices-open .nt-close { display: inline-flex; margin-left: auto; }
     }));
   }
 
+  function threadSig(arr) {
+    if (!Array.isArray(arr) || !arr.length) return "";
+    return arr.map((tm) => [
+      tm.role || "",
+      tm.at || "",
+      tm.status || "",
+      tm.error || "",
+      tm.provider || "",
+      tm.doc_diff ? "1" : "0",
+      Array.isArray(tm.annotations) ? tm.annotations.length : 0,
+      str(tm.text),
+    ].join("\x1f")).join("\x1e");
+  }
+
+  const inkDom = {
+    itemId: null,
+    topBar: null,
+    topBarKey: "",
+    bodyEl: null,
+    artPane: null,
+    artTools: null,
+    artToolsKey: "",
+    artOwnerSlot: null,
+    artOwnerKey: "",
+    artStage: null,
+    artStageKey: "",
+    artEditSlot: null,
+    artEditKey: "",
+    decPane: null,
+    decHeaderSlot: null,
+    decHeaderKey: "",
+    decThreadSlot: null,
+    decThreadKey: "",
+    decThreadContext: "",
+    decThreadCount: 0,
+    decComposerSlot: null,
+    decComposerKey: "",
+    ta: null,
+    optCtrlMark: null,
+    curItem: null,
+    curBusy: false,
+    curMaybe: false,
+    curSideBusy: false,
+    decActionsSlot: null,
+    decActionsKey: "",
+  };
+
+  function resetInkDom() {
+    inkDom.itemId = null;
+    inkDom.topBar = null;
+    inkDom.topBarKey = "";
+    inkDom.bodyEl = null;
+    inkDom.artPane = null;
+    inkDom.artTools = null;
+    inkDom.artToolsKey = "";
+    inkDom.artOwnerSlot = null;
+    inkDom.artOwnerKey = "";
+    inkDom.artStage = null;
+    inkDom.artStageKey = "";
+    inkDom.artEditSlot = null;
+    inkDom.artEditKey = "";
+    inkDom.decPane = null;
+    inkDom.decHeaderSlot = null;
+    inkDom.decHeaderKey = "";
+    inkDom.decThreadSlot = null;
+    inkDom.decThreadKey = "";
+    inkDom.decThreadContext = "";
+    inkDom.decThreadCount = 0;
+    inkDom.decComposerSlot = null;
+    inkDom.decComposerKey = "";
+    inkDom.ta = null;
+    inkDom.optCtrlMark = null;
+    inkDom.curItem = null;
+    inkDom.curBusy = false;
+    inkDom.curMaybe = false;
+    inkDom.curSideBusy = false;
+    inkDom.decActionsSlot = null;
+    inkDom.decActionsKey = "";
+  }
+
   function renderInboxRightWorkspace(it) {
     const host = $("ink-work");
     if (!host) return;
     if (!it) {
+      resetInkDom();
       host.replaceChildren(h("div", { style: "padding:32px;text-align:center" },
         h("p", { class: "empty" }, "Select an escalation or stopgate from the queue (j / k) or press ⌘K to jump.")));
       return;
     }
 
+    // Mount persistent workspace shell once so iframes, scroll positions, and textareas survive SSE re-renders.
+    if (!inkDom.bodyEl || !host.contains(inkDom.bodyEl)) {
+      resetInkDom();
+      inkDom.topBar = h("div", { class: "ink-work-bar" });
+      inkDom.artTools = h("div", { class: "ink-art-tools" });
+      inkDom.artOwnerSlot = h("div", { style: "display:contents" });
+      inkDom.artStage = h("div", { class: "ink-art-stage" });
+      inkDom.artEditSlot = h("div", { style: "display:contents" });
+      inkDom.artPane = h("div", { class: "ink-art-pane" },
+        inkDom.artTools, inkDom.artOwnerSlot, inkDom.artStage, inkDom.artEditSlot);
+
+      inkDom.decHeaderSlot = h("div", { style: "display:contents" });
+      inkDom.decThreadSlot = h("div", { style: "display:contents" });
+      inkDom.decComposerSlot = h("div", { style: "display:contents" });
+      inkDom.decActionsSlot = h("div", { style: "display:contents" });
+      inkDom.decPane = h("div", { class: "ink-dec-pane" },
+        inkDom.decHeaderSlot, inkDom.decThreadSlot, inkDom.decComposerSlot, inkDom.decActionsSlot);
+
+      inkDom.bodyEl = h("div", { class: "ink-work-body" }, inkDom.artPane, inkDom.decPane);
+      host.replaceChildren(inkDom.topBar, inkDom.bodyEl);
+    }
+
+    const switchedItem = inkDom.itemId !== it.id;
+    inkDom.itemId = it.id;
+    if (switchedItem) inkDom.decPane.scrollTop = 0;
+
     const label = STATION[it.station] || str(it.station) || "Stop";
-    const mTitle = str(it.mission && (it.mission.ticket || it.mission.id)) + " · " + str(it.mission && it.mission.title || label);
+    const mTitle = it.mission && it.mission.id
+      ? str(it.mission.ticket || it.mission.id) + " · " + str(it.mission.title || label)
+      : "Coordinator · " + str(it.title || label);
     const onHold = it.triage_status === "on_hold";
     const open = isItemOpenForTriage(it);
 
-    const topBar = h("div", { class: "ink-work-bar" },
-      h("span", { class: "ink-work-title", title: mTitle }, mTitle),
-      h("span", { class: "chip" }, label),
-      it.mission && it.mission.repo_slug ? h("a", { class: "btn sm ghost", href: mhref(it.mission) }, "Mission →") : null,
-      h("div", { class: "ink-work-acts" },
-        h("button", {
-          type: "button", class: "btn sm" + (it.pinned ? " pri" : " ghost"),
-          onclick: () => patchItemTriage(it.id, { pinned: !it.pinned }),
-        }, it.pinned ? "★ Pinned" : "☆ Pin"),
-        open ? h("button", {
-          type: "button", class: "btn sm" + (onHold ? " pri" : " ghost"),
-          onclick: () => patchItemTriage(it.id, { triage_status: onHold ? "active" : "on_hold" }),
-        }, onHold ? "Resume Active" : "On Hold") : null,
-        it.detail_path ? h("button", {
-          type: "button", class: "btn sm" + (layoutPrefs.docHidden ? " ghost" : " pri"),
-          title: layoutPrefs.docHidden ? "Show the document pane" : "Hide the document pane",
-          onclick: toggleDocPane,
-        }, "Doc") : null,
-        it.detail_path ? h("button", {
-          type: "button", class: "btn sm ghost",
-          onclick: () => openReviewModal(it),
-        }, "Modal") : null));
+    // 1. Top bar
+    const topBarKey = [
+      it.id, mTitle, label, it.mission && it.mission.repo_slug ? mhref(it.mission) : "",
+      it.pinned ? 1 : 0, open ? 1 : 0, onHold ? 1 : 0,
+      it.detail_path ? 1 : 0, layoutPrefs.docHidden ? 1 : 0,
+    ].join("\x1d");
+    if (topBarKey !== inkDom.topBarKey) {
+      inkDom.topBar.replaceChildren(...[
+        h("span", { class: "ink-work-title", title: mTitle }, mTitle),
+        h("span", { class: "chip" }, label),
+        it.mission && it.mission.repo_slug ? h("a", { class: "btn sm ghost", href: mhref(it.mission) }, "Mission →") : null,
+        h("div", { class: "ink-work-acts" },
+          h("button", {
+            type: "button", class: "btn sm" + (it.pinned ? " pri" : " ghost"),
+            onclick: () => patchItemTriage(it.id, { pinned: !it.pinned }),
+          }, it.pinned ? "★ Pinned" : "☆ Pin"),
+          open ? h("button", {
+            type: "button", class: "btn sm" + (onHold ? " pri" : " ghost"),
+            onclick: () => patchItemTriage(it.id, { triage_status: onHold ? "active" : "on_hold" }),
+          }, onHold ? "Resume Active" : "On Hold") : null,
+          it.detail_path ? h("button", {
+            type: "button", class: "btn sm" + (layoutPrefs.docHidden ? " ghost" : " pri"),
+            title: layoutPrefs.docHidden ? "Show the document pane" : "Hide the document pane",
+            onclick: toggleDocPane,
+          }, "Doc") : null,
+          it.detail_path ? h("button", {
+            type: "button", class: "btn sm ghost",
+            onclick: () => openReviewModal(it),
+          }, "Modal") : null),
+      ].filter(Boolean));
+      inkDom.topBarKey = topBarKey;
+    }
 
-    // Left artifact pane (when detail_path exists)
-    let artPane = null;
-    if (it.detail_path && !layoutPrefs.docHidden) {
+    const anns = getDraftAnns(it.id);
+    const annKey = anns.map((a) => `${a.id}:${a.line_start || ""}:${a.line_end || ""}:${a.x_pct || ""}:${a.y_pct || ""}:${a.comment || ""}`).join("|");
+
+    // 2. Left artifact pane (stays mounted so HTML iframes and editors never reload on SSE ticks)
+    const showArt = Boolean(it.detail_path && !layoutPrefs.docHidden);
+    inkDom.bodyEl.classList.toggle("no-art", !showArt);
+    inkDom.artPane.hidden = !showArt;
+    if (!it.detail_path) {
+      if (inkDom.artStageKey) {
+        inkDom.artStage.replaceChildren();
+        inkDom.artStage.className = "ink-art-stage";
+        inkDom.artStageKey = "";
+      }
+      inkDom.artToolsKey = "";
+      inkDom.artOwnerKey = "";
+      inkDom.artEditKey = "";
+    } else if (showArt) {
       const meta = inkState.artMeta || {};
       const editable = Boolean(meta.editable && inkState.artVersion === "current");
       const currentDraft = docEditDrafts.has(it.id) ? docEditDrafts.get(it.id) : inkState.artText;
       const isDirty = editable && currentDraft !== inkState.artText;
       const diffVsBaseline = editable ? clientUnifiedDiff(inkState.artBaselineText, currentDraft, meta.filename || "doc.md") : "";
 
-      const modePills = [];
-      if (meta.kind === "markdown") {
-        modePills.push(
-          h("button", { type: "button", class: "hpill" + (inkState.artMode === "rendered" ? " on" : ""), onclick: () => { inkState.artMode = "rendered"; renderInboxRightWorkspace(it); } }, "Preview"),
-          editable ? h("button", { type: "button", class: "hpill" + (inkState.artMode === "edit" ? " on" : ""), title: "Edit Markdown (⌘E)", onclick: () => { inkState.artMode = "edit"; renderInboxRightWorkspace(it); } }, "Edit ⌘E") : null,
-          editable ? h("button", { type: "button", class: "hpill" + (inkState.artMode === "split" ? " on" : ""), title: "Side-by-side Preview (⌘P)", onclick: () => { inkState.artMode = "split"; renderInboxRightWorkspace(it); } }, "Split ⌘P") : null,
-          editable ? h("button", { type: "button", class: "hpill" + (inkState.artMode === "diff" ? " on" : ""), title: "Diff preview (⌘J)", onclick: () => { inkState.artMode = "diff"; renderInboxRightWorkspace(it); } }, "Diff ⌘J" + (diffVsBaseline ? " •" : "")) : null,
-          h("button", { type: "button", class: "hpill" + (inkState.artMode === "lines" ? " on" : ""), onclick: () => { inkState.artMode = "lines"; renderInboxRightWorkspace(it); } }, "Annotate"),
-        );
+      const artToolsKey = [
+        it.id, str(meta.filename || it.detail_path.split("/").pop()), meta.kind || "",
+        inkState.artMode, inkState.artVersion, editable ? 1 : 0,
+        meta.snapshot_available ? 1 : 0, diffVsBaseline ? 1 : 0,
+      ].join("\x1d");
+      if (artToolsKey !== inkDom.artToolsKey) {
+        const modePills = [];
+        if (meta.kind === "markdown") {
+          modePills.push(
+            h("button", { type: "button", class: "hpill" + (inkState.artMode === "rendered" ? " on" : ""), onclick: () => { inkState.artMode = "rendered"; renderInboxRightWorkspace(it); } }, "Preview"),
+            editable ? h("button", { type: "button", class: "hpill" + (inkState.artMode === "edit" ? " on" : ""), title: "Edit Markdown (⌘E)", onclick: () => { inkState.artMode = "edit"; renderInboxRightWorkspace(it); } }, "Edit ⌘E") : null,
+            editable ? h("button", { type: "button", class: "hpill" + (inkState.artMode === "split" ? " on" : ""), title: "Side-by-side Preview (⌘P)", onclick: () => { inkState.artMode = "split"; renderInboxRightWorkspace(it); } }, "Split ⌘P") : null,
+            editable ? h("button", { type: "button", class: "hpill" + (inkState.artMode === "diff" ? " on" : ""), title: "Diff preview (⌘J)", onclick: () => { inkState.artMode = "diff"; renderInboxRightWorkspace(it); } }, "Diff ⌘J" + (diffVsBaseline ? " •" : "")) : null,
+            h("button", { type: "button", class: "hpill" + (inkState.artMode === "lines" ? " on" : ""), onclick: () => { inkState.artMode = "lines"; renderInboxRightWorkspace(it); } }, "Annotate"),
+          );
+        }
+        inkDom.artTools.replaceChildren(...[
+          h("span", { style: "font:600 12px var(--mono);color:var(--text)" }, str(meta.filename || it.detail_path.split("/").pop())),
+          ...modePills.filter(Boolean),
+          meta.snapshot_available ? h("div", { style: "margin-left:auto;display:flex;gap:4px" },
+            h("button", { type: "button", class: "hpill" + (inkState.artVersion === "current" ? " on" : ""), onclick: () => loadInboxArtifact(it, "current") }, "Current"),
+            h("button", { type: "button", class: "hpill" + (inkState.artVersion === "sent" ? " on" : ""), onclick: () => loadInboxArtifact(it, "sent") }, "Sent")) : null,
+        ].filter(Boolean));
+        inkDom.artToolsKey = artToolsKey;
       }
-
-      const artTools = h("div", { class: "ink-art-tools" },
-        h("span", { style: "font:600 12px var(--mono);color:var(--text)" }, str(meta.filename || it.detail_path.split("/").pop())),
-        ...modePills.filter(Boolean),
-        meta.snapshot_available ? h("div", { style: "margin-left:auto;display:flex;gap:4px" },
-          h("button", { type: "button", class: "hpill" + (inkState.artVersion === "current" ? " on" : ""), onclick: () => loadInboxArtifact(it, "current") }, "Current"),
-          h("button", { type: "button", class: "hpill" + (inkState.artVersion === "sent" ? " on" : ""), onclick: () => loadInboxArtifact(it, "sent") }, "Sent")) : null);
 
       // Owner Page quick-override bar if risk metadata or owner_page detected
-      let ownerBar = null;
       const isOwnerDoc = Boolean((meta.owner_meta && meta.owner_meta.risk) || it.station === "qa_confirm" || str(meta.filename).toLowerCase().includes("owner"));
-      if (isOwnerDoc && editable) {
-        const curRisk = (meta.owner_meta && meta.owner_meta.risk) || "";
-        ownerBar = h("div", { class: "ink-owner-bar" },
-          h("span", { style: "font-weight:600" }, "Owner Page Risk:"),
-          ...["Low", "Medium", "High"].map((lvl) => h("button", {
-            type: "button",
-            class: "hpill" + (curRisk === lvl ? " on" : ""),
-            onclick: () => {
-              const cur = docEditDrafts.has(it.id) ? docEditDrafts.get(it.id) : inkState.artText;
-              const updated = /^(?:\*\*)?risk(?:\*\*)?\s*:.*$/im.test(cur)
-                ? cur.replace(/^((?:\*\*)?risk(?:\*\*)?\s*:\s*)(?:\*\*)?(?:Low|Medium|High)(?:\*\*)?/im, "$1" + lvl)
-                : `Risk: ${lvl}\n\n` + cur;
-              setDocEditDraft(it.id, updated);
-              submitDocEdit(it, "save", `Set risk override to ${lvl}`);
-            },
-          }, lvl)));
+      const curRisk = (meta.owner_meta && meta.owner_meta.risk) || "";
+      const artOwnerKey = (isOwnerDoc && editable) ? `${it.id}|${curRisk}` : "";
+      if (artOwnerKey !== inkDom.artOwnerKey) {
+        if (isOwnerDoc && editable) {
+          inkDom.artOwnerSlot.replaceChildren(h("div", { class: "ink-owner-bar" },
+            h("span", { style: "font-weight:600" }, "Owner Page Risk:"),
+            ...["Low", "Medium", "High"].map((lvl) => h("button", {
+              type: "button",
+              class: "hpill" + (curRisk === lvl ? " on" : ""),
+              onclick: () => {
+                const cur = docEditDrafts.has(it.id) ? docEditDrafts.get(it.id) : inkState.artText;
+                const updated = /^(?:\*\*)?risk(?:\*\*)?\s*:.*$/im.test(cur)
+                  ? cur.replace(/^((?:\*\*)?risk(?:\*\*)?\s*:\s*)(?:\*\*)?(?:Low|Medium|High)(?:\*\*)?/im, "$1" + lvl)
+                  : `Risk: ${lvl}\n\n` + cur;
+                setDocEditDraft(it.id, updated);
+                submitDocEdit(it, "save", `Set risk override to ${lvl}`);
+              },
+            }, lvl))));
+        } else {
+          inkDom.artOwnerSlot.replaceChildren();
+        }
+        inkDom.artOwnerKey = artOwnerKey;
       }
 
-      let stageIsIframe = false;
-      let stageEl;
+      // Artifact stage — keyed so HTML iframe / editors / previews never rebuild unless their content or mode actually changes
+      let artStageKey;
       if (inkState.artLoading) {
-        stageEl = h("p", { class: "empty", style: "padding:18px" }, "Loading artifact…");
+        artStageKey = `loading|${it.id}|${inkState.artVersion}`;
       } else if (inkState.artError) {
-        stageEl = h("p", { class: "msg err", style: "padding:18px" }, inkState.artError);
+        artStageKey = `error|${it.id}|${inkState.artVersion}|${inkState.artError}`;
       } else if (meta.kind === "html") {
-        stageIsIframe = true;
-        stageEl = h("iframe", {
-          class: "art-iframe",
-          src: reviewDetailUrl(it.id, inkState.artVersion),
-          sandbox: "allow-scripts",
-          title: meta.filename || "Detail",
-        });
+        artStageKey = `html|${it.id}|${inkState.artVersion}|${meta.current_sha256 || ""}`;
       } else if (meta.kind === "image") {
-        stageEl = renderImagePinViewer(it.id, reviewDetailUrl(it.id, inkState.artVersion), meta.filename);
-      } else if (meta.kind === "markdown" && inkState.artMode === "edit" && editable) {
-        const taEd = h("textarea", { class: "ink-editor", "aria-label": "Edit Markdown artifact" });
-        taEd.value = currentDraft;
-        taEd.addEventListener("input", () => setDocEditDraft(it.id, taEd.value));
-        stageEl = h("div", { class: "ink-edit-wrap" }, taEd);
-      } else if (meta.kind === "markdown" && inkState.artMode === "split" && editable) {
-        const previewHost = h("div", { style: "overflow:auto" },
-          renderSimpleMarkdown(currentDraft, { onToggleCheckbox: (ln, chk, cb) => toggleInboxChecklist(it, ln, chk, cb) }));
-        const taEd = h("textarea", { class: "ink-editor", "aria-label": "Edit Markdown artifact" });
-        taEd.value = currentDraft;
-        taEd.addEventListener("input", () => {
-          setDocEditDraft(it.id, taEd.value);
-          previewHost.replaceChildren(renderSimpleMarkdown(taEd.value));
-        });
-        stageEl = h("div", { class: "ink-edit-split" }, taEd, previewHost);
+        artStageKey = `image|${it.id}|${inkState.artVersion}|${meta.current_sha256 || ""}|${annKey}`;
+      } else if (meta.kind === "markdown" && (inkState.artMode === "edit" || inkState.artMode === "split") && editable) {
+        artStageKey = `md-edit|${inkState.artMode}|${it.id}|${inkState.artVersion}|${meta.current_sha256 || ""}|${inkState.artText.length}|${inkState.artRevertSeq || 0}`;
       } else if (meta.kind === "markdown" && inkState.artMode === "diff" && editable) {
-        stageEl = renderDiffPreview(diffVsBaseline);
+        artStageKey = `md-diff|${it.id}|${inkState.artVersion}|${diffVsBaseline}`;
       } else if (meta.kind === "markdown" && inkState.artMode === "rendered") {
-        stageEl = renderSimpleMarkdown(currentDraft, {
-          onToggleCheckbox: editable && !isDirty ? (ln, chk, cb) => toggleInboxChecklist(it, ln, chk, cb) : null,
-        });
+        artStageKey = `md-rendered|${it.id}|${inkState.artVersion}|${meta.current_sha256 || ""}|${editable ? 1 : 0}|${isDirty ? 1 : 0}|${currentDraft}`;
       } else {
-        const lines = String(inkState.artText || "").replace(/\r\n/g, "\n").split("\n");
-        stageEl = renderLineBlock(it.id, meta.filename || "detail", lines, { isDiff: meta.kind === "diff", isMd: meta.kind === "markdown" });
+        artStageKey = `lines|${it.id}|${inkState.artVersion}|${meta.kind || ""}|${meta.current_sha256 || ""}|${inkState.artText.length}|${annKey}`;
       }
 
-      const editBar = (editable && (isDirty || inkState.artMode === "edit" || inkState.artMode === "split" || inkState.artMode === "diff" || inkState.artConflictSha))
-        ? h("div", { class: "ink-edit-bar" },
+      if (artStageKey !== inkDom.artStageKey) {
+        let stageIsIframe = false;
+        let stageEl;
+        if (inkState.artLoading) {
+          stageEl = h("p", { class: "empty", style: "padding:18px" }, "Loading artifact…");
+        } else if (inkState.artError) {
+          stageEl = h("p", { class: "msg err", style: "padding:18px" }, inkState.artError);
+        } else if (meta.kind === "html") {
+          stageIsIframe = true;
+          stageEl = h("iframe", {
+            class: "art-iframe",
+            src: reviewDetailUrl(it.id, inkState.artVersion),
+            sandbox: "allow-scripts",
+            title: meta.filename || "Detail",
+          });
+        } else if (meta.kind === "image") {
+          stageEl = renderImagePinViewer(it.id, reviewDetailUrl(it.id, inkState.artVersion), meta.filename);
+        } else if (meta.kind === "markdown" && inkState.artMode === "edit" && editable) {
+          const taEd = h("textarea", { class: "ink-editor", "aria-label": "Edit Markdown artifact" });
+          taEd.value = currentDraft;
+          taEd.addEventListener("input", () => setDocEditDraft(it.id, taEd.value));
+          stageEl = h("div", { class: "ink-edit-wrap" }, taEd);
+        } else if (meta.kind === "markdown" && inkState.artMode === "split" && editable) {
+          const previewHost = h("div", { style: "overflow:auto" },
+            renderSimpleMarkdown(currentDraft, { onToggleCheckbox: (ln, chk, cb) => toggleInboxChecklist(it, ln, chk, cb) }));
+          const taEd = h("textarea", { class: "ink-editor", "aria-label": "Edit Markdown artifact" });
+          taEd.value = currentDraft;
+          taEd.addEventListener("input", () => {
+            setDocEditDraft(it.id, taEd.value);
+            previewHost.replaceChildren(renderSimpleMarkdown(taEd.value));
+          });
+          stageEl = h("div", { class: "ink-edit-split" }, taEd, previewHost);
+        } else if (meta.kind === "markdown" && inkState.artMode === "diff" && editable) {
+          stageEl = renderDiffPreview(diffVsBaseline);
+        } else if (meta.kind === "markdown" && inkState.artMode === "rendered") {
+          stageEl = renderSimpleMarkdown(currentDraft, {
+            onToggleCheckbox: editable && !isDirty ? (ln, chk, cb) => toggleInboxChecklist(it, ln, chk, cb) : null,
+          });
+        } else {
+          const lines = String(inkState.artText || "").replace(/\r\n/g, "\n").split("\n");
+          stageEl = renderLineBlock(it.id, meta.filename || "detail", lines, { isDiff: meta.kind === "diff", isMd: meta.kind === "markdown" });
+        }
+        inkDom.artStage.className = "ink-art-stage" + (stageIsIframe ? " iframe-mode" : "");
+        inkDom.artStage.replaceChildren(stageEl);
+        inkDom.artStageKey = artStageKey;
+      }
+
+      const showEditBar = Boolean(editable && (isDirty || inkState.artMode === "edit" || inkState.artMode === "split" || inkState.artMode === "diff" || inkState.artConflictSha));
+      const artEditKey = showEditBar
+        ? [it.id, isDirty ? 1 : 0, diffVsBaseline ? 1 : 0, inkState.artConflictSha || "", inkState.artSaving ? 1 : 0, open ? 1 : 0].join("|")
+        : "";
+      if (artEditKey !== inkDom.artEditKey) {
+        if (showEditBar) {
+          inkDom.artEditSlot.replaceChildren(h("div", { class: "ink-edit-bar" },
             inkState.artConflictSha
               ? h("span", { class: "msg err" }, "File changed on disk! ")
               : h("span", { style: "font-size:11.5px;color:var(--text-dim)" }, isDirty ? "Unsaved edits" : (diffVsBaseline ? "Edited vs snapshot" : "Up to date")),
             inkState.artConflictSha ? h("button", { type: "button", class: "btn sm", onclick: () => { setDocEditDraft(it.id, null); loadInboxArtifact(it, "current"); } }, "Reload latest") : null,
             h("div", { style: "margin-left:auto;display:flex;gap:5px" },
-              isDirty ? h("button", { type: "button", class: "btn sm ghost", disabled: inkState.artSaving, onclick: () => { setDocEditDraft(it.id, null); renderInboxRightWorkspace(it); } }, "Revert") : null,
+              isDirty ? h("button", { type: "button", class: "btn sm ghost", disabled: inkState.artSaving, onclick: () => { setDocEditDraft(it.id, null); inkState.artRevertSeq = (inkState.artRevertSeq || 0) + 1; renderInboxRightWorkspace(it); } }, "Revert") : null,
               h("button", { type: "button", class: "btn sm", disabled: inkState.artSaving || !isDirty, onclick: () => submitDocEdit(it, "save", "") }, inkState.artSaving ? "Saving…" : "Save"),
               open ? h("button", { type: "button", class: "btn sm disc", disabled: inkState.artSaving, onclick: () => submitDocEdit(it, "discuss", drafts.get(it.id) || "") }, "Discuss Diff") : null,
-              open ? h("button", { type: "button", class: "btn sm pri", disabled: inkState.artSaving, onclick: () => submitDocEdit(it, "answer", drafts.get(it.id) || "") }, "Save & Send Diff to Mission") : null))
-        : null;
-
-      artPane = h("div", { class: "ink-art-pane" },
-        artTools,
-        ownerBar,
-        h("div", { class: "ink-art-stage" + (stageIsIframe ? " iframe-mode" : "") }, stageEl),
-        editBar);
+              open ? h("button", { type: "button", class: "btn sm pri", disabled: inkState.artSaving, onclick: () => submitDocEdit(it, "answer", drafts.get(it.id) || "") }, "Save & Send Diff to Mission") : null)));
+        } else {
+          inkDom.artEditSlot.replaceChildren();
+        }
+        inkDom.artEditKey = artEditKey;
+      }
     }
 
-    // Right decision / thread pane
+    // 3. Right decision / thread pane
     const failed = it.status === "delivery_failed";
     const maybe = failed && it.delivery && it.delivery.error === MAYBE_DELIVERED;
     const closed = it.status === "answered" || it.status === "closed";
     const busy = pending.has(it.id) || it.status === "sending" || closed;
-
-    if (!drafts.has(it.id)) drafts.set(it.id, failed && it.answer ? str(it.answer.text) : "");
-    const ta = h("textarea", {
-      "aria-label": "Message or decision",
-      placeholder: closed ? "This escalation is already " + it.status : "Write a note, ask a follow-up, or pick/send your decision…",
-      disabled: busy,
-    });
-    ta.value = drafts.get(it.id);
-
-    const optCtrl = renderOptionControls(it, ta, busy);
-    ta.addEventListener("input", () => { setDraft(it.id, ta.value); optCtrl.mark(); });
-    ta.addEventListener("keydown", (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !busy) {
-        e.preventDefault();
-        if (maybe && !confirm(MAYBE_CONFIRM)) return;
-        answer(it.id, ta.value);
-      }
-    });
-
-    const cl = (inkState.artMeta && inkState.artMeta.checklist) || it.checklist;
-    const allCheckedBanner = (open && cl && cl.total > 0 && cl.done === cl.total)
-      ? h("div", { class: "gr-banner ok", style: "padding:8px 10px;font-size:12px" },
-          h("span", {}, `All ${cl.total}/${cl.total} checklist items verified`),
-          h("button", {
-            type: "button", class: "btn sm pri", style: "margin-left:auto", disabled: busy,
-            onclick: () => answer(it.id, ta.value.trim() || `Approved — all ${cl.total}/${cl.total} Owner Page checks verified.`),
-          }, "Approve & Send Checked State"))
-      : null;
-
     const thread = Array.isArray(it.thread) ? it.thread : [];
-    const threadEl = (thread.length || it.discussing) ? h("div", { class: "thread", "aria-label": "Discussion thread" },
-      ...thread.map((tm) => h("div", { class: "tmsg " + (tm.role === "user" ? "user" : "agent") },
-        h("div", { class: "th" },
-          h("span", {}, tm.role === "user" ? "You" : "Agent"),
-          tm.at ? h("span", {}, age(tm.at)) : null,
-          Array.isArray(tm.annotations) && tm.annotations.length ? h("span", { class: "chip" }, `${tm.annotations.length} note${tm.annotations.length === 1 ? "" : "s"}`) : null,
-          tm.doc_diff ? h("span", { class: "chip" }, "diff attached") : null,
-          tm.status === "sending" ? h("span", {}, "· sending…") : null),
-        str(tm.text),
-        tm.status === "failed" ? h("div", { class: "terr" }, "Failed: " + str(tm.error || "delivery error")) : null)),
-      it.discussing ? h("div", { class: "thinking" }, h("span", { class: "spin", "aria-hidden": "true" }), "Agent is reviewing and replying…") : null) : null;
-
-    const anns = getDraftAnns(it.id);
-    const annSummary = anns.length ? h("div", { class: "draft-ann-box" },
-      h("div", { class: "draft-ann-head" },
-        h("span", {}, `Draft annotations (${anns.length})`),
-        h("button", { type: "button", class: "btn sm ghost", onclick: () => openReviewModal(it) }, "Manage")),
-      ...anns.slice(0, 4).map((a) => h("div", { class: "draft-ann-item" },
-        h("div", { class: "draft-ann-txt" }, str(a.comment))))) : null;
-
-    const discussBtn = h("button", { type: "button", class: "btn disc", disabled: busy }, anns.length ? `Ask / Discuss (+${anns.length})` : "Ask / Discuss");
-    discussBtn.addEventListener("click", () => discuss(it.id, ta.value));
-    const sendBtn = h("button", { type: "button", class: "btn pri", disabled: busy },
-      pending.has(it.id) ? "Sending…" : (anns.length ? `Finalize (+${anns.length})` : "Finalize decision"));
-    sendBtn.addEventListener("click", () => { if (maybe && !confirm(MAYBE_CONFIRM)) return; answer(it.id, ta.value); });
-    const closeBtn = open ? h("button", { type: "button", class: "btn sm ghost", disabled: busy, onclick: () => closeItemUi(it.id) }, "Close") : null;
-
-    const n = notes.get(it.id);
-
-    // Question, clamped to 3 lines with More / Less
-    const qText = str(it.question);
-    const qExpanded = inkState.qExpanded === it.id;
-    const qEl = h("p", { class: "q" + (qExpanded ? "" : " clamp") }, qText);
-    const qWrap = h("div", { class: "dec-q-wrap" }, qEl,
-      qText.length > 220 ? h("button", {
-        type: "button", class: "q-more",
-        onclick: () => { inkState.qExpanded = qExpanded ? null : it.id; renderInboxRightWorkspace(it); },
-      }, qExpanded ? "Less" : "More") : null);
-
-    // Tabs: Coordinator (the pipeline's run) | Side agent (separate, local, read-only)
     const sideThread = Array.isArray(it.side_thread) ? it.side_thread : [];
     const tab = (inkState.decTab && inkState.decTab[it.id]) || "coord";
-    const setTab = (t) => { inkState.decTab = { ...(inkState.decTab || {}), [it.id]: t }; renderInboxRightWorkspace(it); };
-    const tabs = h("div", { class: "dec-tabs", role: "tablist" },
-      h("button", { type: "button", role: "tab", class: "dec-tab" + (tab === "coord" ? " on" : ""), onclick: () => setTab("coord") },
-        "Coordinator", thread.length ? h("span", { class: "cnt" }, String(thread.length)) : null),
-      h("button", { type: "button", role: "tab", class: "dec-tab" + (tab === "side" ? " on" : ""), title: "Discuss with a separate agent; nothing is sent to the coordinator", onclick: () => setTab("side") },
-        "Side agent", sideThread.length ? h("span", { class: "cnt" }, String(sideThread.length)) : null,
-        it.side_busy ? h("span", { class: "spin", "aria-hidden": "true" }) : null));
+    const sideBusy = Boolean(it.side_busy) || sidePending.has(it.id);
 
-    let tabBody;
-    if (tab === "side") {
-      const sideBusy = Boolean(it.side_busy) || sidePending.has(it.id);
-      const sThread = h("div", { class: "thread", "aria-label": "Side agent thread" },
-        ...sideThread.map((tm) => h("div", { class: "tmsg " + (tm.role === "user" ? "user" : "agent side-agent") },
-          h("div", { class: "th" },
-            h("span", {}, tm.role === "user" ? "You" : "Side agent" + (tm.provider ? " · " + tm.provider : "")),
-            tm.at ? h("span", {}, age(tm.at)) : null),
-          str(tm.text),
-          tm.error ? h("div", { class: "terr" }, "Failed: " + str(tm.error)) : null,
-          tm.role !== "user" && tm.text && open ? h("button", {
-            type: "button", class: "btn sm ghost use-btn", title: "Copy into your decision draft on the Coordinator tab",
-            onclick: () => {
-              const cur = str(drafts.get(it.id));
-              setDraft(it.id, (cur ? cur + "\n\n" : "") + str(tm.text));
-              setTab("coord");
-            },
-          }, "Use in decision") : null)),
-        sideBusy ? h("div", { class: "thinking" }, h("span", { class: "spin", "aria-hidden": "true" }), "Side agent is reading and replying…") : null);
-      const sta = h("textarea", { "aria-label": "Message to the side agent", placeholder: "Ask the side agent anything about this item (⌘↵ to send)…", disabled: sideBusy });
-      sta.value = sideDrafts.get(it.id) || "";
-      sta.addEventListener("input", () => sideDrafts.set(it.id, sta.value));
-      sta.addEventListener("keydown", (e) => {
-        if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); sideChat(it.id, sta.value); }
-      });
-      const prov = h("select", { "aria-label": "Side agent CLI", title: "CLI used for the side agent" },
-        h("option", { value: "" }, "Global CLI"),
-        h("option", { value: "claude" }, "Claude"),
-        h("option", { value: "codex" }, "Codex"),
-        h("option", { value: "antigravity" }, "AGY"));
-      prov.value = localStorage.getItem("factory-side-provider") || "";
-      prov.addEventListener("change", () => localStorage.setItem("factory-side-provider", prov.value));
-      tabBody = [
-        sideThread.length ? null : h("p", { class: "side-hint" }, "A separate read-only agent that sees this item, its document and the coordinator thread. Nothing you write here goes to the coordinator or into the final decision."),
-        sThread,
-        sta,
-        h("div", { class: "side-tools" },
-          h("button", { type: "button", class: "btn disc", disabled: sideBusy, onclick: () => sideChat(it.id, sta.value) }, sideBusy ? "Waiting…" : "Ask side agent"),
-          prov,
-          sideThread.length ? h("button", { type: "button", class: "btn sm ghost", disabled: sideBusy, onclick: () => resetSide(it.id), style: "margin-left:auto" }, "New session") : null),
-      ];
-    } else {
-      tabBody = [
-        threadEl,
-        annSummary,
-        failed ? h("p", { class: "msg err" }, "Delivery failed: " + str(it.delivery && it.delivery.error || "unknown error")) : null,
-        closed ? h("p", { class: "closed-line" }, "Status: " + str(it.status) + (it.answer && it.answer.text ? " — “" + str(it.answer.text) + "”" : "") + ". Use the Side agent tab to keep discussing.") : null,
-        closed ? null : ta,
-        closed ? null : h("div", { class: "send" }, discussBtn, sendBtn, closeBtn, n ? h("span", { class: "msg" + (n.err ? " err" : "") }, n.text) : null),
-      ];
+    if (!drafts.has(it.id)) drafts.set(it.id, failed && it.answer ? str(it.answer.text) : "");
+    inkDom.curItem = it;
+    inkDom.curBusy = busy;
+    inkDom.curMaybe = maybe;
+    inkDom.curSideBusy = sideBusy;
+
+    // 3a. Persistent composer textarea — never destroyed while staying on the same item + tab
+    const showComposer = tab === "side" || !closed;
+    const composerKey = showComposer ? `${it.id}|${tab}` : `closed|${it.id}|${tab}`;
+    if (composerKey !== inkDom.decComposerKey) {
+      if (showComposer) {
+        const isSide = tab === "side";
+        const ta = h("textarea", {
+          "aria-label": isSide ? "Message to the side agent" : "Message or decision",
+          placeholder: isSide
+            ? "Ask the side agent anything about this item (⌘↵ to send)…"
+            : "Write a note, ask a follow-up, or pick/send your decision…",
+          disabled: isSide ? sideBusy : busy,
+        });
+        ta.value = isSide ? (sideDrafts.get(it.id) || "") : (drafts.get(it.id) || "");
+        ta.addEventListener("input", () => {
+          if (!inkDom.curItem) return;
+          if (isSide) {
+            sideDrafts.set(inkDom.curItem.id, ta.value);
+          } else {
+            setDraft(inkDom.curItem.id, ta.value);
+            if (inkDom.optCtrlMark) inkDom.optCtrlMark();
+          }
+        });
+        ta.addEventListener("keydown", (e) => {
+          if (!inkDom.curItem) return;
+          if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+            if (isSide) {
+              if (!inkDom.curSideBusy) { e.preventDefault(); sideChat(inkDom.curItem.id, ta.value); }
+            } else if (!inkDom.curBusy) {
+              e.preventDefault();
+              if (inkDom.curMaybe && !confirm(MAYBE_CONFIRM)) return;
+              answer(inkDom.curItem.id, ta.value);
+            }
+          }
+        });
+        inkDom.ta = ta;
+        inkDom.decComposerSlot.replaceChildren(ta);
+      } else {
+        inkDom.ta = null;
+        inkDom.decComposerSlot.replaceChildren();
+      }
+      inkDom.decComposerKey = composerKey;
+    } else if (inkDom.ta) {
+      const isSide = tab === "side";
+      inkDom.ta.disabled = isSide ? sideBusy : busy;
+      const expected = isSide ? (sideDrafts.get(it.id) || "") : (drafts.get(it.id) || "");
+      if (inkDom.ta.value !== expected) {
+        inkDom.ta.value = expected;
+        if (!isSide && inkDom.optCtrlMark) inkDom.optCtrlMark();
+      }
     }
 
-    const decPane = h("div", { class: "ink-dec-pane" }, ...[
-      qWrap,
-      it.recommendation ? h("div", { class: "rec" }, "Agent suggests: ", h("b", {}, str(it.recommendation))) : null,
-      allCheckedBanner,
-      tab === "coord" && !closed ? optCtrl.el : null,
-      tabs,
-      ...tabBody,
-    ].filter(Boolean));
+    // 3b. Decision header (question, recommendation, checklist banner, option controls, tabs)
+    const cl = (inkState.artMeta && inkState.artMeta.checklist) || it.checklist;
+    const qText = str(it.question);
+    const qExpanded = inkState.qExpanded === it.id;
+    const optsSig = JSON.stringify(Array.isArray(it.options) ? it.options : []);
+    const decHeaderKey = [
+      it.id, qText, qExpanded ? 1 : 0, str(it.recommendation),
+      open ? 1 : 0, closed ? 1 : 0, busy ? 1 : 0,
+      cl ? `${cl.done}/${cl.total}` : "",
+      tab, optsSig, thread.length, sideThread.length, it.side_busy ? 1 : 0,
+    ].join("\x1d");
+    if (decHeaderKey !== inkDom.decHeaderKey) {
+      const qEl = h("p", { class: "q" + (qExpanded ? "" : " clamp") }, qText);
+      const qWrap = h("div", { class: "dec-q-wrap" }, qEl,
+        qText.length > 220 ? h("button", {
+          type: "button", class: "q-more",
+          onclick: () => { inkState.qExpanded = qExpanded ? null : it.id; renderInboxRightWorkspace(it); },
+        }, qExpanded ? "Less" : "More") : null);
 
-    const bodyEl = h("div", { class: "ink-work-body" + (artPane ? "" : " no-art") }, artPane, decPane);
-    // Keep focus + caret in the reply boxes across live re-renders (SSE / side-chat polling).
-    const ae = document.activeElement;
-    const keep = ae && ae.tagName === "TEXTAREA" && host.contains(ae)
-      ? { label: ae.getAttribute("aria-label"), s: ae.selectionStart, e: ae.selectionEnd } : null;
-    host.replaceChildren(topBar, bodyEl);
-    if (keep && keep.label) {
-      const t = [...host.querySelectorAll("textarea")].find((x) => x.getAttribute("aria-label") === keep.label);
-      if (t && !t.disabled) { t.focus(); try { t.setSelectionRange(keep.s, keep.e); } catch { /* ignore */ } }
+      const allCheckedBanner = (open && cl && cl.total > 0 && cl.done === cl.total)
+        ? h("div", { class: "gr-banner ok", style: "padding:8px 10px;font-size:12px" },
+            h("span", {}, `All ${cl.total}/${cl.total} checklist items verified`),
+            h("button", {
+              type: "button", class: "btn sm pri", style: "margin-left:auto", disabled: busy,
+              onclick: () => {
+                const v = inkDom.ta ? inkDom.ta.value.trim() : str(drafts.get(it.id)).trim();
+                answer(it.id, v || `Approved — all ${cl.total}/${cl.total} Owner Page checks verified.`);
+              },
+            }, "Approve & Send Checked State"))
+        : null;
+
+      const optCtrl = (tab === "coord" && !closed && inkDom.ta)
+        ? renderOptionControls(it, inkDom.ta, busy)
+        : { el: null, mark: null };
+      inkDom.optCtrlMark = optCtrl.mark;
+
+      const setTab = (t) => { inkState.decTab = { ...(inkState.decTab || {}), [it.id]: t }; renderInboxRightWorkspace(it); };
+      const tabs = h("div", { class: "dec-tabs", role: "tablist" },
+        h("button", { type: "button", role: "tab", class: "dec-tab" + (tab === "coord" ? " on" : ""), onclick: () => setTab("coord") },
+          "Coordinator", thread.length ? h("span", { class: "cnt" }, String(thread.length)) : null),
+        h("button", { type: "button", role: "tab", class: "dec-tab" + (tab === "side" ? " on" : ""), title: "Discuss with a separate agent; nothing is sent to the coordinator", onclick: () => setTab("side") },
+          "Side agent", sideThread.length ? h("span", { class: "cnt" }, String(sideThread.length)) : null,
+          it.side_busy ? h("span", { class: "spin", "aria-hidden": "true" }) : null));
+
+      inkDom.decHeaderSlot.replaceChildren(...[
+        qWrap,
+        it.recommendation ? h("div", { class: "rec" }, "Agent suggests: ", h("b", {}, str(it.recommendation))) : null,
+        allCheckedBanner,
+        optCtrl.el,
+        tabs,
+      ].filter(Boolean));
+      inkDom.decHeaderKey = decHeaderKey;
+    }
+
+    // 3c. Thread & status slot — preserves scroll position and skips DOM work when unchanged
+    const decThreadKey = tab === "side"
+      ? ["side", it.id, open ? 1 : 0, sideBusy ? 1 : 0, threadSig(sideThread)].join("\x1d")
+      : [
+          "coord", it.id, it.discussing ? 1 : 0, threadSig(thread),
+          annKey,
+          failed ? str(it.delivery && it.delivery.error || "unknown error") : "",
+          closed ? `${it.status}:${str(it.answer && it.answer.text)}` : "",
+        ].join("\x1d");
+    if (decThreadKey !== inkDom.decThreadKey) {
+      const ctx = `${it.id}|${tab}`;
+      const sameCtx = inkDom.decThreadContext === ctx;
+      const prevThread = inkDom.decThreadSlot.querySelector(".thread");
+      let prevScrollTop = 0;
+      let wasAtBottom = true;
+      if (prevThread && sameCtx) {
+        prevScrollTop = prevThread.scrollTop;
+        wasAtBottom = (prevThread.scrollHeight - prevThread.scrollTop - prevThread.clientHeight) <= 24;
+      }
+      const prevMsgCount = sameCtx ? inkDom.decThreadCount : -1;
+      const curMsgCount = tab === "side" ? sideThread.length : thread.length;
+
+      if (tab === "side") {
+        const sThread = h("div", { class: "thread", "aria-label": "Side agent thread" },
+          ...sideThread.map((tm) => h("div", { class: "tmsg " + (tm.role === "user" ? "user" : "agent side-agent") },
+            h("div", { class: "th" },
+              h("span", {}, tm.role === "user" ? "You" : "Side agent" + (tm.provider ? " · " + tm.provider : "")),
+              tm.at ? h("span", { "data-at": tm.at }, age(tm.at)) : null),
+            str(tm.text),
+            tm.error ? h("div", { class: "terr" }, "Failed: " + str(tm.error)) : null,
+            tm.role !== "user" && tm.text && open ? h("button", {
+              type: "button", class: "btn sm ghost use-btn", title: "Copy into your decision draft on the Coordinator tab",
+              onclick: () => {
+                const cur = str(drafts.get(it.id));
+                setDraft(it.id, (cur ? cur + "\n\n" : "") + str(tm.text));
+                inkState.decTab = { ...(inkState.decTab || {}), [it.id]: "coord" };
+                renderInboxRightWorkspace(it);
+              },
+            }, "Use in decision") : null)),
+          sideBusy ? h("div", { class: "thinking" }, h("span", { class: "spin", "aria-hidden": "true" }), "Side agent is reading and replying…") : null);
+        inkDom.decThreadSlot.replaceChildren(...[
+          sideThread.length ? null : h("p", { class: "side-hint" }, "A separate read-only agent that sees this item, its document and the coordinator thread. Nothing you write here goes to the coordinator or into the final decision."),
+          sThread,
+        ].filter(Boolean));
+      } else {
+        const threadEl = (thread.length || it.discussing) ? h("div", { class: "thread", "aria-label": "Discussion thread" },
+          ...thread.map((tm) => h("div", { class: "tmsg " + (tm.role === "user" ? "user" : "agent") },
+            h("div", { class: "th" },
+              h("span", {}, tm.role === "user" ? "You" : "Agent"),
+              tm.at ? h("span", { "data-at": tm.at }, age(tm.at)) : null,
+              Array.isArray(tm.annotations) && tm.annotations.length ? h("span", { class: "chip" }, `${tm.annotations.length} note${tm.annotations.length === 1 ? "" : "s"}`) : null,
+              tm.doc_diff ? h("span", { class: "chip" }, "diff attached") : null,
+              tm.status === "sending" ? h("span", {}, "· sending…") : null),
+            str(tm.text),
+            tm.status === "failed" ? h("div", { class: "terr" }, "Failed: " + str(tm.error || "delivery error")) : null)),
+          it.discussing ? h("div", { class: "thinking" }, h("span", { class: "spin", "aria-hidden": "true" }), "Agent is reviewing and replying…") : null) : null;
+
+        const annSummary = anns.length ? h("div", { class: "draft-ann-box" },
+          h("div", { class: "draft-ann-head" },
+            h("span", {}, `Draft annotations (${anns.length})`),
+            h("button", { type: "button", class: "btn sm ghost", onclick: () => openReviewModal(it) }, "Manage")),
+          ...anns.slice(0, 4).map((a) => h("div", { class: "draft-ann-item" },
+            h("div", { class: "draft-ann-txt" }, str(a.comment))))) : null;
+
+        inkDom.decThreadSlot.replaceChildren(...[
+          threadEl,
+          annSummary,
+          failed ? h("p", { class: "msg err" }, "Delivery failed: " + str(it.delivery && it.delivery.error || "unknown error")) : null,
+          closed ? h("p", { class: "closed-line" }, "Status: " + str(it.status) + (it.answer && it.answer.text ? " — “" + str(it.answer.text) + "”" : "") + ". Use the Side agent tab to keep discussing.") : null,
+        ].filter(Boolean));
+      }
+
+      const nextThread = inkDom.decThreadSlot.querySelector(".thread");
+      if (nextThread) {
+        if (!sameCtx || (curMsgCount > prevMsgCount && wasAtBottom)) {
+          nextThread.scrollTop = nextThread.scrollHeight;
+        } else {
+          nextThread.scrollTop = prevScrollTop;
+        }
+      }
+      inkDom.decThreadKey = decThreadKey;
+      inkDom.decThreadContext = ctx;
+      inkDom.decThreadCount = curMsgCount;
+    } else {
+      inkDom.decThreadSlot.querySelectorAll("[data-at]").forEach((el) => { el.textContent = age(el.dataset.at); });
+    }
+
+    // 3d. Action buttons bar
+    const n = notes.get(it.id);
+    const decActionsKey = tab === "side"
+      ? ["side", it.id, sideBusy ? 1 : 0, sideThread.length ? 1 : 0, localStorage.getItem("factory-side-provider") || ""].join("\x1d")
+      : ["coord", it.id, closed ? 1 : 0, busy ? 1 : 0, open ? 1 : 0, pending.has(it.id) ? 1 : 0, anns.length, maybe ? 1 : 0, n ? `${n.err ? 1 : 0}:${n.text}` : ""].join("\x1d");
+    if (decActionsKey !== inkDom.decActionsKey) {
+      if (tab === "side") {
+        const prov = h("select", { "aria-label": "Side agent CLI", title: "CLI used for the side agent" },
+          h("option", { value: "" }, "Global CLI"),
+          h("option", { value: "claude" }, "Claude"),
+          h("option", { value: "codex" }, "Codex"),
+          h("option", { value: "antigravity" }, "AGY"));
+        prov.value = localStorage.getItem("factory-side-provider") || "";
+        prov.addEventListener("change", () => localStorage.setItem("factory-side-provider", prov.value));
+        inkDom.decActionsSlot.replaceChildren(h("div", { class: "side-tools" },
+          h("button", { type: "button", class: "btn disc", disabled: sideBusy, onclick: () => sideChat(it.id, inkDom.ta ? inkDom.ta.value : (sideDrafts.get(it.id) || "")) }, sideBusy ? "Waiting…" : "Ask side agent"),
+          prov,
+          sideThread.length ? h("button", { type: "button", class: "btn sm ghost", disabled: sideBusy, onclick: () => resetSide(it.id), style: "margin-left:auto" }, "New session") : null));
+      } else if (!closed) {
+        const discussBtn = h("button", { type: "button", class: "btn disc", disabled: busy }, anns.length ? `Ask / Discuss (+${anns.length})` : "Ask / Discuss");
+        discussBtn.addEventListener("click", () => discuss(it.id, inkDom.ta ? inkDom.ta.value : (drafts.get(it.id) || "")));
+        const sendBtn = h("button", { type: "button", class: "btn pri", disabled: busy },
+          pending.has(it.id) ? "Sending…" : (anns.length ? `Finalize (+${anns.length})` : "Finalize decision"));
+        sendBtn.addEventListener("click", () => { if (maybe && !confirm(MAYBE_CONFIRM)) return; answer(it.id, inkDom.ta ? inkDom.ta.value : (drafts.get(it.id) || "")); });
+        const closeBtn = open ? h("button", { type: "button", class: "btn sm ghost", disabled: busy, onclick: () => closeItemUi(it.id) }, "Close") : null;
+        inkDom.decActionsSlot.replaceChildren(h("div", { class: "send" }, discussBtn, sendBtn, closeBtn, n ? h("span", { class: "msg" + (n.err ? " err" : "") }, n.text) : null));
+      } else {
+        inkDom.decActionsSlot.replaceChildren();
+      }
+      inkDom.decActionsKey = decActionsKey;
     }
   }
 
@@ -4979,18 +5428,22 @@ body.notices-open .nt-close { display: inline-flex; margin-left: auto; }
       notifyEnabled = true; localStorage.setItem("factory-notify", "1"); updateNotifyBtn(); toast("Desktop notifications enabled");
     } else toast("Notification permission denied", "err");
   });
-  function checkNotifications(items, notices) {
+  function checkNotifications(items, notices, coordChat) {
     const openItems = items.filter((i) => i.status === "open" || i.status === "delivery_failed");
     const openNoticeIds = new Set(notices.map((n) => n.id));
+    const chatAgents = Array.isArray(coordChat && coordChat.thread) ? coordChat.thread.filter((m) => m && m.role === "agent" && m.id) : [];
+    const chatAgentIds = new Set(chatAgents.map((m) => m.id));
     if (seenItemIds === null) {
       seenItemIds = new Set(openItems.map((i) => i.id));
       seenNoticeIds = openNoticeIds;
+      seenChatAgentIds = chatAgentIds;
       return;
     }
     if (notifyEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
       for (const it of openItems) {
         if (!seenItemIds.has(it.id)) {
-          const title = "Factory: " + str(it.mission && (it.mission.ticket || it.mission.id)) + " · " + (STATION[it.station] || str(it.station));
+          const scope = it.mission && it.mission.id ? str(it.mission.ticket || it.mission.id) : str(it.title || "Coordinator");
+          const title = "Factory: " + scope + " · " + (STATION[it.station] || str(it.station));
           try {
             const n = new Notification(title, { body: str(it.question).slice(0, 140), tag: "item-" + it.id });
             n.onclick = () => { window.focus(); location.hash = "#/inbox"; };
@@ -5000,14 +5453,23 @@ body.notices-open .nt-close { display: inline-flex; margin-left: auto; }
       for (const no of notices) {
         if (!seenNoticeIds.has(no.id)) {
           try {
-            const n = new Notification("Factory alert: " + str(no.source || "notice"), { body: str(no.text).slice(0, 140), tag: "notice-" + no.id });
-            n.onclick = () => { window.focus(); location.hash = "#/inbox"; };
+            const n = new Notification("Factory notice: " + str(no.kind || no.source || "notice"), { body: str(no.line || no.text).slice(0, 140), tag: "notice-" + no.id });
+            n.onclick = () => { window.focus(); location.hash = "#/inbox"; setNoticesOpen(true); };
+          } catch { /* ignore */ }
+        }
+      }
+      for (const m of chatAgents) {
+        if (!seenChatAgentIds.has(m.id)) {
+          try {
+            const n = new Notification("Coordinator", { body: str(m.text).slice(0, 140), tag: "coord-chat-" + m.id });
+            n.onclick = () => { window.focus(); location.hash = "#/inbox"; setChatOpen(true); };
           } catch { /* ignore */ }
         }
       }
     }
     seenItemIds = new Set(openItems.map((i) => i.id));
     seenNoticeIds = openNoticeIds;
+    seenChatAgentIds = chatAgentIds;
   }
 
   let digestDismissedAt = Number(localStorage.getItem("factory-digest-since") || "0");
@@ -7069,7 +7531,7 @@ body.notices-open .nt-close { display: inline-flex; margin-left: auto; }
     const maybe = failed && it.delivery && it.delivery.error === MAYBE_DELIVERED;
     const busy = pending.has(it.id);
     if (!drafts.has(it.id)) drafts.set(it.id, failed && it.answer ? str(it.answer.text) : "");
-    const ta = h("textarea", { "aria-label": "Message or decision for " + str(it.mission && (it.mission.ticket || it.mission.id)), placeholder: "Ask a follow-up question to discuss, or pick/write your final decision…", disabled: busy });
+    const ta = h("textarea", { "aria-label": "Message or decision for " + (it.mission && it.mission.id ? str(it.mission.ticket || it.mission.id) : str(it.title || "Coordinator")), placeholder: "Ask a follow-up question to discuss, or pick/write your final decision…", disabled: busy });
     ta.value = drafts.get(it.id);
     const optCtrl = renderOptionControls(it, ta, busy);
     const mark = optCtrl.mark;
@@ -7133,7 +7595,7 @@ body.notices-open .nt-close { display: inline-flex; margin-left: auto; }
 
     const n = notes.get(it.id);
     const label = maybe ? "Maybe delivered" : failed ? "Not delivered" : (STATION[it.station] || str(it.station) || "Stop");
-    const mTitle = str(it.mission && (it.mission.ticket || it.mission.id)) + " · " + label;
+    const mTitle = (it.mission && it.mission.id ? str(it.mission.ticket || it.mission.id) : str(it.title || "Coordinator")) + " · " + label;
     return h("article", { class: "card" + (failed ? " failed" : "") },
       head(it, failed ? "err" : "warn", label + (failed ? " · " + (STATION[it.station] || str(it.station)) : ""), age(it.created)),
       h("p", { class: "q" }, str(it.question)),
@@ -8299,8 +8761,8 @@ body.notices-open .nt-close { display: inline-flex; margin-left: auto; }
         const open = isItemOpenForTriage(it);
         if (!ql && !open) continue;
         local.push({
-          label: str(it.mission && (it.mission.ticket || it.mission.id) || it.id) + " · " + (STATION[it.station] || str(it.station)),
-          sub: (it.triage_status === "on_hold" ? "On Hold · " : "") + str(it.mission && it.mission.repo_slug || "inbox"),
+          label: (it.mission && it.mission.id ? str(it.mission.ticket || it.mission.id) : str(it.title || "Coordinator")) + " · " + (STATION[it.station] || str(it.station)),
+          sub: (it.triage_status === "on_hold" ? "On Hold · " : "") + str(it.mission && it.mission.repo_slug || "coordinator"),
           snippet: str(it.question).slice(0, 110),
           run: () => {
             location.hash = "#/inbox";

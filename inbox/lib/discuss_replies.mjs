@@ -6,6 +6,7 @@ import { execFileRunner } from './deliver.mjs';
 import { listItems, appendThreadReply } from './items.mjs';
 import { pipelineHome } from './overview.mjs';
 import { appendMissionThreadReply } from './mission.mjs';
+import { readCoordinatorChat, appendCoordinatorReply } from './coordinator_chat.mjs';
 
 const NOT_SLUGS = new Set(['files', 'escalations', 'proposals', 'epics', 'schedules', 'machines']);
 
@@ -33,6 +34,11 @@ export function isMissionDiscussAck(body, slug, id) {
   const norm = String(body || '').trim().toLowerCase().replace(/[.!]+$/, '');
   const key = `${String(slug || '').trim().toLowerCase()}/${String(id || '').trim().toLowerCase()}`;
   return Boolean(slug && id) && (norm === 'discussing mission ' + key || norm === 'discussing ' + key);
+}
+
+export function isCoordinatorChatAck(body) {
+  const norm = String(body || '').trim().toLowerCase().replace(/[.!]+$/, '');
+  return norm === 'received' || norm === 'working on it' || norm === 'discussing coordinator chat';
 }
 
 async function listDiscussingMissions(home) {
@@ -157,6 +163,22 @@ export async function pollDiscussReplies({
         targets.set('terminal:' + term, { terminal: term, runId: null });
       } else if (runId) {
         targets.set('run:' + runId, { terminal: null, runId });
+      } else if (target.kind === 'coordinator_chat') {
+        const beforeCount = Array.isArray(target.chat.thread) ? target.chat.thread.length : 0;
+        const updated = await appendCoordinatorReply({
+          home: home || undefined,
+          role: 'agent',
+          text: body,
+          message_id: replyId,
+          in_reply_to: parentId,
+        });
+        const seen = seenReplyIdsByKey.get(target.key);
+        if (seen) seen.add(replyId);
+        if (updated && Array.isArray(updated.thread) && updated.thread.length > beforeCount) {
+          target.chat.thread = updated.thread;
+          updatedCoordinatorChat = true;
+          appended++;
+        }
       } else {
         targets.set('all', { terminal: null, runId: null });
       }
@@ -192,8 +214,59 @@ export async function pollDiscussReplies({
         targets.set('terminal:' + term, { terminal: term, runId: null });
       } else if (runId) {
         targets.set('run:' + runId, { terminal: null, runId });
+      } else if (target.kind === 'coordinator_chat') {
+        const beforeCount = Array.isArray(target.chat.thread) ? target.chat.thread.length : 0;
+        const updated = await appendCoordinatorReply({
+          home: home || undefined,
+          role: 'agent',
+          text: body,
+          message_id: replyId,
+          in_reply_to: parentId,
+        });
+        const seen = seenReplyIdsByKey.get(target.key);
+        if (seen) seen.add(replyId);
+        if (updated && Array.isArray(updated.thread) && updated.thread.length > beforeCount) {
+          target.chat.thread = updated.thread;
+          updatedCoordinatorChat = true;
+          appended++;
+        }
       } else {
         targets.set('all', { terminal: null, runId: null });
+      }
+    }
+  }
+
+  const chat = await readCoordinatorChat(home);
+  if (chat.discussing === true) {
+    const chatThread = Array.isArray(chat.thread) ? chat.thread : [];
+    const sentUserMsgs = chatThread.filter(
+      (m) => m && m.role === 'user' && m.status === 'sent' && typeof m.message_id === 'string' && m.message_id.trim(),
+    );
+    if (sentUserMsgs.length) {
+      discussingCount++;
+      const key = 'coordinator_chat';
+      const seen = new Set();
+      for (const m of chatThread) {
+        if (m && typeof m.message_id === 'string' && m.message_id.trim()) seen.add(m.message_id.trim());
+      }
+      seenReplyIdsByKey.set(key, seen);
+      let coordRunId = null;
+      try {
+        const rawCoord = JSON.parse(await readFile(join(home || pipelineHome(), 'coordinator.json'), 'utf8'));
+        if (typeof rawCoord?.run_id === 'string' && rawCoord.run_id.trim()) coordRunId = rawCoord.run_id.trim();
+      } catch { /* no coordinator.json */ }
+      for (const m of sentUserMsgs) {
+        pendingByMsgId.set(m.message_id.trim(), { kind: 'coordinator_chat', chat, key });
+        const term = (typeof m.sender_handle === 'string' && m.sender_handle.trim())
+          ? m.sender_handle.trim()
+          : (typeof senderHandle === 'string' && senderHandle.trim() ? senderHandle.trim() : null);
+        if (term) {
+          targets.set('terminal:' + term, { terminal: term, runId: null });
+        } else if (coordRunId) {
+          targets.set('run:' + coordRunId, { terminal: null, runId: coordRunId });
+        } else {
+          targets.set('all', { terminal: null, runId: null });
+        }
       }
     }
   }
@@ -227,6 +300,7 @@ export async function pollDiscussReplies({
     if (!body) continue;
     if (target.kind === 'item' && isDiscussAck(body, target.item.id)) continue;
     if (target.kind === 'mission' && isMissionDiscussAck(body, target.slug, target.id)) continue;
+    if (target.kind === 'coordinator_chat' && isCoordinatorChatAck(body)) continue;
     const seen = seenReplyIdsByKey.get(target.key);
     if (seen && seen.has(replyId)) continue;
     matches.push({ msg, replyId, parentId, target, body });
@@ -236,6 +310,7 @@ export async function pollDiscussReplies({
 
   const updatedIds = new Set();
   const updatedMissions = new Set();
+  let updatedCoordinatorChat = false;
   let appended = 0;
   for (const { replyId, parentId, target, body } of matches) {
     try {
@@ -252,6 +327,22 @@ export async function pollDiscussReplies({
         if (Array.isArray(updated.thread) && updated.thread.length > beforeCount) {
           item.thread = updated.thread;
           updatedIds.add(item.id);
+          appended++;
+        }
+      } else if (target.kind === 'coordinator_chat') {
+        const beforeCount = Array.isArray(target.chat.thread) ? target.chat.thread.length : 0;
+        const updated = await appendCoordinatorReply({
+          home: home || undefined,
+          role: 'agent',
+          text: body,
+          message_id: replyId,
+          in_reply_to: parentId,
+        });
+        const seen = seenReplyIdsByKey.get(target.key);
+        if (seen) seen.add(replyId);
+        if (updated && Array.isArray(updated.thread) && updated.thread.length > beforeCount) {
+          target.chat.thread = updated.thread;
+          updatedCoordinatorChat = true;
           appended++;
         }
       } else {
@@ -279,6 +370,7 @@ export async function pollDiscussReplies({
 
   const out = { checked: discussingCount, updatedIds: [...updatedIds], appended };
   if (updatedMissions.size > 0) out.updatedMissions = [...updatedMissions];
+  if (updatedCoordinatorChat) out.updatedCoordinatorChat = true;
   return out;
 }
 
@@ -304,7 +396,7 @@ export function createDiscussReplyPoller({
     inFlight = (async () => {
       try {
         const res = await pollDiscussReplies({ home, senderHandle, run, log });
-        if ((res.updatedIds.length > 0 || (res.updatedMissions && res.updatedMissions.length > 0)) && typeof onUpdated === 'function') {
+        if ((res.updatedIds.length > 0 || (res.updatedMissions && res.updatedMissions.length > 0) || res.updatedCoordinatorChat) && typeof onUpdated === 'function') {
           await onUpdated(res.updatedIds, res);
         }
         return res;

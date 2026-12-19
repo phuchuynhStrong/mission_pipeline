@@ -1,0 +1,1617 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Missionless Orchestrator Messaging — Wireframe &amp; Flow</title>
+<style>
+  :root {
+    --canvas: #09090b;
+    --surface: #111113;
+    --raised: #18181b;
+    --recessed: #141417;
+    --border: #27272a;
+    --border-hi: #3f3f46;
+    --text: #fafafa;
+    --text-sec: #a1a1aa;
+    --text-dim: #71717a;
+    --green: #22c55e;
+    --green-dim: rgba(34, 197, 94, 0.14);
+    --amber: #f59e0b;
+    --amber-dim: rgba(245, 158, 11, 0.14);
+    --red: #ef4444;
+    --red-dim: rgba(239, 68, 68, 0.14);
+    --violet: #a78bfa;
+    --violet-dim: rgba(167, 139, 250, 0.14);
+    --violet-line: rgba(167, 139, 250, 0.35);
+    --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    --r: 10px;
+    --r-sm: 7px;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--canvas);
+    color: var(--text);
+    font: 14px/1.5 var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wrap {
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 28px 24px 64px;
+  }
+
+  /* Header */
+  .hero {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding-bottom: 20px;
+    border-bottom: 1px solid var(--border);
+  }
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font: 600 11px/1 var(--mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--violet);
+  }
+  .eyebrow .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: var(--violet);
+  }
+  h1 {
+    margin: 0;
+    font-size: 28px;
+    line-height: 1.2;
+    letter-spacing: -0.025em;
+    font-weight: 700;
+  }
+  .takeaway {
+    margin: 0;
+    padding: 12px 15px;
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--violet);
+    border-radius: var(--r-sm);
+    background: var(--surface);
+    color: var(--text-sec);
+    font-size: 13.5px;
+  }
+  .takeaway strong { color: var(--text); }
+
+  /* Tabs */
+  .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 18px 0 24px;
+  }
+  .tab {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-sec);
+    font: 500 12.5px/1 var(--sans);
+    padding: 8px 14px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: border-color 0.15s, color 0.15s, background 0.15s;
+  }
+  .tab:hover { color: var(--text); border-color: var(--border-hi); }
+  .tab.active {
+    background: var(--text);
+    color: var(--canvas);
+    border-color: var(--text);
+    font-weight: 600;
+  }
+
+  /* Sections */
+  .section {
+    margin-bottom: 36px;
+  }
+  .section[hidden] { display: none; }
+  .sec-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+    flex-wrap: wrap;
+  }
+  .sec-head h2 {
+    margin: 0;
+    font-size: 17px;
+    letter-spacing: -0.015em;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .sec-num {
+    font: 600 11px/1 var(--mono);
+    color: var(--text-dim);
+    border: 1px solid var(--border);
+    padding: 4px 7px;
+    border-radius: 5px;
+    background: var(--surface);
+  }
+  .sec-sub {
+    color: var(--text-dim);
+    font-size: 12.5px;
+    font-family: var(--mono);
+  }
+
+  /* Chips & Pills */
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font: 500 11px/1 var(--sans);
+    padding: 4px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--raised);
+    color: var(--text-sec);
+    white-space: nowrap;
+  }
+  .pill.amber { background: var(--amber-dim); border-color: rgba(245, 158, 11, 0.35); color: var(--amber); }
+  .pill.green { background: var(--green-dim); border-color: rgba(34, 197, 94, 0.35); color: var(--green); }
+  .pill.red { background: var(--red-dim); border-color: rgba(239, 68, 68, 0.35); color: var(--red); }
+  .pill.violet { background: var(--violet-dim); border-color: var(--violet-line); color: var(--violet); }
+  .pill.btn { cursor: pointer; }
+  .pill.btn:hover { border-color: var(--border-hi); color: var(--text); }
+
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    font: 500 10.5px/1 var(--mono);
+    padding: 3px 6px;
+    border-radius: 4px;
+    background: var(--recessed);
+    border: 1px solid var(--border);
+    color: var(--text-sec);
+  }
+  .chip.coord {
+    background: var(--violet-dim);
+    border-color: var(--violet-line);
+    color: var(--violet);
+  }
+  .chip.warn {
+    background: var(--amber-dim);
+    border-color: rgba(245, 158, 11, 0.35);
+    color: var(--amber);
+  }
+
+  /* Legend strip */
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    margin-top: 10px;
+    font-size: 12px;
+    color: var(--text-sec);
+  }
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .swatch {
+    width: 11px;
+    height: 11px;
+    border-radius: 3px;
+  }
+
+  /* Section 1: SVG Architecture Diagram */
+  .diagram-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--r);
+    padding: 16px;
+    overflow-x: auto;
+  }
+  .diagram-card svg {
+    display: block;
+    width: 100%;
+    min-width: 980px;
+    height: auto;
+  }
+
+  /* Callout grid under diagram */
+  .cards-3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 12px;
+  }
+  .mini-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    padding: 12px 14px;
+  }
+  .mini-card h3 {
+    margin: 0 0 5px;
+    font-size: 13px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .mini-card p {
+    margin: 0;
+    font-size: 12px;
+    color: var(--text-sec);
+    line-height: 1.45;
+  }
+  .mini-card code {
+    font: 11px var(--mono);
+    color: var(--text);
+    background: var(--raised);
+    padding: 1px 4px;
+    border-radius: 3px;
+    border: 1px solid var(--border);
+  }
+
+  /* Section 2: Web Inbox Wireframe */
+  .browser {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  }
+  .browser-chrome {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 9px 14px;
+    background: var(--recessed);
+    border-bottom: 1px solid var(--border);
+  }
+  .traffic {
+    display: flex;
+    gap: 6px;
+  }
+  .traffic i {
+    display: block;
+    width: 10px;
+    height: 10px;
+    border-radius: 999px;
+    background: var(--border-hi);
+  }
+  .url-bar {
+    flex: 1;
+    max-width: 440px;
+    font: 11.5px var(--mono);
+    color: var(--text-dim);
+    background: var(--canvas);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 4px 10px;
+  }
+  .chrome-hint {
+    margin-left: auto;
+    font-size: 11.5px;
+    color: var(--text-dim);
+  }
+
+  .web-app {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-height: 540px;
+    background: var(--canvas);
+    overflow: hidden;
+  }
+  .web-topbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .web-topbar .brand {
+    font-size: 15px;
+    font-weight: 700;
+    margin-right: 6px;
+    letter-spacing: -0.02em;
+  }
+  .web-topbar .spacer { flex: 1; }
+  .pulse-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--violet);
+    animation: pulse 1.6s ease-in-out infinite;
+  }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.3; }
+  }
+
+  .web-body {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 168px 280px minmax(0, 1fr);
+    min-height: 486px;
+  }
+  .web-rail {
+    border-right: 1px solid var(--border);
+    padding: 12px 10px;
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .rail-label {
+    font: 600 10px/1 var(--mono);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text-dim);
+    padding: 8px 8px 4px;
+  }
+  .rail-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+    color: var(--text-sec);
+    padding: 6px 8px;
+    border-radius: 6px;
+  }
+  .rail-item.on { background: var(--raised); color: var(--text); font-weight: 500; }
+  .rail-item .cnt { font: 11px var(--mono); color: var(--text-dim); }
+
+  .web-queue {
+    border-right: 1px solid var(--border);
+    background: var(--canvas);
+    display: flex;
+    flex-direction: column;
+  }
+  .pane-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-sec);
+    background: var(--recessed);
+  }
+  .q-list {
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .q-row {
+    width: 100%;
+    text-align: left;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    padding: 10px;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .q-row:hover { border-color: var(--border-hi); }
+  .q-row.sel {
+    background: var(--raised);
+    border-color: var(--violet-line);
+    box-shadow: inset 2px 0 0 var(--violet);
+  }
+  .q-row.sel.mission-sel {
+    border-color: rgba(245, 158, 11, 0.45);
+    box-shadow: inset 2px 0 0 var(--amber);
+  }
+  .q-row-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 5px;
+    flex-wrap: wrap;
+  }
+  .q-row-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .q-row-time {
+    margin-left: auto;
+    font: 10.5px var(--mono);
+    color: var(--text-dim);
+  }
+  .q-row-q {
+    font-size: 12px;
+    color: var(--text-sec);
+    line-height: 1.4;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .q-row-foot {
+    display: flex;
+    gap: 5px;
+    margin-top: 7px;
+    align-items: center;
+  }
+
+  .web-work {
+    display: flex;
+    flex-direction: column;
+    background: var(--canvas);
+    min-width: 0;
+  }
+  .work-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    flex-wrap: wrap;
+  }
+  .work-title {
+    font-size: 13.5px;
+    font-weight: 600;
+  }
+  .callout-note {
+    font: 10.5px var(--mono);
+    color: var(--violet);
+    border: 1px dashed var(--violet-line);
+    background: var(--violet-dim);
+    padding: 2px 7px;
+    border-radius: 4px;
+  }
+  .work-pane {
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    max-width: 560px;
+  }
+  .work-q {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--text);
+  }
+  .opt-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+  }
+  .opt {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-sec);
+    font: 500 12px var(--sans);
+    padding: 7px 12px;
+    border-radius: var(--r-sm);
+    cursor: pointer;
+  }
+  .opt:hover { border-color: var(--border-hi); color: var(--text); }
+  .opt.on {
+    border-color: var(--violet-line);
+    background: var(--violet-dim);
+    color: var(--text);
+  }
+  .wire-ta {
+    width: 100%;
+    min-height: 76px;
+    resize: vertical;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    color: var(--text);
+    font: 12.5px/1.45 var(--sans);
+    padding: 9px 11px;
+  }
+  .wire-ta:focus { outline: none; border-color: var(--violet-line); }
+  .btn-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .wbtn {
+    border: 1px solid var(--border);
+    background: var(--raised);
+    color: var(--text);
+    font: 500 12px var(--sans);
+    padding: 7px 12px;
+    border-radius: var(--r-sm);
+    cursor: pointer;
+  }
+  .wbtn:hover { border-color: var(--border-hi); }
+  .wbtn.pri {
+    background: var(--text);
+    color: var(--canvas);
+    border-color: var(--text);
+    font-weight: 600;
+  }
+  .wbtn.sm { padding: 4px 9px; font-size: 11px; }
+  .wbtn.ghost { background: transparent; color: var(--text-sec); }
+
+  /* Slide-over Drawers inside Web wireframe */
+  .drawer {
+    position: absolute;
+    top: 47px;
+    right: 0;
+    bottom: 0;
+    width: min(370px, 92%);
+    background: var(--surface);
+    border-left: 1px solid var(--border-hi);
+    box-shadow: -16px 0 40px rgba(0, 0, 0, 0.5);
+    display: flex;
+    flex-direction: column;
+    z-index: 5;
+    transition: transform 0.2s ease, opacity 0.2s ease;
+  }
+  .drawer[hidden] { display: none; }
+  .drawer-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 11px 13px;
+    border-bottom: 1px solid var(--border);
+    background: var(--recessed);
+  }
+  .drawer-head .title {
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  .drawer-head select {
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    font: 11px var(--sans);
+    padding: 3px 6px;
+  }
+  .drawer-head .close {
+    margin-left: auto;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-sec);
+    border-radius: 5px;
+    padding: 2px 7px;
+    cursor: pointer;
+    font-size: 13px;
+  }
+  .drawer-head .close:hover { background: var(--raised); color: var(--text); }
+  .drawer-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .bubble {
+    padding: 8px 10px;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--border);
+    background: var(--raised);
+    font-size: 12px;
+    line-height: 1.45;
+  }
+  .bubble.user {
+    background: var(--violet-dim);
+    border-color: var(--violet-line);
+    margin-left: 26px;
+  }
+  .bubble.agent { margin-right: 26px; }
+  .bubble-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 3px;
+    font: 10.5px var(--sans);
+    color: var(--text-dim);
+  }
+  .bubble-meta strong { color: var(--text-sec); font-weight: 600; }
+  .thinking {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 4px;
+    font-size: 11.5px;
+    color: var(--text-sec);
+  }
+  .spinner {
+    width: 12px;
+    height: 12px;
+    border: 2px solid var(--border-hi);
+    border-top-color: var(--violet);
+    border-radius: 999px;
+    animation: spin 0.9s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .drawer-compose {
+    border-top: 1px solid var(--border);
+    padding: 10px 12px;
+    background: var(--recessed);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .drawer-compose textarea {
+    width: 100%;
+    min-height: 54px;
+    resize: none;
+    background: var(--canvas);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--text);
+    font: 12px/1.4 var(--sans);
+    padding: 7px 9px;
+  }
+  .drawer-compose textarea:focus { outline: none; border-color: var(--violet-line); }
+  .compose-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 10.5px;
+    color: var(--text-dim);
+    font-family: var(--mono);
+  }
+
+  .notice-card {
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--amber);
+    border-radius: var(--r-sm);
+    background: var(--raised);
+    padding: 9px 10px;
+    font-size: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .notice-card.err { border-left-color: var(--red); }
+  .notice-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .notice-top .clear-btn {
+    margin-left: auto;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-sec);
+    font: 10.5px var(--sans);
+    padding: 2px 7px;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .notice-top .clear-btn:hover { color: var(--text); border-color: var(--border-hi); }
+
+  /* Section 3: Mobile Wireframes */
+  .phones {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 20px;
+    align-items: start;
+  }
+  .phone-col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+  }
+  .phone-label {
+    font: 600 12px var(--mono);
+    color: var(--text-sec);
+    text-align: center;
+  }
+  .phone-label span {
+    display: block;
+    font: 400 11px var(--sans);
+    color: var(--text-dim);
+    margin-top: 2px;
+  }
+  .phone {
+    width: 100%;
+    max-width: 318px;
+    height: 600px;
+    border-radius: 36px;
+    border: 2px solid var(--border-hi);
+    background: #0c0c0e;
+    padding: 10px;
+    box-shadow: 0 24px 50px rgba(0, 0, 0, 0.55);
+    display: flex;
+    flex-direction: column;
+  }
+  .phone-screen {
+    flex: 1;
+    border-radius: 26px;
+    background: var(--canvas);
+    border: 1px solid var(--border);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .notch-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 9px 18px 6px;
+    font: 600 11px/1 var(--sans);
+    color: var(--text-sec);
+  }
+  .island {
+    width: 72px;
+    height: 18px;
+    border-radius: 999px;
+    background: #000;
+    border: 1px solid #1f1f23;
+  }
+
+  /* Phone 1: Lock screen push */
+  .lock-bg {
+    flex: 1;
+    background: radial-gradient(circle at 50% 0%, rgba(167, 139, 250, 0.16), transparent 55%), var(--canvas);
+    display: flex;
+    flex-direction: column;
+    padding: 14px 12px;
+    gap: 10px;
+  }
+  .lock-clock {
+    text-align: center;
+    margin: 14px 0 10px;
+  }
+  .lock-date { font-size: 11.5px; color: var(--text-sec); }
+  .lock-time { font-size: 46px; font-weight: 600; letter-spacing: -0.04em; line-height: 1.05; }
+  .push-card {
+    background: rgba(24, 24, 27, 0.92);
+    border: 1px solid var(--border-hi);
+    border-radius: 14px;
+    padding: 10px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .push-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 10.5px;
+    color: var(--text-dim);
+  }
+  .push-icon {
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font: 700 9px var(--mono);
+    background: var(--violet-dim);
+    color: var(--violet);
+    border: 1px solid var(--violet-line);
+  }
+  .push-icon.amber { background: var(--amber-dim); color: var(--amber); border-color: rgba(245,158,11,.35); }
+  .push-title { font-size: 12px; font-weight: 600; color: var(--text); }
+  .push-body { font-size: 11.5px; color: var(--text-sec); line-height: 1.35; }
+  .push-route {
+    margin-top: 3px;
+    font: 10px var(--mono);
+    color: var(--violet);
+  }
+
+  /* Phone 2 & 3: App screens */
+  .m-appbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .m-appbar .title { font-size: 15px; font-weight: 600; }
+  .m-appbar .actions {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .icon-btn {
+    position: relative;
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: var(--raised);
+    color: var(--text);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+  }
+  .icon-btn .badge-dot {
+    position: absolute;
+    top: -2px;
+    right: -2px;
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--amber);
+    border: 1.5px solid var(--surface);
+  }
+  .m-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .m-sec-lbl {
+    font: 600 10px/1 var(--mono);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text-dim);
+    padding: 2px 2px 0;
+  }
+  .m-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .m-meta {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 10.5px;
+    color: var(--text-sec);
+    flex-wrap: wrap;
+  }
+  .sdot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: var(--amber);
+    display: inline-block;
+  }
+  .sdot.violet { background: var(--violet); }
+  .sdot.green { background: var(--green); }
+  .m-q { font-size: 12px; color: var(--text); line-height: 1.4; }
+  .m-chips { display: flex; gap: 5px; flex-wrap: wrap; }
+  .m-nav {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+    padding: 7px 4px 10px;
+    font-size: 9.5px;
+    color: var(--text-dim);
+    text-align: center;
+  }
+  .m-nav .on { color: var(--text); font-weight: 600; }
+
+  .m-chat-compose {
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+    padding: 8px;
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+  .m-chat-compose input {
+    flex: 1;
+    min-width: 0;
+    background: var(--raised);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 7px 9px;
+    color: var(--text);
+    font: 11.5px var(--sans);
+  }
+  .m-chat-compose input:focus { outline: none; border-color: var(--violet-line); }
+
+  /* Responsive */
+  @media (max-width: 1080px) {
+    .phones { grid-template-columns: 1fr; }
+    .cards-3 { grid-template-columns: 1fr; }
+    .web-body { grid-template-columns: 220px minmax(0, 1fr); }
+    .web-rail { display: none; }
+  }
+  @media (max-width: 680px) {
+    .web-body { grid-template-columns: 1fr; }
+    .web-queue { border-right: 0; border-bottom: 1px solid var(--border); }
+    .drawer { width: 100%; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="hero">
+    <div class="eyebrow"><span class="dot"></span> Factory Mission Pipeline · Wireframe &amp; Architecture</div>
+    <h1>Missionless Orchestrator Messaging</h1>
+    <p class="takeaway">
+      <strong>One sentence:</strong> Messages from the coordinator without a mission now reach you through
+      <strong>three synced channels</strong> — replyable <code>coordinator</code> inbox escalations, push-enabled
+      <code>notices.jsonl</code> alerts, and a persistent two-way <strong>Coordinator Chat</strong> across Web &amp; Mobile.
+    </p>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="Wireframe views">
+    <button class="tab active" type="button" data-view="all">All Views</button>
+    <button class="tab" type="button" data-view="flow">1. Architecture Flow</button>
+    <button class="tab" type="button" data-view="web">2. Web Inbox (Interactive)</button>
+    <button class="tab" type="button" data-view="mobile">3. Mobile App (Interactive)</button>
+  </nav>
+
+  <!-- SECTION 1: ARCHITECTURE FLOW -->
+  <section class="section" id="sec-flow" data-section="flow">
+    <div class="sec-head">
+      <h2><span class="sec-num">01</span> End-to-End Message Flow</h2>
+      <span class="sec-sub">CLI &rarr; Local Store &rarr; Bridge &rarr; Fleet Hub / FCM &rarr; Web &amp; Mobile</span>
+    </div>
+
+    <div class="diagram-card">
+      <svg viewBox="0 0 1120 380" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Missionless orchestrator messaging architecture flow">
+        <defs>
+          <marker id="arr-v" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#a78bfa"/>
+          </marker>
+          <marker id="arr-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b"/>
+          </marker>
+          <marker id="arr-g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#22c55e"/>
+          </marker>
+          <marker id="arr-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#71717a"/>
+          </marker>
+        </defs>
+
+        <!-- Column Headers -->
+        <text x="95" y="24" text-anchor="middle" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="600">COORDINATOR CLI</text>
+        <text x="320" y="24" text-anchor="middle" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="600">~/.claude/pipeline</text>
+        <text x="545" y="24" text-anchor="middle" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="600">MAC BRIDGE</text>
+        <text x="765" y="24" text-anchor="middle" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="600">FLEET HUB + FCM</text>
+        <text x="995" y="24" text-anchor="middle" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="600">CLIENTS</text>
+
+        <!-- Col 1: CLI -->
+        <rect x="16" y="48" width="160" height="68" rx="8" fill="#18181b" stroke="#f59e0b" stroke-opacity="0.6"/>
+        <text x="28" y="72" fill="#f59e0b" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="700">ESCALATION</text>
+        <text x="28" y="90" fill="#fafafa" font-family="ui-monospace, Menlo, monospace" font-size="11">state.py escalate</text>
+        <text x="28" y="105" fill="#a1a1aa" font-family="ui-monospace, Menlo, monospace" font-size="10">--general --title</text>
+
+        <rect x="16" y="140" width="160" height="68" rx="8" fill="#18181b" stroke="#a78bfa" stroke-opacity="0.7"/>
+        <text x="28" y="164" fill="#a78bfa" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="700">CHAT (2-WAY)</text>
+        <text x="28" y="182" fill="#fafafa" font-family="ui-monospace, Menlo, monospace" font-size="11">state.py chat</text>
+        <text x="28" y="197" fill="#a1a1aa" font-family="ui-monospace, Menlo, monospace" font-size="10">post | reply | show</text>
+
+        <rect x="16" y="232" width="160" height="68" rx="8" fill="#18181b" stroke="#22c55e" stroke-opacity="0.6"/>
+        <text x="28" y="256" fill="#22c55e" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="700">NOTICE (1-WAY)</text>
+        <text x="28" y="274" fill="#fafafa" font-family="ui-monospace, Menlo, monospace" font-size="11">state.py notice add</text>
+        <text x="28" y="289" fill="#a1a1aa" font-family="ui-monospace, Menlo, monospace" font-size="10">--kind --line</text>
+
+        <!-- Col 2: Files -->
+        <rect x="236" y="48" width="168" height="68" rx="8" fill="#111113" stroke="#27272a"/>
+        <text x="248" y="72" fill="#fafafa" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="600">escalations/*.json</text>
+        <text x="248" y="90" fill="#f59e0b" font-family="ui-monospace, Menlo, monospace" font-size="10">mission: null</text>
+        <text x="248" y="105" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="10">station: "coordinator"</text>
+
+        <rect x="236" y="140" width="168" height="68" rx="8" fill="#111113" stroke="#a78bfa" stroke-opacity="0.45"/>
+        <text x="248" y="164" fill="#fafafa" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="600">coordinator-chat.json</text>
+        <text x="248" y="182" fill="#a78bfa" font-family="ui-monospace, Menlo, monospace" font-size="10">discussing: true|false</text>
+        <text x="248" y="197" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="10">thread[] (cap 200)</text>
+
+        <rect x="236" y="232" width="168" height="68" rx="8" fill="#111113" stroke="#27272a"/>
+        <text x="248" y="256" fill="#fafafa" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="600">notices.jsonl</text>
+        <text x="248" y="274" fill="#22c55e" font-family="ui-monospace, Menlo, monospace" font-size="10">append-only + clear</text>
+        <text x="248" y="289" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="10">reads coordinator.json</text>
+
+        <!-- Col 3: Mac Bridge -->
+        <rect x="462" y="48" width="166" height="252" rx="10" fill="#111113" stroke="#3f3f46"/>
+        <text x="545" y="74" text-anchor="middle" fill="#fafafa" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="700">bridge.mjs</text>
+        <line x1="476" y1="86" x2="614" y2="86" stroke="#27272a"/>
+
+        <rect x="476" y="100" width="138" height="48" rx="6" fill="#18181b" stroke="#27272a"/>
+        <text x="545" y="121" text-anchor="middle" fill="#fafafa" font-family="ui-monospace, Menlo, monospace" font-size="10.5">syncDelta()</text>
+        <text x="545" y="137" text-anchor="middle" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="9.5">TOP_LEVEL_SYNC_FILES</text>
+
+        <rect x="476" y="160" width="138" height="54" rx="6" fill="#18181b" stroke="#a78bfa" stroke-opacity="0.45"/>
+        <text x="545" y="182" text-anchor="middle" fill="#a78bfa" font-family="ui-monospace, Menlo, monospace" font-size="10.5">discuss_replies.mjs</text>
+        <text x="545" y="198" text-anchor="middle" fill="#a1a1aa" font-family="ui-monospace, Menlo, monospace" font-size="9.5">polls Orca, skips acks</text>
+
+        <rect x="476" y="226" width="138" height="58" rx="6" fill="#18181b" stroke="#27272a"/>
+        <text x="545" y="248" text-anchor="middle" fill="#fafafa" font-family="ui-monospace, Menlo, monospace" font-size="10.5">Command Executor</text>
+        <text x="545" y="263" text-anchor="middle" fill="#a1a1aa" font-family="ui-monospace, Menlo, monospace" font-size="9.5">answer_escalation</text>
+        <text x="545" y="276" text-anchor="middle" fill="#a78bfa" font-family="ui-monospace, Menlo, monospace" font-size="9.5">message_coordinator</text>
+
+        <!-- Col 4: Fleet Hub + FCM -->
+        <rect x="684" y="48" width="164" height="122" rx="10" fill="#111113" stroke="#3f3f46"/>
+        <text x="766" y="74" text-anchor="middle" fill="#fafafa" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="700">hub.mjs / server.mjs</text>
+        <line x1="698" y1="86" x2="834" y2="86" stroke="#27272a"/>
+        <text x="698" y="108" fill="#a1a1aa" font-family="ui-monospace, Menlo, monospace" font-size="10">hubOverview()</text>
+        <text x="698" y="125" fill="#a1a1aa" font-family="ui-monospace, Menlo, monospace" font-size="10">GET /api/state</text>
+        <text x="698" y="142" fill="#a78bfa" font-family="ui-monospace, Menlo, monospace" font-size="10">GET/POST /api/</text>
+        <text x="698" y="156" fill="#a78bfa" font-family="ui-monospace, Menlo, monospace" font-size="10">  coordinator/chat</text>
+
+        <rect x="684" y="188" width="164" height="112" rx="10" fill="#111113" stroke="#22c55e" stroke-opacity="0.5"/>
+        <text x="766" y="213" text-anchor="middle" fill="#22c55e" font-family="ui-monospace, Menlo, monospace" font-size="11.5" font-weight="700">push.mjs (FCM v1)</text>
+        <line x1="698" y1="224" x2="834" y2="224" stroke="#27272a"/>
+        <text x="698" y="244" fill="#fafafa" font-family="ui-monospace, Menlo, monospace" font-size="10">prefs.escalations</text>
+        <text x="698" y="261" fill="#fafafa" font-family="ui-monospace, Menlo, monospace" font-size="10">prefs.coordinator_chat</text>
+        <text x="698" y="278" fill="#fafafa" font-family="ui-monospace, Menlo, monospace" font-size="10">prefs.notices</text>
+        <text x="698" y="292" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="9">dedup: push-state.json</text>
+
+        <!-- Col 5: Clients -->
+        <rect x="906" y="48" width="198" height="112" rx="10" fill="#18181b" stroke="#3f3f46"/>
+        <text x="920" y="73" fill="#fafafa" font-family="system-ui, sans-serif" font-size="13" font-weight="700">Web Inbox</text>
+        <text x="1088" y="73" text-anchor="end" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="10">index.html</text>
+        <text x="920" y="96" fill="#f59e0b" font-family="ui-monospace, Menlo, monospace" font-size="10">• Coordinator queue row</text>
+        <text x="920" y="114" fill="#a78bfa" font-family="ui-monospace, Menlo, monospace" font-size="10">• #chat-drawer + #c-chat</text>
+        <text x="920" y="132" fill="#22c55e" font-family="ui-monospace, Menlo, monospace" font-size="10">• Notices drawer + alert</text>
+        <text x="920" y="149" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="9.5">live via SSE /api/events</text>
+
+        <rect x="906" y="188" width="198" height="112" rx="10" fill="#18181b" stroke="#3f3f46"/>
+        <text x="920" y="213" fill="#fafafa" font-family="system-ui, sans-serif" font-size="13" font-weight="700">Mobile App</text>
+        <text x="1088" y="213" text-anchor="end" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="10">Flutter</text>
+        <text x="920" y="236" fill="#f59e0b" font-family="ui-monospace, Menlo, monospace" font-size="10">• Missionless triage card</text>
+        <text x="920" y="254" fill="#a78bfa" font-family="ui-monospace, Menlo, monospace" font-size="10">• CoordinatorChatScreen</text>
+        <text x="920" y="272" fill="#22c55e" font-family="ui-monospace, Menlo, monospace" font-size="10">• FCM deep-link router</text>
+        <text x="920" y="289" fill="#71717a" font-family="ui-monospace, Menlo, monospace" font-size="9.5">notice / coordinator_chat</text>
+
+        <!-- Forward Arrows -->
+        <line x1="176" y1="82" x2="230" y2="82" stroke="#f59e0b" stroke-width="1.8" marker-end="url(#arr-a)"/>
+        <line x1="176" y1="174" x2="230" y2="174" stroke="#a78bfa" stroke-width="1.8" marker-end="url(#arr-v)"/>
+        <line x1="176" y1="266" x2="230" y2="266" stroke="#22c55e" stroke-width="1.8" marker-end="url(#arr-g)"/>
+
+        <line x1="404" y1="82" x2="458" y2="118" stroke="#f59e0b" stroke-width="1.8" marker-end="url(#arr-a)"/>
+        <line x1="404" y1="174" x2="458" y2="174" stroke="#a78bfa" stroke-width="1.8" marker-end="url(#arr-v)"/>
+        <line x1="404" y1="266" x2="458" y2="132" stroke="#22c55e" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arr-g)"/>
+
+        <line x1="628" y1="118" x2="679" y2="108" stroke="#a1a1aa" stroke-width="1.8" marker-end="url(#arr-m)"/>
+        <line x1="766" y1="170" x2="766" y2="184" stroke="#22c55e" stroke-width="1.6" marker-end="url(#arr-g)"/>
+        <line x1="848" y1="104" x2="901" y2="104" stroke="#a78bfa" stroke-width="1.8" marker-end="url(#arr-v)"/>
+        <line x1="848" y1="244" x2="901" y2="244" stroke="#22c55e" stroke-width="1.8" marker-end="url(#arr-g)"/>
+        <path d="M 848 134 C 878 134, 876 210, 901 210" fill="none" stroke="#a1a1aa" stroke-width="1.4" marker-end="url(#arr-m)"/>
+
+        <!-- Return Path: User Reply -->
+        <path d="M 1005 300 L 1005 344 L 96 344 L 96 212" fill="none" stroke="#a78bfa" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arr-v)"/>
+        <rect x="330" y="330" width="470" height="26" rx="13" fill="#18181b" stroke="#a78bfa" stroke-opacity="0.5"/>
+        <text x="565" y="347" text-anchor="middle" fill="#a78bfa" font-family="ui-monospace, Menlo, monospace" font-size="10.5">
+          Return path: POST /api/coordinator/chat or /answer &rarr; orca orchestration send --to run:&lt;shared&gt;
+        </text>
+      </svg>
+    </div>
+
+    <div class="legend">
+      <span class="legend-item"><span class="swatch" style="background: var(--amber)"></span>Missionless escalation (<code>station: "coordinator"</code>)</span>
+      <span class="legend-item"><span class="swatch" style="background: var(--violet)"></span>Persistent Coordinator Chat (two-way)</span>
+      <span class="legend-item"><span class="swatch" style="background: var(--green)"></span>Notices (one-way + FCM push)</span>
+    </div>
+
+    <div class="cards-3">
+      <div class="mini-card">
+        <h3><span class="sdot"></span>When to escalate (<code>--general</code>)</h3>
+        <p>Coordinator needs a <strong>decision or answer</strong> without a mission (missing repo, intake ambiguity, binding stop). Reads <code>run_id</code> from <code>coordinator.json</code>; dedups identical open questions only.</p>
+      </div>
+      <div class="mini-card">
+        <h3><span class="sdot violet"></span>When to use Coordinator Chat</h3>
+        <p>Two-way conversational channel with no mission. User initiates from Web or Mobile; coordinator replies via <code>state.py chat reply</code> or <code>orca orchestration reply</code> (polled automatically).</p>
+      </div>
+      <div class="mini-card">
+        <h3><span class="sdot green"></span>When notices push</h3>
+        <p>Every open entry in <code>notices.jsonl</code> now fires an FCM push when <code>prefs.notices</code> is enabled (default <code>true</code>), deduped durably in <code>push-state.json</code>. Tapping opens Inbox.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 2: WEB INBOX WIREFRAME -->
+  <section class="section" id="sec-web" data-section="web">
+    <div class="sec-head">
+      <h2><span class="sec-num">02</span> Web Inbox Wireframe</h2>
+      <span class="sec-sub">Click queue rows, "2 notices", or "Chat ●" · Send a mock message in the drawer</span>
+    </div>
+
+    <div class="browser">
+      <div class="browser-chrome">
+        <div class="traffic"><i></i><i></i><i></i></div>
+        <div class="url-bar">https://hub.example/#/inbox</div>
+        <span class="chrome-hint">Interactive wireframe &middot; inbox/public/index.html</span>
+      </div>
+
+      <div class="web-app">
+        <!-- Topbar -->
+        <div class="web-topbar">
+          <span class="brand">Inbox</span>
+          <span class="pill amber">2 waiting for you</span>
+          <span class="pill">1 mission moving</span>
+          <span class="pill green">3 agents live</span>
+          <button type="button" class="pill btn" id="web-notices-btn">2 notices</button>
+          <button type="button" class="pill violet btn" id="web-chat-btn"><span class="pulse-dot"></span> Chat &middot; 3</button>
+          <span class="spacer"></span>
+          <span class="chip">Compact</span>
+          <span class="chip">Rail</span>
+          <span class="chip">Focus</span>
+        </div>
+
+        <div class="web-body">
+          <!-- Left Rail -->
+          <aside class="web-rail">
+            <div class="rail-label">Triage</div>
+            <div class="rail-item on">Active <span class="cnt">2</span></div>
+            <div class="rail-item">On Hold <span class="cnt">0</span></div>
+            <div class="rail-item">Closed <span class="cnt">14</span></div>
+            <div class="rail-label">Station</div>
+            <div class="rail-item">Coordinator <span class="cnt">1</span></div>
+            <div class="rail-item">Review <span class="cnt">1</span></div>
+            <div class="rail-item">Validate <span class="cnt">0</span></div>
+            <div class="rail-label">Repos</div>
+            <div class="rail-item">JMS.FIELD.VNEXT <span class="cnt">1</span></div>
+          </aside>
+
+          <!-- Queue -->
+          <div class="web-queue">
+            <div class="pane-head">
+              <span>Queue</span>
+              <span class="chip">2</span>
+            </div>
+            <div class="q-list">
+              <button type="button" class="q-row sel" id="q-coord" data-item="coord">
+                <div class="q-row-top">
+                  <span class="sdot violet"></span>
+                  <span class="q-row-title">Missing repo</span>
+                  <span class="chip coord">Coordinator</span>
+                  <span class="q-row-time">2m</span>
+                </div>
+                <div class="q-row-q">Which repo should WBS-901 run in? I could not match a default prefix.</div>
+                <div class="q-row-foot">
+                  <span class="chip">mission: null</span>
+                  <span class="chip">MacBook Pro</span>
+                </div>
+              </button>
+
+              <button type="button" class="q-row" id="q-mission" data-item="mission">
+                <div class="q-row-top">
+                  <span class="sdot"></span>
+                  <span class="q-row-title">WBS-412</span>
+                  <span class="chip warn">Review</span>
+                  <span class="q-row-time">11m</span>
+                </div>
+                <div class="q-row-q">Two non-blocking findings on sync retry backoff. Fix now or merge as-is?</div>
+                <div class="q-row-foot">
+                  <span class="chip">JMS.FIELD.VNEXT</span>
+                  <span class="chip">3/4</span>
+                </div>
+              </button>
+            </div>
+          </div>
+
+          <!-- Active Workspace -->
+          <div class="web-work" id="web-work">
+            <div class="work-bar">
+              <span class="work-title" id="work-title">Coordinator &middot; Missing repo</span>
+              <span class="chip coord" id="work-chip">Coordinator</span>
+              <span class="callout-note" id="work-note">No "Mission &rarr;" link (missionless)</span>
+            </div>
+            <div class="work-pane">
+              <p class="work-q" id="work-q">Which repo should WBS-901 run in? I could not match a default prefix.</p>
+              <div class="opt-grid" id="work-opts">
+                <button type="button" class="opt on">JMS.FIELD.VNEXT</button>
+                <button type="button" class="opt">JMSNEXT</button>
+                <button type="button" class="opt">mission_pipeline</button>
+              </div>
+              <textarea class="wire-ta" id="work-ta" placeholder="Ask a follow-up question to discuss, or pick/write your final decision…"></textarea>
+              <div class="btn-row">
+                <button type="button" class="wbtn">Ask / Discuss</button>
+                <button type="button" class="wbtn pri" id="work-finalize">Finalize decision</button>
+                <span class="sec-sub" id="work-hint" style="margin-left:auto">POST /api/items/:id/answer</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Coordinator Chat Drawer -->
+        <aside class="drawer" id="web-chat-drawer" aria-label="Coordinator chat drawer">
+          <div class="drawer-head">
+            <span class="pulse-dot"></span>
+            <span class="title">Coordinator chat</span>
+            <select aria-label="Target machine">
+              <option>MacBook Pro</option>
+              <option>Mac Studio (offline)</option>
+            </select>
+            <button type="button" class="close" data-close="web-chat-drawer" title="Close">✕</button>
+          </div>
+          <div class="drawer-body" id="web-chat-list">
+            <div class="bubble agent">
+              <div class="bubble-meta"><strong>Coordinator</strong><span>MacBook Pro</span><span>12m</span></div>
+              Binding complete. Two workers exited cleanly; no active missions waiting.
+            </div>
+            <div class="bubble user">
+              <div class="bubble-meta"><strong>You</strong><span>5m</span></div>
+              Did WBS-880 land before the watchdog paused?
+            </div>
+            <div class="bubble agent">
+              <div class="bubble-meta"><strong>Coordinator</strong><span>4m</span></div>
+              Yes — merged to <code>main</code> (<code>a4f91c2</code>). Watchdog is paused only because the CLI exited 1 after restart.
+            </div>
+            <div class="thinking" id="web-thinking">
+              <span class="spinner"></span>
+              <span>Waiting for coordinator reply&hellip;</span>
+            </div>
+          </div>
+          <div class="drawer-compose">
+            <textarea id="web-chat-input" placeholder="Message the coordinator (no mission)… (⌘/Ctrl+Enter)"></textarea>
+            <div class="compose-foot">
+              <span>POST /api/coordinator/chat</span>
+              <button type="button" class="wbtn pri sm" id="web-chat-send">Send</button>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Notices Drawer -->
+        <aside class="drawer" id="web-notices-drawer" hidden aria-label="Notices drawer">
+          <div class="drawer-head">
+            <span class="title">Notices</span>
+            <span class="pill green" style="font-size:10px">FCM push on</span>
+            <button type="button" class="close" data-close="web-notices-drawer" title="Close">✕</button>
+          </div>
+          <div class="drawer-body" id="web-notices-list">
+            <div class="notice-card">
+              <div class="notice-top">
+                <span class="chip warn">warning</span>
+                <span class="sec-sub">6m</span>
+                <button type="button" class="clear-btn">Clear</button>
+              </div>
+              <div>Coordinator mailbox has 1 unread ask older than 5 min.</div>
+            </div>
+            <div class="notice-card err">
+              <div class="notice-top">
+                <span class="chip" style="color:var(--red);border-color:rgba(239,68,68,.35);background:var(--red-dim)">error</span>
+                <span class="sec-sub">18m</span>
+                <button type="button" class="clear-btn">Clear</button>
+              </div>
+              <div>Watchdog paused after 3 coordinator restart failures on Mac Studio.</div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 3: MOBILE APP WIREFRAMES -->
+  <section class="section" id="sec-mobile" data-section="mobile">
+    <div class="sec-head">
+      <h2><span class="sec-num">03</span> Mobile App Wireframes</h2>
+      <span class="sec-sub">FCM Lock Screen &rarr; InboxScreen &rarr; CoordinatorChatScreen</span>
+    </div>
+
+    <div class="phones">
+      <!-- Phone 1: Push Notifications -->
+      <div class="phone-col">
+        <div class="phone-label">A. Push Notifications<span>FCM HTTP v1 &middot; deep-link routes</span></div>
+        <div class="phone">
+          <div class="phone-screen">
+            <div class="notch-bar"><span>18:14</span><div class="island"></div><span>5G</span></div>
+            <div class="lock-bg">
+              <div class="lock-clock">
+                <div class="lock-date">Saturday, Dec 19</div>
+                <div class="lock-time">18:14</div>
+              </div>
+
+              <div class="push-card">
+                <div class="push-head">
+                  <span class="push-icon amber">!</span>
+                  <span>FLEET HUB</span>
+                  <span style="margin-left:auto">2m ago</span>
+                </div>
+                <div class="push-title">Coordinator &middot; Missing repo (MacBook Pro)</div>
+                <div class="push-body">Which repo should WBS-901 run in?</div>
+                <div class="push-route">kind: "escalation" &rarr; Inbox tab</div>
+              </div>
+
+              <div class="push-card">
+                <div class="push-head">
+                  <span class="push-icon">C</span>
+                  <span>FLEET HUB</span>
+                  <span style="margin-left:auto">4m ago</span>
+                </div>
+                <div class="push-title">Coordinator (MacBook Pro)</div>
+                <div class="push-body">Yes — WBS-880 merged to main (a4f91c2).</div>
+                <div class="push-route">kind: "coordinator_chat" &rarr; Chat screen</div>
+              </div>
+
+              <div class="push-card">
+                <div class="push-head">
+                  <span class="push-icon amber">N</span>
+                  <span>FLEET HUB</span>
+                  <span style="margin-left:auto">6m ago</span>
+                </div>
+                <div class="push-title">Notice &middot; warning (MacBook Pro)</div>
+                <div class="push-body">Coordinator mailbox has 1 unread ask older than 5 min.</div>
+                <div class="push-route">kind: "notice" &rarr; Inbox tab</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Phone 2: InboxScreen -->
+      <div class="phone-col">
+        <div class="phone-label">B. InboxScreen<span>Missionless card + chat icon dot</span></div>
+        <div class="phone">
+          <div class="phone-screen">
+            <div class="notch-bar"><span>18:14</span><div class="island"></div><span>5G</span></div>
+            <div class="m-appbar">
+              <span class="title">Inbox</span>
+              <div class="actions">
+                <span class="icon-btn" title="Coordinator Chat">&#128172;<span class="badge-dot"></span></span>
+                <span class="chip">Open (2)</span>
+              </div>
+            </div>
+            <div class="m-body">
+              <div class="m-sec-lbl">Needs Attention</div>
+
+              <div class="m-card" style="border-color: var(--violet-line);">
+                <div class="m-meta">
+                  <span class="sdot violet"></span>
+                  <span>coordinator</span>
+                  <span>&middot;</span>
+                  <strong style="color:var(--text)">Missing repo</strong>
+                  <span>&middot;</span>
+                  <span>MacBook Pro</span>
+                </div>
+                <div class="m-q">Which repo should WBS-901 run in? I could not match a default prefix.</div>
+                <div class="m-chips">
+                  <span class="pill violet" style="font-size:10px;padding:4px 8px">JMS.FIELD.VNEXT</span>
+                  <span class="pill" style="font-size:10px;padding:4px 8px">Options</span>
+                </div>
+              </div>
+
+              <div class="m-card">
+                <div class="m-meta">
+                  <span class="sdot"></span>
+                  <span>review</span>
+                  <span>&middot;</span>
+                  <span style="font-family:var(--mono)">WBS-412</span>
+                  <span>&middot;</span>
+                  <span>MacBook Pro</span>
+                </div>
+                <div class="m-q">Two non-blocking findings on retry backoff.</div>
+                <div class="m-chips">
+                  <span class="pill amber" style="font-size:10px;padding:4px 8px">Fix all</span>
+                  <span class="pill" style="font-size:10px;padding:4px 8px">Options</span>
+                </div>
+              </div>
+
+              <div class="m-sec-lbl" style="margin-top:6px">Notices (2)</div>
+              <div class="m-card" style="border-left: 3px solid var(--amber);">
+                <div class="m-meta"><span class="chip warn">warning</span><span style="margin-left:auto">6m</span></div>
+                <div class="m-q" style="font-size:11.5px;color:var(--text-sec)">Coordinator mailbox has 1 unread ask older than 5 min.</div>
+              </div>
+              <div class="m-card" style="border-left: 3px solid var(--red);">
+                <div class="m-meta"><span class="chip" style="color:var(--red)">error</span><span style="margin-left:auto">18m</span></div>
+                <div class="m-q" style="font-size:11.5px;color:var(--text-sec)">Watchdog paused on Mac Studio.</div>
+              </div>
+            </div>
+            <div class="m-nav">
+              <div class="on">Inbox</div>
+              <div>Missions</div>
+              <div>Linear</div>
+              <div>Health</div>
+              <div>Fleet</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Phone 3: CoordinatorChatScreen -->
+      <div class="phone-col">
+        <div class="phone-label">C. CoordinatorChatScreen<span>Interactive mock composer</span></div>
+        <div class="phone">
+          <div class="phone-screen">
+            <div class="notch-bar"><span>18:14</span><div class="island"></div><span>5G</span></div>
+            <div class="m-appbar">
+              <span style="color:var(--text-sec);font-size:14px">&larr;</span>
+              <span class="title" style="font-size:14px">Coordinator Chat</span>
+              <div class="actions">
+                <span class="chip">MacBook Pro &#9662;</span>
+              </div>
+            </div>
+            <div class="m-body" id="mob-chat-list">
+              <div class="bubble agent" style="margin-right:18px">
+                <div class="bubble-meta"><strong>Coordinator</strong><span>MacBook Pro</span></div>
+                Binding complete. Ready for your next instruction.
+              </div>
+              <div class="bubble user" style="margin-left:22px">
+                <div class="bubble-meta"><strong>You</strong></div>
+                Did WBS-880 land before the watchdog paused?
+              </div>
+              <div class="bubble agent" style="margin-right:18px">
+                <div class="bubble-meta"><strong>Coordinator</strong></div>
+                Yes — merged to <code>main</code> (<code>a4f91c2</code>).
+              </div>
+              <div class="thinking">
+                <span class="spinner"></span>
+                <span>Waiting for coordinator reply&hellip;</span>
+              </div>
+            </div>
+            <div class="m-chat-compose">
+              <input type="text" id="mob-chat-input" placeholder="Message coordinator…" aria-label="Message coordinator">
+              <button type="button" class="wbtn pri sm" id="mob-chat-send">Send</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+(() => {
+  // Section view tabs
+  const tabs = document.querySelectorAll('.tab');
+  const sections = document.querySelectorAll('.section');
+  tabs.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const view = btn.dataset.view;
+      tabs.forEach((t) => t.classList.toggle('active', t === btn));
+      sections.forEach((s) => {
+        s.hidden = view !== 'all' && s.dataset.section !== view;
+      });
+    });
+  });
+
+  // Web Inbox queue switching
+  const ITEMS = {
+    coord: {
+      title: 'Coordinator · Missing repo',
+      chip: 'Coordinator',
+      chipCls: 'chip coord',
+      note: 'No "Mission →" link (missionless)',
+      noteMission: false,
+      q: 'Which repo should WBS-901 run in? I could not match a default prefix.',
+      opts: ['JMS.FIELD.VNEXT', 'JMSNEXT', 'mission_pipeline'],
+    },
+    mission: {
+      title: 'WBS-412 · Review',
+      chip: 'Review',
+      chipCls: 'chip warn',
+      note: 'Mission → JMS.FIELD.VNEXT / wbs-412',
+      noteMission: true,
+      q: 'Two non-blocking findings on sync retry backoff. Fix now or merge as-is?',
+      opts: ['Fix all', 'Approve as-is', 'Skip non-blocking'],
+    },
+  };
+  const qRows = document.querySelectorAll('.q-row');
+  qRows.forEach((row) => {
+    row.addEventListener('click', () => {
+      const id = row.dataset.item;
+      const d = ITEMS[id];
+      qRows.forEach((r) => {
+        r.classList.toggle('sel', r === row);
+        r.classList.toggle('mission-sel', r === row && id === 'mission');
+      });
+      document.getElementById('work-title').textContent = d.title;
+      const chip = document.getElementById('work-chip');
+      chip.textContent = d.chip;
+      chip.className = d.chipCls;
+      const note = document.getElementById('work-note');
+      note.textContent = d.note;
+      note.style.color = d.noteMission ? '#f59e0b' : '#a78bfa';
+      note.style.borderColor = d.noteMission ? 'rgba(245,158,11,0.4)' : 'rgba(167,139,250,0.35)';
+      note.style.background = d.noteMission ? 'rgba(245,158,11,0.12)' : 'rgba(167,139,250,0.14)';
+      document.getElementById('work-q').textContent = d.q;
+      const opts = document.getElementById('work-opts');
+      opts.replaceChildren(...d.opts.map((label, i) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'opt' + (i === 0 ? ' on' : '');
+        b.textContent = label;
+        b.addEventListener('click', () => {
+          opts.querySelectorAll('.opt').forEach((x) => x.classList.toggle('on', x === b));
+          document.getElementById('work-ta').value = label;
+        });
+        return b;
+      }));
+    });
+  });
+
+  document.querySelectorAll('#work-opts .opt').forEach((b) => {
+    b.addEventListener('click', () => {
+      document.querySelectorAll('#work-opts .opt').forEach((x) => x.classList.toggle('on', x === b));
+      document.getElementById('work-ta').value = b.textContent;
+    });
+  });
+
+  // Web Drawers
+  const chatDrawer = document.getElementById('web-chat-drawer');
+  const noticesDrawer = document.getElementById('web-notices-drawer');
+  document.getElementById('web-chat-btn').addEventListener('click', () => {
+    noticesDrawer.hidden = true;
+    chatDrawer.hidden = !chatDrawer.hidden;
+  });
+  document.getElementById('web-notices-btn').addEventListener('click', () => {
+    chatDrawer.hidden = true;
+    noticesDrawer.hidden = !noticesDrawer.hidden;
+  });
+  document.querySelectorAll('[data-close]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.getElementById(btn.dataset.close).hidden = true;
+    });
+  });
+  document.querySelectorAll('.clear-btn').forEach((btn) => {
+    btn.addEventListener('click', () => btn.closest('.notice-card').remove());
+  });
+
+  // Mock message senders
+  function appendUserMsg(listEl, text, mobile) {
+    const div = document.createElement('div');
+    div.className = 'bubble user';
+    if (mobile) div.style.marginLeft = '22px';
+    const meta = document.createElement('div');
+    meta.className = 'bubble-meta';
+    const who = document.createElement('strong');
+    who.textContent = 'You';
+    const when = document.createElement('span');
+    when.textContent = 'now';
+    meta.append(who, when);
+    const body = document.createElement('div');
+    body.textContent = text;
+    div.append(meta, body);
+    const thinking = listEl.querySelector('.thinking');
+    if (thinking) listEl.insertBefore(div, thinking);
+    else listEl.appendChild(div);
+    listEl.scrollTop = listEl.scrollHeight;
+  }
+
+  const webIn = document.getElementById('web-chat-input');
+  const webList = document.getElementById('web-chat-list');
+  function sendWeb() {
+    const t = webIn.value.trim();
+    if (!t) return;
+    appendUserMsg(webList, t, false);
+    webIn.value = '';
+  }
+  document.getElementById('web-chat-send').addEventListener('click', sendWeb);
+  webIn.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+      e.preventDefault();
+      sendWeb();
+    }
+  });
+
+  const mobIn = document.getElementById('mob-chat-input');
+  const mobList = document.getElementById('mob-chat-list');
+  function sendMob() {
+    const t = mobIn.value.trim();
+    if (!t) return;
+    appendUserMsg(mobList, t, true);
+    mobIn.value = '';
+  }
+  document.getElementById('mob-chat-send').addEventListener('click', sendMob);
+  mobIn.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      sendMob();
+    }
+  });
+})();
+</script>
+</body>
+</html>

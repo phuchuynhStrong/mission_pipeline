@@ -12,7 +12,7 @@ function orcaCmd() {
 export function buildCommand(item, bodyFile, { from } = {}) {
   const r = item.route || {};
   if (r.kind === 'outside_ask') {
-    const label = item.mission?.ticket || item.mission?.id || item.id;
+    const label = item.mission?.ticket || item.mission?.id || item.title || (item.mission ? item.id : 'Coordinator');
     const args = ['orchestration', 'send', '--to', 'run:' + r.run_id, '--type', 'question',
       '--subject', 'Inbox ' + label + ' ' + item.station, '--body-file', bodyFile];
     if (typeof from === 'string' && from.trim()) args.push('--from', from.trim());
@@ -74,8 +74,11 @@ export function bodyText(item) {
     return [answer, annBlock, diffBlock].filter(Boolean).join('\n\n');
   }
   const m = item.mission || {};
+  const hasMission = Boolean(m.id);
   let out = 'Inbox item: ' + item.id + '\n' +
-    'Decision for mission ' + m.id + ' (' + (m.ticket ?? '') + '), station ' + item.station + ': ' + answer +
+    (hasMission
+      ? 'Decision for mission ' + m.id + ' (' + (m.ticket ?? '') + '), station ' + item.station + ': ' + answer
+      : 'Decision for coordinator item (station ' + item.station + '): ' + answer) +
     '\nQuestion was: ' + item.question;
   if (annBlock) {
     out += '\n\n' + annBlock;
@@ -98,9 +101,12 @@ export function bodyText(item) {
 
 export function discussBody(item, userText, annotations = null, docDiff = null) {
   const m = item.mission || {};
+  const hasMission = Boolean(m.id);
   const lines = [
     'Discuss inbox item: ' + item.id,
-    'Mission: ' + (m.repo_slug ? m.repo_slug + '/' : '') + (m.id ?? '') + ' (' + (m.ticket ?? '') + '), station ' + item.station,
+    hasMission
+      ? 'Mission: ' + (m.repo_slug ? m.repo_slug + '/' : '') + (m.id ?? '') + ' (' + (m.ticket ?? '') + '), station ' + item.station
+      : 'Scope: coordinator (no mission), station ' + item.station,
   ];
   if (item.detail_path) lines.push('Detail file: ' + item.detail_path);
   lines.push('Question was: ' + item.question);
@@ -246,7 +252,7 @@ export async function deliverDiscuss(item, userText, { run = execFileRunner, fro
   const r = item.route || {};
   const runId = r.run_id;
   if (!runId) return { ok: false, message_id: null, error: 'item has no run_id' };
-  const label = item.mission?.ticket || item.mission?.id || item.id;
+  const label = item.mission?.ticket || item.mission?.id || item.title || (item.mission ? item.id : 'Coordinator');
   let dir;
   try {
     dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'inbox-discuss-'));

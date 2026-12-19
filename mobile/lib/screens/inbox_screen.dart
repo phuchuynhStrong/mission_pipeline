@@ -7,6 +7,7 @@ import '../theme/fleet_theme.dart';
 import '../widgets/compact_rows.dart';
 import '../widgets/linear_primitives.dart';
 import '../widgets/status_badges.dart';
+import 'coordinator_chat_screen.dart';
 import 'mission_detail_screen.dart';
 import 'missions_screen.dart';
 
@@ -595,6 +596,37 @@ class _InboxScreenState extends State<InboxScreen> {
           appBar: AppBar(
             title: const Text('Inbox'),
             actions: [
+              IconButton(
+                key: const Key('inbox_coord_chat_btn'),
+                tooltip: 'Coordinator Chat',
+                onPressed: () {
+                  HapticFeedback.selectionClick();
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => CoordinatorChatScreen(store: store),
+                    ),
+                  );
+                },
+                icon: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    const Icon(Icons.chat_bubble_outline_rounded, size: 19),
+                    if (store.state.coordinatorChat.discussing)
+                      Positioned(
+                        right: -2,
+                        top: -2,
+                        child: Container(
+                          width: 7,
+                          height: 7,
+                          decoration: BoxDecoration(
+                            color: p.signalAmber,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
               LinearButton(
                 label: _showResolved
                     ? 'All (${allItems.length})'

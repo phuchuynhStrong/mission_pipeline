@@ -289,3 +289,21 @@ test('two processes break one stale lock at the same time: exactly one claim win
   assert.equal((await items.getItem(it.id)).status, 'sending');
   assert.deepEqual(fs.readdirSync(dir()).filter((n) => n.startsWith(it.id) && n.includes('.lock')), []);
 });
+
+test('createItem allows missionless coordinator items', async () => {
+  const it = await items.createItem({
+    station: 'coordinator',
+    mission: null,
+    title: 'Intake question',
+    question: 'Which repo should this run in?',
+    options: ['APP', 'WEB'],
+    route: { kind: 'outside_ask', run_id: 'run_coord' },
+  });
+  assert.match(it.id, /-coordinator-coordinator-/);
+  assert.equal(it.mission, null);
+  assert.equal(it.title, 'Intake question');
+  assert.equal(it.station, 'coordinator');
+  const read = await items.getItem(it.id);
+  assert.equal(read.mission, null);
+  assert.equal(read.title, 'Intake question');
+});

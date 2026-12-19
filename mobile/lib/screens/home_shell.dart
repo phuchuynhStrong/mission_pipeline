@@ -5,6 +5,7 @@ import '../services/push_service.dart';
 import '../state/fleet_store.dart';
 import '../theme/fleet_theme.dart';
 import '../widgets/linear_primitives.dart';
+import 'coordinator_chat_screen.dart';
 import 'fleet_screen.dart';
 import 'health_screen.dart';
 import 'inbox_screen.dart';
@@ -61,7 +62,16 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   void _routeToNotification(PushNotificationTarget target) {
     switch (target.kind) {
       case 'escalation':
+      case 'notice':
         _selectTab(0);
+        return;
+      case 'coordinator_chat':
+        _selectTab(0);
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => CoordinatorChatScreen(store: widget.store),
+          ),
+        );
         return;
       case 'machine_offline':
       case 'watchdog_paused':

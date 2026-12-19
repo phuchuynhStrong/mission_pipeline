@@ -21,6 +21,9 @@ import { writeProvider, restartCoordinator } from './lib/provider.mjs';
 import {
   missionDetail, appendMissionMessage, recordMissionMessageDelivery, missionMessageBody,
 } from './lib/mission.mjs';
+import {
+  appendCoordinatorUserMessage, recordCoordinatorMessageDelivery, coordinatorMessageBody,
+} from './lib/coordinator_chat.mjs';
 import { epicDetail } from './lib/epic.mjs';
 import { fetchLinearIssue, fetchLinearList, fetchLinearSearch } from './lib/linear.mjs';
 import { parseGuidedReview, verifyGuidedReviewCoverage } from './lib/guided_review.mjs';
@@ -454,6 +457,7 @@ export function createBridge({
       const rels = [
         ...updatedIds.map((id) => 'escalations/' + id + '.json'),
         ...((res && Array.isArray(res.updatedMissions)) ? res.updatedMissions : []),
+        ...(res?.updatedCoordinatorChat ? ['coordinator-chat.json'] : []),
       ];
       if (rels.length) await syncDelta(rels).catch(() => {});
     },
@@ -788,6 +792,37 @@ export function createBridge({
           } else {
             ok = true;
             result = { message_id: res.message_id, message: app.message, thread: updated?.thread || [], discussing: Boolean(updated?.discussing) };
+          }
+        }
+      } else if (cmd.type === 'message_coordinator') {
+        const text = String(p.text || '').trim();
+        const app = await appendCoordinatorUserMessage(text, { home: resolvedHome });
+        if (!app.ok) {
+          error = app.reason;
+          result = { statusCode: 400, reason: app.reason };
+        } else {
+          const dOpts = await getDeliverOpts();
+          const res = await sendOutsideAsk({
+            home: resolvedHome,
+            subject: 'Coordinator chat',
+            body: coordinatorMessageBody(text, { thread: app.chat.thread }),
+            ...dOpts,
+          });
+          const sender = dOpts.from || (process.env.ORCA_TERMINAL_HANDLE || '').trim() || null;
+          const updated = await recordCoordinatorMessageDelivery(app.message.id, {
+            home: resolvedHome,
+            ok: res.ok,
+            message_id: res.message_id || null,
+            error: res.error || null,
+            sender_handle: sender,
+          });
+          await syncDelta(['coordinator-chat.json']).catch(() => {});
+          if (!res.ok) {
+            error = res.error || 'message_failed';
+            result = { message: app.message, chat: updated };
+          } else {
+            ok = true;
+            result = { message_id: res.message_id, message: app.message, chat: updated };
           }
         }
       } else if (cmd.type === 'mission_action') {
