@@ -3492,6 +3492,8 @@ body.chat-open #chat-drawer { display: flex; }
     if (meta.kind === "html") {
       body.classList.add("iframe-mode");
       hint.textContent = "Sandboxed HTML preview";
+      const curFrame = body.firstElementChild;
+      if (curFrame && curFrame.tagName === "IFRAME" && curFrame.getAttribute("src") === url) return;
       body.replaceChildren(h("iframe", {
         class: "reader-frame",
         style: "width:100%;height:100%;transform:none",
@@ -5760,12 +5762,16 @@ body.chat-open #chat-drawer { display: flex; }
       if (idx < 0) body.replaceChildren(h("p", { class: "empty" }, "Order page (order.html) not generated yet."));
       else {
         const u = "/api/epics/" + encodeURIComponent(r.slug) + "/" + encodeURIComponent(r.id) + "/artifact?idx=" + idx + "&t=" + encodeURIComponent(token);
-        body.replaceChildren(h("div", { class: "art-viewer" },
-          h("div", { class: "art-vhead" }, h("b", {}, "order.html"), h("span", { style: "flex:1" }),
-            h("button", { type: "button", class: "btn sm pri", onclick: () => openReader((e.ticket || e.id) + " · order.html", u) }, "Expand"),
-            h("a", { class: "btn sm ghost", href: u, target: "_blank", rel: "noopener noreferrer", title: "Open in a separate browser tab" }, "New tab ↗")),
-          h("div", { class: "art-frame-wrap" },
-            h("iframe", { class: "art-iframe", src: u, sandbox: "allow-scripts", title: "Epic order page" }))));
+        const sig = r.slug + "/" + r.id + "|" + idx + "|" + str(e.ticket || e.id);
+        const curRoot = body.firstElementChild;
+        if (!curRoot || curRoot.getAttribute("data-order-page-sig") !== sig) {
+          body.replaceChildren(h("div", { class: "art-viewer", "data-order-page-sig": sig },
+            h("div", { class: "art-vhead" }, h("b", {}, "order.html"), h("span", { style: "flex:1" }),
+              h("button", { type: "button", class: "btn sm pri", onclick: () => openReader((e.ticket || e.id) + " · order.html", u) }, "Expand"),
+              h("a", { class: "btn sm ghost", href: u, target: "_blank", rel: "noopener noreferrer", title: "Open in a separate browser tab" }, "New tab ↗")),
+            h("div", { class: "art-frame-wrap" },
+              h("iframe", { class: "art-iframe", src: u, sandbox: "allow-scripts", title: "Epic order page" }))));
+        }
       }
     }
     else if (etab === "missions") {
@@ -6377,83 +6383,113 @@ body.chat-open #chat-drawer { display: flex; }
     return "Fixes & Logs";
   }
 
-  function artifactsBrowser(slug, id, list) {
-    if (!Array.isArray(list) || !list.length) return h("p", { class: "empty" }, "No files or links recorded yet.");
+  const artTabDom = { split: null, searchIn: null, groupsEl: null, viewerEl: null, navKey: "", viewerKey: "" };
+  function resetArtTabDom() {
+    artTabDom.split = null; artTabDom.searchIn = null; artTabDom.groupsEl = null;
+    artTabDom.viewerEl = null; artTabDom.navKey = ""; artTabDom.viewerKey = "";
+  }
+  function renderArtifactsTab(host, slug, id, list) {
+    if (!Array.isArray(list) || !list.length) {
+      resetArtTabDom();
+      host.replaceChildren(h("p", { class: "empty" }, "No files or links recorded yet."));
+      return;
+    }
     const key = mkey(slug, id);
     if (!artSel || artSel.key !== key) {
       const firstIdx = list.findIndex((a) => a.previewable);
       if (firstIdx >= 0) selectArtifact(slug, id, firstIdx, list[firstIdx]);
     }
-    const q = artSearchQ.toLowerCase();
-    const indexed = list.map((a, idx) => ({ a, idx, cat: artifactCategory(a) }))
-      .filter(({ a }) => !q || (str(a.label) + " " + str(a.value)).toLowerCase().includes(q));
-    const catOrder = ["Pages & Handoffs", "Specs & Context", "Reviews & Checks", "Fixes & Logs", "Links & Directories"];
-    const groupsEl = h("div", { class: "m-art-groups" });
-    for (const cat of catOrder) {
-      const items = indexed.filter((x) => x.cat === cat);
-      if (!items.length) continue;
-      groupsEl.append(h("div", { class: "m-art-grp" }, cat + " (" + items.length + ")"));
-      for (const { a, idx } of items) {
-        const isUrl = a.kind === "url";
-        const on = artSel && artSel.key === key && artSel.idx === idx;
-        const ext = isUrl ? "↗" : a.format === "html" ? "HTML" : /\.md$/i.test(a.value) ? "MD" : /\.diff$/i.test(a.value) ? "DIFF" : /\.json$/i.test(a.value) ? "JSON" : a.previewable ? "TXT" : "DIR";
-        const b = h("button", { type: "button", class: "art-item" + (on ? " on" : "") },
-          h("span", {}, str(a.label)),
-          h("span", { class: "kbd" }, ext));
-        b.addEventListener("click", () => {
-          if (isUrl) { const u = safeUrl(a.value); if (u) window.open(u, "_blank", "noopener,noreferrer"); return; }
-          if (a.previewable) selectArtifact(slug, id, idx, a);
-          else copyText(str(a.value), "Copied path: " + a.label);
-        });
-        groupsEl.append(b);
+    if (!artTabDom.split || !host.contains(artTabDom.split)) {
+      resetArtTabDom();
+      artTabDom.searchIn = h("input", { type: "search", class: "m-art-search", placeholder: "Filter artifacts…", value: artSearchQ });
+      artTabDom.searchIn.addEventListener("input", (e) => { artSearchQ = e.target.value; render(); });
+      artTabDom.groupsEl = h("div", { class: "m-art-groups" });
+      const nav = h("div", { class: "m-art-side" }, h("div", { class: "m-art-search-wrap" }, artTabDom.searchIn), artTabDom.groupsEl);
+      artTabDom.viewerEl = h("div", { class: "art-viewer" });
+      artTabDom.split = h("div", { class: "m-art-split" }, nav, artTabDom.viewerEl);
+      host.replaceChildren(artTabDom.split);
+    }
+    if (artTabDom.searchIn.value !== artSearchQ) artTabDom.searchIn.value = artSearchQ;
+
+    const selIdx = artSel && artSel.key === key ? artSel.idx : -1;
+    const listSig = list.map((a, i) => `${i}:${a.kind || ""}:${a.format || ""}:${a.previewable ? 1 : 0}:${str(a.label)}:${str(a.value)}`).join("|");
+    const navKey = `${key}|${artSearchQ}|${selIdx}|${listSig}`;
+    if (navKey !== artTabDom.navKey) {
+      const q = artSearchQ.toLowerCase();
+      const indexed = list.map((a, idx) => ({ a, idx, cat: artifactCategory(a) }))
+        .filter(({ a }) => !q || (str(a.label) + " " + str(a.value)).toLowerCase().includes(q));
+      const catOrder = ["Pages & Handoffs", "Specs & Context", "Reviews & Checks", "Fixes & Logs", "Links & Directories"];
+      const nodes = [];
+      for (const cat of catOrder) {
+        const items = indexed.filter((x) => x.cat === cat);
+        if (!items.length) continue;
+        nodes.push(h("div", { class: "m-art-grp" }, cat + " (" + items.length + ")"));
+        for (const { a, idx } of items) {
+          const isUrl = a.kind === "url";
+          const on = selIdx === idx;
+          const ext = isUrl ? "↗" : a.format === "html" ? "HTML" : /\.md$/i.test(a.value) ? "MD" : /\.diff$/i.test(a.value) ? "DIFF" : /\.json$/i.test(a.value) ? "JSON" : a.previewable ? "TXT" : "DIR";
+          const b = h("button", { type: "button", class: "art-item" + (on ? " on" : "") },
+            h("span", {}, str(a.label)),
+            h("span", { class: "kbd" }, ext));
+          b.addEventListener("click", () => {
+            if (isUrl) { const u = safeUrl(a.value); if (u) window.open(u, "_blank", "noopener,noreferrer"); return; }
+            if (a.previewable) selectArtifact(slug, id, idx, a);
+            else copyText(str(a.value), "Copied path: " + a.label);
+          });
+          nodes.push(b);
+        }
       }
+      if (!nodes.length) nodes.push(h("p", { class: "empty", style: "padding:12px" }, "No matching artifacts."));
+      artTabDom.groupsEl.replaceChildren(...nodes);
+      artTabDom.navKey = navKey;
     }
-    if (!groupsEl.children.length) groupsEl.append(h("p", { class: "empty", style: "padding:12px" }, "No matching artifacts."));
 
-    const searchIn = h("input", { type: "search", class: "m-art-search", placeholder: "Filter artifacts…", value: artSearchQ });
-    searchIn.addEventListener("input", (e) => { artSearchQ = e.target.value; render(); });
-    const nav = h("div", { class: "m-art-side" }, h("div", { class: "m-art-search-wrap" }, searchIn), groupsEl);
-
-    const cur = artSel && artSel.key === key ? list[artSel.idx] : null;
-    let viewer;
-    if (!cur) {
-      viewer = h("div", { class: "art-viewer" }, h("p", { class: "empty", style: "padding:18px" }, "Select an artifact on the left to preview it inline."));
-    } else {
-      const rawUrl = "/api/missions/" + encodeURIComponent(slug) + "/" + encodeURIComponent(id) + "/artifact?idx=" + artSel.idx + "&t=" + encodeURIComponent(token);
-      const isMd = /\.md$/i.test(String(cur.value || ""));
-      const isDiff = /\.diff$/i.test(String(cur.value || ""));
-      const isJson = /\.json$/i.test(String(cur.value || ""));
-      const htmlPages = list.map((a, i) => ({ ...a, idx: i })).filter((a) => a.previewable && a.format === "html").map((a) => ({
-        label: str(a.label),
-        title: str(a.label),
-        url: "/api/missions/" + encodeURIComponent(slug) + "/" + encodeURIComponent(id) + "/artifact?idx=" + a.idx + "&t=" + encodeURIComponent(token),
-      }));
-      const copyBtn = h("button", { type: "button", class: "btn sm", onclick: () => copyText(str(cur.value), "Copied path") }, "Copy path");
-      const mdToggle = isMd && !artSel.loading && !artSel.error ? h("button", {
-        type: "button", class: "btn sm",
-        onclick: () => { artViewMode = artViewMode === "rendered" ? "raw" : "rendered"; render(); },
-      }, artViewMode === "rendered" ? "Raw" : "Rendered") : null;
-      const head = h("div", { class: "art-vhead" },
-        h("b", {}, str(cur.label)),
-        h("code", { title: str(cur.value) }, str(cur.value)),
-        mdToggle,
-        copyBtn,
-        artSel.format === "html" ? h("button", { type: "button", class: "btn sm pri", onclick: () => openReader(str(cur.label), artSel.url, { pages: htmlPages }) }, "Expand") : null,
-        h("a", { class: "btn sm ghost", href: rawUrl, target: "_blank", rel: "noopener noreferrer", title: "Open in a separate browser tab" }, "New tab ↗"));
-      let body;
-      if (artSel.format === "html") body = h("div", { class: "art-frame-wrap" }, h("iframe", { class: "art-iframe", src: artSel.url, sandbox: "allow-scripts", title: str(cur.label) }));
-      else if (artSel.loading) body = h("p", { class: "empty", style: "padding:16px" }, "Loading…");
-      else if (artSel.error) body = h("p", { class: "msg err", style: "padding:16px" }, "Could not load artifact: " + artSel.error);
-      else if (isMd && artViewMode === "rendered") body = renderMarkdown(artSel.text);
-      else if (isDiff) body = renderColoredDiff(artSel.text);
-      else if (isJson) {
-        let pretty = artSel.text;
-        try { pretty = JSON.stringify(JSON.parse(artSel.text), null, 2); } catch {}
-        body = h("pre", { class: "art-pre", style: "max-height:calc(100vh - 350px)" }, pretty);
-      } else body = h("pre", { class: "art-pre", style: "max-height:calc(100vh - 350px)" }, artSel.text);
-      viewer = h("div", { class: "art-viewer" }, head, body);
+    const cur = selIdx >= 0 ? list[selIdx] : null;
+    const viewerKey = !cur
+      ? `empty|${key}`
+      : artSel.format === "html"
+        ? `html|${key}|${artSel.idx}|${artSel.url}|${str(cur.label)}|${str(cur.value)}`
+        : `doc|${key}|${artSel.idx}|${artSel.loading ? 1 : 0}|${artSel.error || ""}|${artViewMode}|${(artSel.text || "").length}|${str(cur.label)}|${str(cur.value)}`;
+    if (viewerKey !== artTabDom.viewerKey) {
+      if (!cur) {
+        artTabDom.viewerEl.replaceChildren(h("p", { class: "empty", style: "padding:18px" }, "Select an artifact on the left to preview it inline."));
+      } else {
+        const rawUrl = "/api/missions/" + encodeURIComponent(slug) + "/" + encodeURIComponent(id) + "/artifact?idx=" + artSel.idx + "&t=" + encodeURIComponent(token);
+        const isMd = /\.md$/i.test(String(cur.value || ""));
+        const isDiff = /\.diff$/i.test(String(cur.value || ""));
+        const isJson = /\.json$/i.test(String(cur.value || ""));
+        const htmlPages = list.map((a, i) => ({ ...a, idx: i })).filter((a) => a.previewable && a.format === "html").map((a) => ({
+          label: str(a.label),
+          title: str(a.label),
+          url: "/api/missions/" + encodeURIComponent(slug) + "/" + encodeURIComponent(id) + "/artifact?idx=" + a.idx + "&t=" + encodeURIComponent(token),
+        }));
+        const copyBtn = h("button", { type: "button", class: "btn sm", onclick: () => copyText(str(cur.value), "Copied path") }, "Copy path");
+        const mdToggle = isMd && !artSel.loading && !artSel.error ? h("button", {
+          type: "button", class: "btn sm",
+          onclick: () => { artViewMode = artViewMode === "rendered" ? "raw" : "rendered"; render(); },
+        }, artViewMode === "rendered" ? "Raw" : "Rendered") : null;
+        const head = h("div", { class: "art-vhead" },
+          h("b", {}, str(cur.label)),
+          h("code", { title: str(cur.value) }, str(cur.value)),
+          mdToggle,
+          copyBtn,
+          artSel.format === "html" ? h("button", { type: "button", class: "btn sm pri", onclick: () => openReader(str(cur.label), artSel.url, { pages: htmlPages }) }, "Expand") : null,
+          h("a", { class: "btn sm ghost", href: rawUrl, target: "_blank", rel: "noopener noreferrer", title: "Open in a separate browser tab" }, "New tab ↗"));
+        let body;
+        if (artSel.format === "html") body = h("div", { class: "art-frame-wrap" }, h("iframe", { class: "art-iframe", src: artSel.url, sandbox: "allow-scripts", title: str(cur.label) }));
+        else if (artSel.loading) body = h("p", { class: "empty", style: "padding:16px" }, "Loading…");
+        else if (artSel.error) body = h("p", { class: "msg err", style: "padding:16px" }, "Could not load artifact: " + artSel.error);
+        else if (isMd && artViewMode === "rendered") body = renderMarkdown(artSel.text);
+        else if (isDiff) body = renderColoredDiff(artSel.text);
+        else if (isJson) {
+          let pretty = artSel.text;
+          try { pretty = JSON.stringify(JSON.parse(artSel.text), null, 2); } catch {}
+          body = h("pre", { class: "art-pre", style: "max-height:calc(100vh - 350px)" }, pretty);
+        } else body = h("pre", { class: "art-pre", style: "max-height:calc(100vh - 350px)" }, artSel.text);
+        artTabDom.viewerEl.replaceChildren(head, body);
+      }
+      artTabDom.viewerKey = viewerKey;
     }
-    return h("div", { class: "m-art-split" }, nav, viewer);
   }
 
   function simpleArtifacts(list) {
@@ -6470,17 +6506,18 @@ body.chat-open #chat-drawer { display: flex; }
   }
 
   let handoffSel = null; // {key, idx}
-  function handoffsSignature(slug, id, list) {
-    const htmlArts = (list || []).map((a, idx) => ({ ...a, idx })).filter((a) => a.previewable && a.format === "html");
-    const key = mkey(slug, id);
-    const selIdx = (handoffSel && handoffSel.key === key && htmlArts.some((a) => a.idx === handoffSel.idx))
-      ? handoffSel.idx
-      : ((htmlArts.find((a) => /owner page/i.test(a.label)) || htmlArts.find((a) => /qa handoff/i.test(a.label)) || htmlArts[0])?.idx ?? -1);
-    return key + "|" + selIdx + "|" + (missionWide ? "1" : "0") + "|" + htmlArts.map((a) => a.idx + ":" + a.label + ":" + a.value).join(",");
+  const handoffDom = { root: null, barEl: null, viewerEl: null, barKey: "", frameKey: "" };
+  function resetHandoffDom() {
+    handoffDom.root = null; handoffDom.barEl = null; handoffDom.viewerEl = null;
+    handoffDom.barKey = ""; handoffDom.frameKey = "";
   }
-  function handoffsViewer(slug, id, list) {
+  function renderHandoffsTab(host, slug, id, list) {
     const htmlArts = (list || []).map((a, idx) => ({ ...a, idx })).filter((a) => a.previewable && a.format === "html");
-    if (!htmlArts.length) return h("p", { class: "empty" }, "No generated HTML handoff or review pages yet for this mission.");
+    if (!htmlArts.length) {
+      resetHandoffDom();
+      host.replaceChildren(h("p", { class: "empty" }, "No generated HTML handoff or review pages yet for this mission."));
+      return;
+    }
     const key = mkey(slug, id);
     if (!handoffSel || handoffSel.key !== key || !htmlArts.some((a) => a.idx === handoffSel.idx)) {
       const pref = htmlArts.find((a) => /owner page/i.test(a.label)) || htmlArts.find((a) => /qa handoff/i.test(a.label)) || htmlArts[0];
@@ -6489,17 +6526,27 @@ body.chat-open #chat-drawer { display: flex; }
     const cur = htmlArts.find((a) => a.idx === handoffSel.idx) || htmlArts[0];
     const artUrl = (idx) => "/api/missions/" + encodeURIComponent(slug) + "/" + encodeURIComponent(id) + "/artifact?idx=" + idx + "&t=" + encodeURIComponent(token);
     const u = artUrl(cur.idx);
-    const pages = htmlArts.map((a) => ({
-      label: str(a.label),
-      title: str(a.label),
-      url: artUrl(a.idx),
-      onSelect: () => { handoffSel = { key, idx: a.idx }; render(); },
-    }));
-    return h("div", { "data-handoffs-sig": handoffsSignature(slug, id, list) },
-      h("div", { class: "m-handoff-bar" },
+
+    if (!handoffDom.root || !host.contains(handoffDom.root)) {
+      resetHandoffDom();
+      handoffDom.barEl = h("div", { class: "m-handoff-bar" });
+      handoffDom.viewerEl = h("div", { class: "art-viewer" });
+      handoffDom.root = h("div", {}, handoffDom.barEl, handoffDom.viewerEl);
+      host.replaceChildren(handoffDom.root);
+    }
+
+    const barKey = key + "|" + cur.idx + "|" + (missionWide ? "1" : "0") + "|" + htmlArts.map((a) => a.idx + ":" + a.label + ":" + a.value).join(",");
+    if (barKey !== handoffDom.barKey) {
+      const pages = htmlArts.map((a) => ({
+        label: str(a.label),
+        title: str(a.label),
+        url: artUrl(a.idx),
+        onSelect: () => { handoffSel = { key, idx: a.idx }; render(); },
+      }));
+      handoffDom.barEl.replaceChildren(
         ...htmlArts.map((a) => h("button", {
           type: "button", class: "m-hpill" + (a.idx === cur.idx ? " on" : ""),
-          onclick: () => { handoffSel = { key, idx: a.idx }; lastHandoffKey = ""; render(); },
+          onclick: () => { handoffSel = { key, idx: a.idx }; render(); },
         }, str(a.label))),
         h("div", { style: "margin-left:auto;display:flex;gap:6px;align-items:center" },
           h("button", { type: "button", class: "btn sm", onclick: () => copyText(str(cur.value), "Copied path") }, "Copy path"),
@@ -6512,14 +6559,21 @@ body.chat-open #chat-drawer { display: flex; }
           h("button", {
             type: "button", class: "btn sm pri",
             onclick: () => openReader(str(cur.label), u, { pages }),
-          }, "Expand"))),
-      h("div", { class: "art-viewer" },
+          }, "Expand")));
+      handoffDom.barKey = barKey;
+    }
+
+    const frameKey = `${key}|${cur.idx}|${u}|${str(cur.label)}|${str(cur.value)}`;
+    if (frameKey !== handoffDom.frameKey) {
+      handoffDom.viewerEl.replaceChildren(
         h("div", { class: "art-vhead" },
           h("b", {}, str(cur.label)),
           h("code", { title: str(cur.value) }, str(cur.value)),
           h("a", { class: "btn sm ghost", href: u, target: "_blank", rel: "noopener noreferrer", title: "Open in a separate browser tab" }, "New tab ↗")),
         h("div", { class: "art-frame-wrap" },
-          h("iframe", { class: "art-iframe", src: u, sandbox: "allow-scripts", title: str(cur.label) }))));
+          h("iframe", { class: "art-iframe", src: u, sandbox: "allow-scripts", title: str(cur.label) })));
+      handoffDom.frameKey = frameKey;
+    }
   }
 
   function decisionsHistory(items) {
@@ -6873,22 +6927,11 @@ body.chat-open #chat-drawer { display: flex; }
     $("msplit").classList.toggle("collapsed", actCollapsed || (tab === "handoffs" && missionWide));
     const body = $("tabbody");
     if (tab === "handoffs") {
-      const sig = handoffsSignature(r.slug, r.id, d.artifacts);
-      const curRoot = body.firstElementChild;
-      if (!curRoot || curRoot.getAttribute("data-handoffs-sig") !== sig) {
-        body.replaceChildren(handoffsViewer(r.slug, r.id, d.artifacts));
-      }
+      renderHandoffsTab(body, r.slug, r.id, d.artifacts);
     } else if (tab === "timeline") {
       body.replaceChildren(timeline(d.timeline, d));
     } else if (tab === "artifacts") {
-      const activeEl = document.activeElement;
-      const keepFocus = activeEl && activeEl.classList && activeEl.classList.contains("m-art-search");
-      const selStart = keepFocus ? activeEl.selectionStart : null;
-      body.replaceChildren(artifactsBrowser(r.slug, r.id, d.artifacts));
-      if (keepFocus) {
-        const nextIn = body.querySelector(".m-art-search");
-        if (nextIn) { nextIn.focus(); if (selStart != null) nextIn.setSelectionRange(selStart, selStart); }
-      }
+      renderArtifactsTab(body, r.slug, r.id, d.artifacts);
     } else if (tab === "agents") {
       body.replaceChildren(agentsTable(d.lanes, workers));
     } else if (tab === "decisions") {
@@ -7209,8 +7252,9 @@ body.chat-open #chat-drawer { display: flex; }
       : h("p", { class: "empty" }, "No merge log lines yet."));
   }
 
+  const propCardCache = new Map();
   function renderImprove() {
-    if (!pdata) { $("props").replaceChildren(h("p", { class: "empty", style: "padding:0 20px" }, "Loading…")); return; }
+    if (!pdata) { propCardCache.clear(); $("props").replaceChildren(h("p", { class: "empty", style: "padding:0 20px" }, "Loading…")); return; }
     const all = pdata.proposals || [];
     const n = (st) => all.filter((p) => p.status === st).length;
     const ap = n("approved"), rj = n("rejected"), nr = n("needs_review"), tot = all.length || 1;
@@ -7236,7 +7280,24 @@ body.chat-open #chat-drawer { display: flex; }
     }));
     const byLine = new Map(((hdata && hdata.lines) || []).map((l) => [l.id, l]));
     const list = all.filter((p) => p.status === pfilter);
-    $("props").replaceChildren(...(list.length ? list.map((p) => {
+    const propsHost = $("props");
+    if (!list.length) {
+      propCardCache.clear();
+      propsHost.replaceChildren(h("p", { class: "empty", style: "padding:0 20px" }, all.length ? "None in this filter." : "No proposals yet. Run /factory-weekly to generate proposals."));
+      return;
+    }
+    const keep = new Set();
+    const els = list.map((p) => {
+      keep.add(p.id);
+      if (p.diff_path && !pdiffCache.has(p.id)) loadProposalDiff(p);
+      const d = p.diff_path ? pdiffCache.get(p.id) : null;
+      const sig = JSON.stringify([
+        p.id, p.status, p.title, p.why, p.target, p.draft_eval_path, p.diff_path, p.created,
+        p.evidence, p.decision, p.dispatch,
+        d ? [d.loading, d.html, d.url, d.error, (d.text || "").length] : null,
+      ]);
+      const hit = propCardCache.get(p.id);
+      if (hit && hit.sig === sig) return hit.el;
       const ev = (Array.isArray(p.evidence) ? p.evidence : []).map((e) => {
         const l = byLine.get(e);
         return l ? missionLink(l.mission, str(l.mission && (l.mission.ticket || l.mission.id))) : h("span", {}, str(e) + " ");
@@ -7251,9 +7312,9 @@ body.chat-open #chat-drawer { display: flex; }
           const r = await api("/api/proposals/" + encodeURIComponent(p.id) + "/decide", { method: "POST", body: JSON.stringify(payload) });
           if (!r.ok) { $("ierr").textContent = "Decide failed: HTTP " + r.status; $("ierr").hidden = false; }
           else if (dispatch) {
-            const d = r.body && r.body.dispatch;
-            if (d && d.ok) { $("ierr").hidden = true; toast("Approved & dispatched mission"); }
-            else { $("ierr").textContent = "Approved, but mission dispatch failed: " + ((d && d.error) || "unknown error"); $("ierr").hidden = false; }
+            const d2 = r.body && r.body.dispatch;
+            if (d2 && d2.ok) { $("ierr").hidden = true; toast("Approved & dispatched mission"); }
+            else { $("ierr").textContent = "Approved, but mission dispatch failed: " + ((d2 && d2.error) || "unknown error"); $("ierr").hidden = false; }
           } else { $("ierr").hidden = true; toast("Proposal " + decision); }
           pnotes.delete(p.id); loadPhase2();
         };
@@ -7267,13 +7328,18 @@ body.chat-open #chat-drawer { display: flex; }
           : "";
         box.push(h("p", { class: "meta" }, str(p.status) + " " + age(p.decision.at) + (p.decision.note ? " · “" + str(p.decision.note) + "”" : "") + disp));
       }
-      return h("article", { class: "prop" }, h("h3", {}, str(p.title)), h("p", { class: "why" }, str(p.why)),
+      const el = h("article", { class: "prop" }, h("h3", {}, str(p.title)), h("p", { class: "why" }, str(p.why)),
         ev.length ? h("p", { class: "meta" }, "Evidence: ", ev) : null,
         p.target ? h("p", { class: "meta" }, "Changes: ", h("code", {}, str(p.target))) : null,
         p.draft_eval_path ? h("p", { class: "meta" }, "Draft eval: ", h("code", {}, str(p.draft_eval_path))) : null,
         renderDiffBlock(p),
         h("p", { class: "meta" }, "Proposed " + age(p.created)), ...box);
-    }) : [h("p", { class: "empty", style: "padding:0 20px" }, all.length ? "None in this filter." : "No proposals yet. Run /factory-weekly to generate proposals.")]));
+      propCardCache.set(p.id, { sig, el });
+      return el;
+    });
+    for (const id of [...propCardCache.keys()]) if (!keep.has(id)) propCardCache.delete(id);
+    const same = els.length === propsHost.children.length && els.every((e, i) => e === propsHost.children[i]);
+    if (!same) propsHost.replaceChildren(...els);
   }
 
   // ---------- timeline, agents, metadata ----------
@@ -7478,15 +7544,22 @@ body.chat-open #chat-drawer { display: flex; }
     const keep = new Set();
     const els = list.map((it) => {
       keep.add(it.id);
-      const tlen = Array.isArray(it.thread) ? it.thread.length : 0;
-      const lastSt = tlen ? it.thread[tlen - 1].status : "";
-      const annLen = (draftAnnotations.get(it.id) || []).length;
-      const sig = JSON.stringify([it.updated, it.status, pending.has(it.id), notes.get(it.id), isPreviewOpen(it), tlen, lastSt, Boolean(it.discussing), annLen]);
+      const isSending = it.status === "sending" && !pending.has(it.id);
       const hit = cardCache.get(it.id);
-      if (hit && hit.sig === sig) return hit.el;
-      const el = openCard(it);
-      cardCache.set(it.id, { sig, el });
-      return el;
+      if (isSending) {
+        const sig = "sending|" + str(it.updated) + "|" + str(it.answer && it.answer.text);
+        if (hit && hit.sig === sig) return hit.el;
+        const el = sendingCard(it);
+        cardCache.set(it.id, { sig, el, kind: "sending" });
+        return el;
+      }
+      if (hit && hit.kind === "open") {
+        updateOpenCard(hit, it);
+        return hit.el;
+      }
+      const entry = createOpenCard(it);
+      cardCache.set(it.id, entry);
+      return entry.el;
     });
     for (const id of [...cardCache.keys()]) if (!keep.has(id)) cardCache.delete(id);
     if (!els.length) {
@@ -7525,100 +7598,186 @@ body.chat-open #chat-drawer { display: flex; }
       h("p", { class: "msg" }, h("span", { class: "spin", "aria-hidden": "true" }), "Sending “" + str(it.answer && it.answer.text) + "”…"));
   }
 
-  function openCard(it) {
-    if (it.status === "sending" && !pending.has(it.id)) return sendingCard(it);
+  function createOpenCard(it) {
+    const headSlot = h("div", { style: "display:contents" });
+    const previewSlot = h("div", { style: "display:contents" });
+    const threadSlot = h("div", { style: "display:contents" });
+    const controlsSlot = h("div", { style: "display:contents" });
+    const actionsSlot = h("div", { style: "display:contents" });
+    const ta = h("textarea", {
+      "aria-label": "Message or decision for " + (it.mission && it.mission.id ? str(it.mission.ticket || it.mission.id) : str(it.title || "Coordinator")),
+      placeholder: "Ask a follow-up question to discuss, or pick/write your final decision…",
+    });
+    const entry = {
+      kind: "open",
+      el: h("article", { class: "card" }, headSlot, previewSlot, threadSlot, controlsSlot, ta, actionsSlot),
+      headSlot, previewSlot, threadSlot, controlsSlot, ta, actionsSlot,
+      headKey: "", previewKey: "", threadKey: "", threadCount: -1, controlsKey: "", actionsKey: "",
+      mark: null, curItem: it, curBusy: false, curMaybe: false,
+    };
+    ta.addEventListener("input", () => {
+      drafts.set(entry.curItem.id, ta.value);
+      if (entry.mark) entry.mark();
+    });
+    ta.addEventListener("keydown", (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !entry.curBusy) {
+        e.preventDefault();
+        if (entry.curMaybe && !confirm(MAYBE_CONFIRM)) return;
+        answer(entry.curItem.id, ta.value);
+      }
+    });
+    updateOpenCard(entry, it);
+    return entry;
+  }
+
+  function updateOpenCard(entry, it) {
     const failed = it.status === "delivery_failed";
     const maybe = failed && it.delivery && it.delivery.error === MAYBE_DELIVERED;
     const busy = pending.has(it.id);
     if (!drafts.has(it.id)) drafts.set(it.id, failed && it.answer ? str(it.answer.text) : "");
-    const ta = h("textarea", { "aria-label": "Message or decision for " + (it.mission && it.mission.id ? str(it.mission.ticket || it.mission.id) : str(it.title || "Coordinator")), placeholder: "Ask a follow-up question to discuss, or pick/write your final decision…", disabled: busy });
-    ta.value = drafts.get(it.id);
-    const optCtrl = renderOptionControls(it, ta, busy);
-    const mark = optCtrl.mark;
-    ta.addEventListener("input", () => { drafts.set(it.id, ta.value); mark(); });
-    ta.addEventListener("keydown", (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-        e.preventDefault();
-        if (maybe && !confirm(MAYBE_CONFIRM)) return;
-        answer(it.id, ta.value);
-      }
-    });
+    entry.curItem = it;
+    entry.curBusy = busy;
+    entry.curMaybe = maybe;
+    entry.el.className = "card" + (failed ? " failed" : "");
+    entry.ta.disabled = busy;
+    const expected = drafts.get(it.id) || "";
+    if (entry.ta.value !== expected) {
+      entry.ta.value = expected;
+      if (entry.mark) entry.mark();
+    }
 
-    const cardAnns = draftAnnotations.get(it.id) || [];
-    const discussBtn = h("button", { type: "button", class: "btn disc", disabled: busy, title: "Ask a follow-up without closing this stop" },
-      cardAnns.length ? `Ask / Discuss (+${cardAnns.length})` : "Ask / Discuss");
-    discussBtn.addEventListener("click", () => discuss(it.id, ta.value));
-    const send = h("button", { type: "button", class: "btn pri", disabled: busy, title: "Submit final decision and advance the mission (⌘↵)" },
-      busy ? "Sending…" : (cardAnns.length ? `Finalize (+${cardAnns.length})` : "Finalize decision"));
-    send.addEventListener("click", () => { if (maybe && !confirm(MAYBE_CONFIRM)) return; answer(it.id, ta.value); });
-    const retry = failed && it.answer ? h("button", { type: "button", class: "btn", disabled: busy }, "Retry") : null;
-    if (retry) retry.addEventListener("click", () => { if (maybe && !confirm(MAYBE_CONFIRM)) return; answer(it.id, str(it.answer.text)); });
+    const label = maybe ? "Maybe delivered" : failed ? "Not delivered" : (STATION[it.station] || str(it.station) || "Stop");
+    const mTitle = (it.mission && it.mission.id ? str(it.mission.ticket || it.mission.id) : str(it.title || "Coordinator")) + " · " + label;
 
-    const thread = Array.isArray(it.thread) ? it.thread : [];
-    const threadEl = (thread.length || it.discussing) ? h("div", { class: "thread", "aria-label": "Discussion thread" },
-      ...thread.map((tm) => h("div", { class: "tmsg " + (tm.role === "user" ? "user" : "agent") },
-        h("div", { class: "th" },
-          h("span", {}, tm.role === "user" ? "You" : "Agent"),
-          tm.at ? h("span", {}, age(tm.at)) : null,
-          tm.status === "sending" ? h("span", {}, "· sending…") : null),
-        str(tm.text),
-        tm.status === "failed" ? h("div", { class: "terr" }, "Failed: " + str(tm.error || "delivery error")) : null)),
-      it.discussing ? h("div", { class: "thinking" }, h("span", { class: "spin", "aria-hidden": "true" }), "Agent is reviewing and replying…") : null) : null;
+    const headKey = [it.id, failed ? 1 : 0, label, str(it.station), str(it.question), str(it.created)].join("\x1d");
+    if (headKey !== entry.headKey) {
+      entry.headSlot.replaceChildren(
+        ...head(it, failed ? "err" : "warn", label + (failed ? " · " + (STATION[it.station] || str(it.station)) : ""), age(it.created)).filter(Boolean),
+        h("p", { class: "q" }, str(it.question)));
+      entry.headKey = headKey;
+    }
 
     const detailUrl = it.detail_path ? "/api/items/" + encodeURIComponent(it.id) + "/detail?t=" + encodeURIComponent(token) : null;
     const isHtml = Boolean(it.detail_path && /\.html?$/i.test(String(it.detail_path)));
     const isPrev = isPreviewOpen(it);
-    const prevBtn = detailUrl ? h("button", { type: "button", class: "btn sm" }, isPrev ? "Hide preview" : "Show preview") : null;
-    if (prevBtn) prevBtn.addEventListener("click", () => {
-      if (isHtml) { if (previewCollapsed.has(it.id)) previewCollapsed.delete(it.id); else previewCollapsed.add(it.id); }
-      else { if (previewTextOpen.has(it.id)) previewTextOpen.delete(it.id); else previewTextOpen.add(it.id); }
-      render();
-    });
+    const previewKey = (isPrev && detailUrl) ? `${it.id}|${detailUrl}|${isHtml ? 1 : 0}|${mTitle}` : "";
+    if (previewKey !== entry.previewKey) {
+      if (isPrev && detailUrl) {
+        entry.previewSlot.replaceChildren(h("div", { class: "preview-box" },
+          h("div", { class: "preview-head" },
+            h("span", {}, isHtml ? "Embedded handoff / detail page" : "Embedded detail"),
+            h("div", { class: "pacts" },
+              h("button", { type: "button", class: "btn sm pri", onclick: () => openReviewModal(entry.curItem) }, "Split review"),
+              h("a", { class: "btn sm ghost", href: detailUrl, target: "_blank", rel: "noopener noreferrer", title: "Open in a separate browser tab" }, "New tab ↗"))),
+          h("div", { class: "preview-frame-wrap" },
+            h("iframe", { class: "preview-frame", src: detailUrl, sandbox: "allow-scripts", title: mTitle }))));
+      } else {
+        entry.previewSlot.replaceChildren();
+      }
+      entry.previewKey = previewKey;
+    }
 
-    const STATION_QUICK = {
-      validate: ["brainstorm", "proceed with assumptions"],
-      review: ["fix all", "approve as-is", "skip non-blocking"],
-      greptile: ["fix all", "approve as-is"],
-      ui_review: ["fix all", "approve as-is"],
-      implementer_failed: ["retry", "skip and continue"],
-      precheck: ["retry", "skip precheck and continue"],
-      qa_confirm: ["publish as-is"],
-      escalation: ["retry", "continue"],
-    };
-    const quickList = STATION_QUICK[it.station] || [];
-    const quickRow = quickList.length ? h("div", { class: "qchips" },
-      h("span", { class: "qlbl" }, "Quick:"),
-      ...quickList.map((txt) => h("button", {
-        type: "button", class: "qchip", disabled: busy,
-        onclick: () => { ta.value = txt; drafts.set(it.id, txt); mark(); ta.focus(); },
-      }, txt))) : null;
+    const thread = Array.isArray(it.thread) ? it.thread : [];
+    const threadKey = [it.id, it.discussing ? 1 : 0, threadSig(thread)].join("\x1d");
+    if (threadKey !== entry.threadKey) {
+      const prevThread = entry.threadSlot.querySelector(".thread");
+      let prevScrollTop = 0;
+      let wasAtBottom = true;
+      if (prevThread && entry.threadCount >= 0) {
+        prevScrollTop = prevThread.scrollTop;
+        wasAtBottom = (prevThread.scrollHeight - prevThread.scrollTop - prevThread.clientHeight) <= 24;
+      }
+      if (thread.length || it.discussing) {
+        entry.threadSlot.replaceChildren(h("div", { class: "thread", "aria-label": "Discussion thread" },
+          ...thread.map((tm) => h("div", { class: "tmsg " + (tm.role === "user" ? "user" : "agent") },
+            h("div", { class: "th" },
+              h("span", {}, tm.role === "user" ? "You" : "Agent"),
+              tm.at ? h("span", { "data-at": tm.at }, age(tm.at)) : null,
+              tm.status === "sending" ? h("span", {}, "· sending…") : null),
+            str(tm.text),
+            tm.status === "failed" ? h("div", { class: "terr" }, "Failed: " + str(tm.error || "delivery error")) : null)),
+          it.discussing ? h("div", { class: "thinking" }, h("span", { class: "spin", "aria-hidden": "true" }), "Agent is reviewing and replying…") : null));
+        const nextThread = entry.threadSlot.querySelector(".thread");
+        if (nextThread) {
+          if (entry.threadCount < 0 || (thread.length > entry.threadCount && wasAtBottom)) {
+            nextThread.scrollTop = nextThread.scrollHeight;
+          } else {
+            nextThread.scrollTop = prevScrollTop;
+          }
+        }
+      } else {
+        entry.threadSlot.replaceChildren();
+      }
+      entry.threadKey = threadKey;
+      entry.threadCount = thread.length;
+    } else {
+      entry.threadSlot.querySelectorAll("[data-at]").forEach((el) => { el.textContent = age(el.dataset.at); });
+    }
+
+    const cardAnns = draftAnnotations.get(it.id) || [];
+    const controlsKey = [
+      it.id, busy ? 1 : 0, str(it.station), str(it.recommendation),
+      JSON.stringify(Array.isArray(it.options) ? it.options : []),
+      cardAnns.length, failed ? str(it.delivery && it.delivery.error || "unknown error") : "",
+    ].join("\x1d");
+    if (controlsKey !== entry.controlsKey) {
+      const optCtrl = renderOptionControls(it, entry.ta, busy);
+      entry.mark = optCtrl.mark;
+      const STATION_QUICK = {
+        validate: ["brainstorm", "proceed with assumptions"],
+        review: ["fix all", "approve as-is", "skip non-blocking"],
+        greptile: ["fix all", "approve as-is"],
+        ui_review: ["fix all", "approve as-is"],
+        implementer_failed: ["retry", "skip and continue"],
+        precheck: ["retry", "skip precheck and continue"],
+        qa_confirm: ["publish as-is"],
+        escalation: ["retry", "continue"],
+      };
+      const quickList = STATION_QUICK[it.station] || [];
+      const quickRow = quickList.length ? h("div", { class: "qchips" },
+        h("span", { class: "qlbl" }, "Quick:"),
+        ...quickList.map((txt) => h("button", {
+          type: "button", class: "qchip", disabled: busy,
+          onclick: () => { entry.ta.value = txt; drafts.set(it.id, txt); if (entry.mark) entry.mark(); entry.ta.focus(); },
+        }, txt))) : null;
+      entry.controlsSlot.replaceChildren(...[
+        optCtrl.el,
+        quickRow,
+        it.recommendation ? h("div", { class: "rec" }, "Agent suggests: ", h("b", {}, str(it.recommendation))) : null,
+        cardAnns.length ? h("div", { class: "rec" }, `${cardAnns.length} draft inline annotation${cardAnns.length === 1 ? "" : "s"} queued — `,
+          h("button", { type: "button", class: "btn sm ghost", onclick: () => openReviewModal(entry.curItem) }, "Edit in Split review")) : null,
+        failed ? h("p", { class: "msg err" }, "Delivery failed: " + str(it.delivery && it.delivery.error || "unknown error")) : null,
+      ].filter(Boolean));
+      entry.controlsKey = controlsKey;
+    }
 
     const n = notes.get(it.id);
-    const label = maybe ? "Maybe delivered" : failed ? "Not delivered" : (STATION[it.station] || str(it.station) || "Stop");
-    const mTitle = (it.mission && it.mission.id ? str(it.mission.ticket || it.mission.id) : str(it.title || "Coordinator")) + " · " + label;
-    return h("article", { class: "card" + (failed ? " failed" : "") },
-      head(it, failed ? "err" : "warn", label + (failed ? " · " + (STATION[it.station] || str(it.station)) : ""), age(it.created)),
-      h("p", { class: "q" }, str(it.question)),
-      isPrev && detailUrl ? h("div", { class: "preview-box" },
-        h("div", { class: "preview-head" },
-          h("span", {}, isHtml ? "Embedded handoff / detail page" : "Embedded detail"),
-          h("div", { class: "pacts" },
-            h("button", { type: "button", class: "btn sm pri", onclick: () => openReviewModal(it) }, "Split review"),
-            h("a", { class: "btn sm ghost", href: detailUrl, target: "_blank", rel: "noopener noreferrer", title: "Open in a separate browser tab" }, "New tab ↗"))),
-        h("div", { class: "preview-frame-wrap" },
-          h("iframe", { class: "preview-frame", src: detailUrl, sandbox: "allow-scripts", title: mTitle }))) : null,
-      threadEl,
-      optCtrl.el,
-      quickRow,
-      it.recommendation ? h("div", { class: "rec" }, "Agent suggests: ", h("b", {}, str(it.recommendation))) : null,
-      cardAnns.length ? h("div", { class: "rec" }, `${cardAnns.length} draft inline annotation${cardAnns.length === 1 ? "" : "s"} queued — `,
-        h("button", { type: "button", class: "btn sm ghost", onclick: () => openReviewModal(it) }, "Edit in Split review")) : null,
-      failed ? h("p", { class: "msg err" }, "Delivery failed: " + str(it.delivery && it.delivery.error || "unknown error")) : null,
-      ta,
-      h("div", { class: "send" }, discussBtn, send, retry,
-        detailUrl ? h("button", { type: "button", class: "btn sm", onclick: () => openReviewModal(it) }, "Split review") : null,
+    const actionsKey = [
+      it.id, busy ? 1 : 0, failed && it.answer ? str(it.answer.text) : "",
+      cardAnns.length, detailUrl ? 1 : 0, isPrev ? 1 : 0, maybe ? 1 : 0,
+      n ? `${n.err ? 1 : 0}:${n.text}` : "",
+    ].join("\x1d");
+    if (actionsKey !== entry.actionsKey) {
+      const discussBtn = h("button", { type: "button", class: "btn disc", disabled: busy, title: "Ask a follow-up without closing this stop" },
+        cardAnns.length ? `Ask / Discuss (+${cardAnns.length})` : "Ask / Discuss");
+      discussBtn.addEventListener("click", () => discuss(it.id, entry.ta.value));
+      const send = h("button", { type: "button", class: "btn pri", disabled: busy, title: "Submit final decision and advance the mission (⌘↵)" },
+        busy ? "Sending…" : (cardAnns.length ? `Finalize (+${cardAnns.length})` : "Finalize decision"));
+      send.addEventListener("click", () => { if (maybe && !confirm(MAYBE_CONFIRM)) return; answer(it.id, entry.ta.value); });
+      const retry = failed && it.answer ? h("button", { type: "button", class: "btn", disabled: busy }, "Retry") : null;
+      if (retry) retry.addEventListener("click", () => { if (maybe && !confirm(MAYBE_CONFIRM)) return; answer(it.id, str(it.answer.text)); });
+      const prevBtn = detailUrl ? h("button", { type: "button", class: "btn sm" }, isPrev ? "Hide preview" : "Show preview") : null;
+      if (prevBtn) prevBtn.addEventListener("click", () => {
+        if (isHtml) { if (previewCollapsed.has(it.id)) previewCollapsed.delete(it.id); else previewCollapsed.add(it.id); }
+        else { if (previewTextOpen.has(it.id)) previewTextOpen.delete(it.id); else previewTextOpen.add(it.id); }
+        render();
+      });
+      entry.actionsSlot.replaceChildren(h("div", { class: "send" }, discussBtn, send, retry,
+        detailUrl ? h("button", { type: "button", class: "btn sm", onclick: () => openReviewModal(entry.curItem) }, "Split review") : null,
         prevBtn,
         n ? h("span", { class: "msg" + (n.err ? " err" : "") }, n.text) : null));
+      entry.actionsKey = actionsKey;
+    }
   }
 
   function doneCard(it) {

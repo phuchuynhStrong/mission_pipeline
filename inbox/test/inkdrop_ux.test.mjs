@@ -461,11 +461,16 @@ test('Web UI smoke: index.html parses cleanly and wires all 4 Inkdrop UX phases'
   assert.match(html, /\/api\/search\?q=/);
   assert.match(html, /stepNavHistory/);
   assert.match(html, /factory-inbox-drafts-v1/);
-  // Workspace stability: persistent DOM shell prevents HTML iframe reload, chat scroll jump, and textarea focus loss on SSE ticks
+  // Workspace stability: persistent DOM shells prevent HTML iframe reload, chat scroll jump, and textarea focus loss on SSE ticks
   assert.match(html, /const inkDom = \{/);
   assert.match(html, /artStageKey !== inkDom\.artStageKey/);
   assert.match(html, /composerKey !== inkDom\.decComposerKey/);
   assert.match(html, /decThreadKey !== inkDom\.decThreadKey/);
   assert.match(html, /function threadSig\(/);
+  assert.match(html, /data-order-page-sig/);
+  assert.match(html, /function renderArtifactsTab\(/);
+  assert.match(html, /function renderHandoffsTab\(/);
+  assert.match(html, /const propCardCache = new Map\(/);
+  assert.match(html, /function updateOpenCard\(/);
 });
 
