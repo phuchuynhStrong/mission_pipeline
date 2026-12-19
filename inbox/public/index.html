@@ -4481,7 +4481,7 @@ body.chat-open #chat-drawer { display: flex; }
     try {
       const payload = machine_id ? { text, machine_id } : { text };
       const r = await api("/api/coordinator/chat", { method: "POST", body: JSON.stringify(payload) });
-      const data = await r.json().catch(() => ({}));
+      const data = (r && r.body && typeof r.body === "object") ? r.body : {};
       if (!r.ok) {
         if (st) st.textContent = str(data.error || "Failed to send");
         toast("Coordinator chat failed: " + str(data.error || r.status), "err");
