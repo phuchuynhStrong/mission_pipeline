@@ -12,6 +12,8 @@ File formats (design 5.17):
   cases block       <!-- cases:start --> ... <!-- cases:end -->  (in the spec)
     case            ### VC-<nn> <title> / family: <f> / - [<surface>] <step> / expected: <text>
     no-case reason  - no error case: <reason>   |   - no permission case: <reason>
+  cases.md          the same case form with six more lines: login, state, data, open, source, base (design 2026-12-23);
+                    no comment lines around it; a third reason line - no empty case: <reason>; then ## Not covered
   case-task block   <!-- case-tasks:start --> ... <!-- case-tasks:end -->, lines VC-<nn>: T<n>[, T<n>]
   tier              tier: <value>                               (in the plan)
   found defect      - FD-<nn> | <place> | <in scope|out of scope> | <open|closed> | <who> | <evidence>
@@ -21,6 +23,8 @@ import hashlib, html, json, os, re, subprocess
 
 FINDING_TYPES = ("ambiguous", "contradicts", "not testable", "missing case", "already true", "blocked by")
 FAMILIES = ("main", "error", "permission", "regression")
+LIVE_FAMILIES = FAMILIES + ("empty",)  # cases.md only
+LIVE_FIELDS = ("login", "state", "data", "open", "source", "base")  # the six more lines of a case in cases.md
 SURFACES = ("api", "web", "mobile")
 TIERS = ("none", "api", "web", "mobile", "cross", "cross-app")
 RESULTS = ("pass", "fail", "flaky", "not-run")
@@ -40,6 +44,9 @@ RESOLUTION = re.compile(r"^- (RQ-\d+):\s*\S", re.M)
 CASES = re.compile(r"<!-- cases:start -->\n(.*?)<!-- cases:end -->", re.S)
 CASE_TASKS = re.compile(r"<!-- case-tasks:start -->\n(.*?)<!-- case-tasks:end -->", re.S)
 CASE_TASK = re.compile(r"^(VC-\d+):\s*T\d+(?:\s*,\s*T\d+)*$")
+LIVE_FIELD = re.compile(rf"^({'|'.join(LIVE_FIELDS)}):\s*(.*)$")
+CASE_SOURCE = re.compile(r"^(?:ticket(?: \S+)?|comment|owner|choice A\d+|sibling \S.*)$")
+NOT_COVERED = re.compile(r"^## Not covered\s*$", re.M)
 DEFECT = re.compile(r"^- (FD-\d+) \| (.+?) \| (in scope|out of scope) \| (open|closed) \| (.+?) \| (.+)$")
 TAG = re.compile(r"<(?!!--)[^>]*>")
 
@@ -87,7 +94,23 @@ def parse_cases(text):
     hit = CASES.search(text)
     if not hit:
         return None, [], set(), []
-    block, cases, reasons, bad_heads, cur = hit.group(1), [], set(), [], None
+    return (hit.group(1), *parse_block(hit.group(1)))
+
+
+def parse_case_file(text):
+    """(cases, no-case reasons, bad heading lines, has a section "Not covered") of a cases.md."""
+    parts = NOT_COVERED.split(text, maxsplit=1)
+    return (*parse_block(parts[0]), len(parts) == 2)
+
+
+def case_key(case):
+    """Hash of the text of one case: a result counts only for the text that it was made with."""
+    return cases_hash("\n".join(case["text"]).strip())
+
+
+def parse_block(block):
+    """(cases, no-case reasons, bad heading lines)."""
+    cases, reasons, bad_heads, cur = [], set(), [], None
     for line in block.splitlines():
         if line.startswith("### "):
             head = CASE_HEAD.match(line)
@@ -96,14 +119,19 @@ def parse_cases(text):
                 cur = None
                 continue
             cur = {"id": head.group(1), "title": (head.group(2) or "").strip(), "family": "", "steps": [],
-                   "bad_steps": [], "expected": ""}
+                   "bad_steps": [], "expected": "", "text": [line.rstrip()], **dict.fromkeys(LIVE_FIELDS, "")}
             cases.append(cur)
             continue
-        reason = re.match(r"^- no (error|permission) case:\s*\S", line)
+        reason = re.match(r"^- no (error|permission|empty) case:\s*\S", line)
         if reason:
             reasons.add(reason.group(1))
             continue
         if cur is None:
+            continue
+        cur["text"].append(line.rstrip())
+        field = LIVE_FIELD.match(line)
+        if field:
+            cur[field.group(1)] = field.group(2).strip()
             continue
         family = re.match(r"^family:\s*(.*)$", line)
         if family:
@@ -118,7 +146,7 @@ def parse_cases(text):
             cur["steps"].append(line)
         elif line.startswith("- "):
             cur["bad_steps"].append(line)
-    return block, cases, reasons, bad_heads
+    return cases, reasons, bad_heads
 
 
 def cases_hash(block):
@@ -174,6 +202,60 @@ def gate_read(paths, repos, findings_path):
     return errs
 
 
+def case_errors(cases, reasons, bad_heads, prefix, families, needed):
+    """The checks that a case in a spec and a case in cases.md share."""
+    errs = []
+    for line in bad_heads:
+        errs.append((f"{prefix}-CASE-HEADING", f"bad case heading, want '### VC-<nn> <title>': {line}"))
+    seen = set()
+    for c in cases:
+        if c["id"] in seen:
+            errs.append((f"{prefix}-CASE-DUP", f"{c['id']}: the id is used twice"))
+        seen.add(c["id"])
+        if c["family"] not in families:
+            errs.append((f"{prefix}-CASE-FAMILY", f"{c['id']}: family '{c['family']}' is not one of {list(families)}"))
+        if not c["steps"]:
+            errs.append((f"{prefix}-CASE-STEP", f"{c['id']}: no step line '- [<surface>] <step>'"))
+        for line in c["bad_steps"]:
+            errs.append((f"{prefix}-CASE-STEP", f"{c['id']}: a step needs a surface {list(SURFACES)}: {line}"))
+        if not c["expected"]:
+            errs.append((f"{prefix}-CASE-EXPECTED", f"{c['id']}: no 'expected:' line"))
+    if cases:
+        for family in needed:
+            if family not in reasons and not any(c["family"] == family for c in cases):
+                errs.append((f"{prefix}-NO-{family.upper()}-CASE",
+                             f"no {family} case and no line '- no {family} case: <reason>'"))
+    return errs
+
+
+def gate_cases(path, logins, limit):
+    """cases.md of the case writer. logins: the roles of the config; limit: how many cases the mission may have."""
+    text = read_text(path)
+    if text is None:
+        return [("CASES-FILE-MISSING", f"{path}: cannot be read")]
+    cases, reasons, bad_heads, covered = parse_case_file(text)
+    if not cases and not bad_heads:
+        return [("CASES-NO-CASES", "no case '### VC-<nn> <title>'")]
+    errs = case_errors(cases, reasons, bad_heads, "CASES", LIVE_FAMILIES, ("error", "permission", "empty"))
+    for c in cases:
+        if c["login"] not in logins:
+            errs.append(("CASES-LOGIN", f"{c['id']}: login '{c['login']}' is not one of {list(logins)}"))
+        for name in ("state", "data"):
+            if not c[name]:
+                errs.append(("CASES-FIELD", f"{c['id']}: no '{name}:' line"))
+        if not c["open"].startswith("/"):
+            errs.append(("CASES-OPEN", f"{c['id']}: 'open:' wants a path that starts with /"))
+        if not CASE_SOURCE.match(c["source"]):
+            errs.append(("CASES-SOURCE", f"{c['id']}: source '{c['source']}' is not ticket, comment, owner, choice A<n> or sibling <screen>"))
+        if c["base"] not in ("fails", "passes"):
+            errs.append(("CASES-BASE", f"{c['id']}: base '{c['base']}' is not fails or passes"))
+    if len(cases) > limit:
+        errs.append(("CASES-TOO-MANY", f"{len(cases)} cases, at most {limit}: move the lowest risk to '## Not covered'"))
+    if not covered:
+        errs.append(("CASES-NO-NOT-COVERED", "no section '## Not covered' (write 'none' when all is covered)"))
+    return errs
+
+
 def gate_spec(spec_path, findings_path):
     text = read_text(spec_path)
     if text is None:
@@ -185,26 +267,7 @@ def gate_spec(spec_path, findings_path):
     block, cases, reasons, bad_heads = parse_cases(text)
     if not cases:
         errs.append(("SPEC-NO-CASES", "no case between <!-- cases:start --> and <!-- cases:end -->"))
-    for line in bad_heads:
-        errs.append(("SPEC-CASE-HEADING", f"bad case heading, want '### VC-<nn> <title>': {line}"))
-    seen = set()
-    for c in cases:
-        if c["id"] in seen:
-            errs.append(("SPEC-CASE-DUP", f"{c['id']}: the id is used twice"))
-        seen.add(c["id"])
-        if c["family"] not in FAMILIES:
-            errs.append(("SPEC-CASE-FAMILY", f"{c['id']}: family '{c['family']}' is not one of {list(FAMILIES)}"))
-        if not c["steps"]:
-            errs.append(("SPEC-CASE-STEP", f"{c['id']}: no step line '- [<surface>] <step>'"))
-        for line in c["bad_steps"]:
-            errs.append(("SPEC-CASE-STEP", f"{c['id']}: a step needs a surface {list(SURFACES)}: {line}"))
-        if not c["expected"]:
-            errs.append(("SPEC-CASE-EXPECTED", f"{c['id']}: no 'expected:' line"))
-    if cases:
-        for family in ("error", "permission"):
-            if family not in reasons and not any(c["family"] == family for c in cases):
-                errs.append((f"SPEC-NO-{family.upper()}-CASE",
-                             f"no {family} case and no line '- no {family} case: <reason>'"))
+    errs += case_errors(cases, reasons, bad_heads, "SPEC", FAMILIES, ("error", "permission"))
     findings = read_text(findings_path)
     if findings is None:
         errs.append(("SPEC-NO-FINDINGS", f"{findings_path}: the requirement findings file is missing"))

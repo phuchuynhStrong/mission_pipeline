@@ -19,12 +19,12 @@
   mission_ops.py confirm-count <slug> <id>           # open CONFIRM boxes in <files>/qa-handoff.html
   mission_ops.py greptile-delay <slug> <id> [--seconds 300]
   mission_ops.py merge-watch <slug> <id> [--interval 300] [--deadline 21600]
-  mission_ops.py gate <slug> <id> <read|spec|plan|verify> [--repo key=path ...]
+  mission_ops.py gate <slug> <id> <read|spec|cases|plan|verify> [--repo key=path ...]
                                                      # one line: `pass` (exit 0) or `fail <n> <path>` (exit 1)
   mission_ops.py spec-check <slug> <id>              # Intent Contract audit -> spec-check.json (exit 1 on error)
   mission_ops.py diff-check <slug> <id>              # Pre-review static diff audit -> diff-check.json + .md (exit 1 on error)
   mission_ops.py lessons <slug> <id> [--days 30]     # Recent repo gate-block lessons -> factory-lessons.md
-  mission_ops.py freeze-cases <slug> <id>            # cases_hash <- the spec's cases block; prints it
+  mission_ops.py freeze-cases <slug> <id>            # cases_hash <- cases.md, else the spec's cases block; prints it
   mission_ops.py patterns-add <slug> <id> --stage S --key K [--class C]
   mission_ops.py patterns-escaped <slug> <id> --ticket T
   mission_ops.py patterns-repeat [--min 2] [--notice]  # keys seen in <min> or more missions, one JSON line each
@@ -43,6 +43,7 @@ import state  # noqa: E402
 import gates  # noqa: E402
 import quality_gates  # noqa: E402
 import flow_rules  # noqa: E402
+import live_cases  # noqa: E402
 
 GIT_STATE = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
 
@@ -936,14 +937,17 @@ def gate_repos(a, m):
 def cmd_gate(a, m):
     d = files_dir(a)
     findings, frozen = os.path.join(d, "requirement-findings.md"), m.get("cases_hash") or ""
-    if a.stage not in ("read", "spec", "plan", "verify"):
+    if a.stage not in ("read", "spec", "plan", "verify", "cases"):
         raise Refused(f"no gate for stage {a.stage}")
+    live = live_config() if a.stage == "cases" else None
     repos = gate_repos(a, m)
     try:
         if a.stage == "read":
             errs = gates.gate_read(list(stage(m, "read", "paths") or []), repos, findings)
         elif a.stage == "spec":
             errs = gates.gate_spec(stage(m, "spec", "path"), findings)
+        elif a.stage == "cases":
+            errs = gates.gate_cases(os.path.join(d, live_cases.CASES), live["roles"], live_cases.case_limit(m))
         elif a.stage == "plan":
             errs = gates.gate_plan(stage(m, "plan", "path"), stage(m, "spec", "path"), frozen)
         else:
@@ -965,9 +969,13 @@ def cmd_gate(a, m):
 
 
 def cmd_freeze_cases(a, m):
-    block, cases = gates.parse_cases(gates.read_text(stage(m, "spec", "path")) or "")[:2]
+    block = gates.read_text(os.path.join(files_dir(a), live_cases.CASES))
+    if block is not None:  # live cases: the whole file, also what it does not cover
+        cases = gates.parse_case_file(block)[0]
+    else:
+        block, cases = gates.parse_cases(gates.read_text(stage(m, "spec", "path")) or "")[:2]
     if block is None or not cases:
-        raise Refused("the spec has no case in a cases block")
+        raise Refused("no case in cases.md or in a cases block of the spec")
     m["cases_hash"] = gates.cases_hash(block)
     state.save(a.slug, a.id, m)
     print(m["cases_hash"])
@@ -1092,6 +1100,14 @@ def patterns_repeat(a):
                 noticed.append(key)
                 state.write_json(p, noticed)
     return 0
+
+
+# ---------- live cases (design 2026-12-23, part 3; the rules are in live_cases.py) ----------
+def live_config():
+    cfg = live_cases.read_config(state.ROOT)
+    if not cfg:
+        raise Refused(f"no app for live cases in {os.path.join(state.ROOT, live_cases.CONFIG)}")
+    return cfg
 
 
 def main():
