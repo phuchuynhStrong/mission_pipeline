@@ -23,11 +23,11 @@ def case_text(n, title="Row", base="fails", expected="it shows"):
 
 
 def file_text(*cases):
-    return "".join(cases) + "- no error case: x\n- no permission case: x\n- no empty case: x\n\n## Not covered\nnone\n"
+    return "<!-- cases:start -->\n" + "".join(cases) + "- no error case: x\n- no permission case: x\n- no empty case: x\n\n## Not covered\nnone\n<!-- cases:end -->\n"
 
 
 def parsed(*cases):
-    return gates.parse_case_file(file_text(*cases))[0]
+    return gates.parse_cases(file_text(*cases))[1]
 
 
 def rows(cases, commit="h1", **results):
@@ -346,14 +346,14 @@ class CommandTest(unittest.TestCase):
         for change in (lambda p: self.write(p, file_text(case_text(1, expected="easy"))), os.remove):
             change(os.path.join(self.files, "cases.md"))
             for cmd in (("live-start",), ("live-round", "--from", self.result(VC_01="pass")), ("live-verdict",), ("base-needed",),
-                        ("live-wrong", "--case", "VC-01", "--why", "x"), ("precheck-verdict", "--from", self.result(VC_01="pass"))):
+                        ("live-wrong", "--case", "VC-01", "--why", "x", "--dispatch", "d"), ("precheck-verdict", "--from", self.result(VC_01="pass"))):
                 self.assertEqual(self.ops(*cmd), (5, mission_ops.CHANGED_CASES), cmd)
 
     def test_a_wrong_case_goes_to_the_writer_then_to_the_owner(self):
         self.freeze(case_text(1), case_text(2))
-        ask = lambda case, why: self.ops("live-wrong", "--case", case, "--why", why)[0]
-        self.assertEqual([ask("VC-01", "a"), ask("VC-01", "a"), ask("VC-02", "a"), ask("VC-01", "b"), ask("VC-01", "a")], [0, 0, 0, 5, 0])
-        self.assertEqual(ask("VC-09", "a"), 3)
+        ask = lambda case, who: self.ops("live-wrong", "--case", case, "--why", "same words", "--dispatch", who)[0]
+        self.assertEqual([ask("VC-01", "d1"), ask("VC-01", "d1"), ask("VC-02", "d2"), ask("VC-01", "d3"), ask("VC-01", "d3")], [0, 0, 0, 5, 5])
+        self.assertEqual(ask("VC-09", "d4"), 3)
 
     def test_the_precheck_walks_the_frozen_cases(self):
         self.freeze(case_text(1), case_text(2))
@@ -369,6 +369,11 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(part(VC_02="pass")[1], "go: 1 passed, 0 failed, 0 not checked")
         self.assertIn("(1)", self.read("not-checked.md").splitlines()[0])
         self.assertNotIn("VC-02", self.read("not-checked.md"))
+        self.assertEqual(part(VC_02="fail")[0], 5)
+        for sha, code in ((self.mission()["cases_hash"], 0), ("other", 5)):
+            doc = {"frozen": {"sha256": sha}, "cases": [{"vc": "VC-01", "result": "pass"}, {"vc": "VC-02", "result": "pass"}]}
+            got = self.ops("precheck-verdict", "--from", self.write(os.path.join(self.files, "a.json"), json.dumps(doc)))
+            self.assertEqual(got[0], code, got)
         self.assertEqual(part(VC_02="fail")[0], 5)
         page = self.write(os.path.join(self.files, "owner-page.html"), "<body>hi</body>")
         self.assertEqual(self.ops("proof-table", "--into", page), (0, page))

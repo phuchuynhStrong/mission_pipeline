@@ -433,7 +433,7 @@ Names only: no behaviour, no rule, no expected result. Nothing new → "none" af
 ```
 Frozen cases: {cases_path}. Another person wrote them before the build. Walk each of them from a clean start, as it is written:
 its login, its state, its data (make your own records), its `open:` path, its steps. Judge only by its `expected:` line. Never
-change the file, never leave a case out. {changed_path} given: walk the cases of the changed screens and each one that has not
+change the file, never leave a case out. Sort the walk by `login:`, so that each login signs in one time. {changed_path} given: walk the cases of the changed screens and each one that has not
 passed; the script keeps the older results of the others. Then add your own cases only for what the diff changed and no frozen case covers.
 Each frozen case has its id in the field `vc` ("vc": "VC-03") of its row in the result JSON. One that you cannot walk has the result
 not-run and the reason. Your own cases have no `vc`. The app is `app` in the output of `python3 -I {plugin_root}/scripts/mission_ops.py live-config`.
@@ -463,7 +463,7 @@ Task of this run: {task}. Changed answers of the owner: {owner_choices} (empty o
 Change: write {cases_path}. You are the check on the people who design and build this change, so do not look at their work: never
 open a spec, a plan or a diff of this mission, also when you find one in docs/. When you need the app of today (a route, a sibling
 screen), read its code at HEAD.
-Form of each case, every line present:
+Form: the line `<!-- cases:start -->`, then the cases, the reasons and "## Not covered", then the line `<!-- cases:end -->`. Each case, every line present:
 ### VC-<nn> <title: what the user sees, in the words of the app>
 family: main | error | permission | empty | regression
 login: <one of `roles`>
@@ -483,7 +483,7 @@ Rules:
 - A case for an empty list or no record (family empty), for a failed read (family error: the app has a debug command failReads(<path
   part>, <status> or offline)) and for a login without the right (family permission). One does not apply → the line
   "- no empty case: <reason>", "- no error case: <reason>" or "- no permission case: <reason>", before "## Not covered".
-- At most {limit} cases, highest risk first. The rest goes under "## Not covered". This section is always there; write "none" when all is covered.
+- At most {limit} cases. Number them by risk, highest first. The rest goes under "## Not covered". This section is always there, before the end mark; write "none" when all is covered.
 By {task}
 - `first`: write the file.
 - `errors`: {task_file} lists what the check of the form found. Repair those lines, nothing else.
@@ -510,6 +510,7 @@ Change: run each named case one time on the app of {base_worktree}, as it is wri
 the ban in the common tail does not apply. Run `python3 -I {plugin_root}/scripts/mission_ops.py live-config`: `app` = the folder of the app,
 `driver` = the folder of the test tool. Read the guide of that tool and use only its commands to take a simulator, start the app, sign in,
 walk and release; not its own way to plan cases. It keeps the passwords: never read or type one.
+- Order: sort the cases by `login:`, so that each login signs in one time.
 - Data: make the records of each `data:` line in the local tenant. Their names start with "{id}". Write their ids in the result:
   the builder uses the same records. Leave them there.
 - Open the `open:` path with the debug command openRoute(<path>); make a read fail with failReads(<path part>, <status> or offline), and
@@ -538,6 +539,7 @@ driver: the ban in the common tail does not apply. Run `python3 -I {plugin_root}
 app, `driver` = the folder of the test tool. Use only its commands to take a simulator, start the app, sign in, walk and release. It keeps the
 passwords: never read or type one. openRoute(<path>) opens a screen; failReads(<path part>, <status> or offline) makes a read fail, failReads(off) ends it.
 1. {run_rule} = `all`: run every case. `changed`: run the cases of the screens that the files in {changed_path} draw, and each case it names.
+   Sort them by `login:`, so that each login signs in one time.
 2. After each run write {result_path} (the form is below) and run
    `python3 -I {plugin_root}/scripts/mission_ops.py live-round {slug} {id} --from {result_path}`. Its first word says what is next:
    - `fix`: find the cause of each named case and repair it in the app. Unit test for a changed rule, `flutter analyze` clean, commit with

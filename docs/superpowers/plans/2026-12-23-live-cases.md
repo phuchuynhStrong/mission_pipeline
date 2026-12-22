@@ -7,7 +7,7 @@ Everything here acts only on a mission with `flow.live_cases` on.
 
 | File | Change |
 |---|---|
-| `scripts/gates.py` | six more lines for each case, `parse_case_file`, `gate_cases` |
+| `scripts/gates.py` | six more lines for each case, the rules for the marks and headings, `gate_cases` |
 | `scripts/live_cases.py` (new) | the rules: config, may this mission have live cases, base table, loop limits, merge of results, proof table |
 | `scripts/flow_rules.py` | `precheck_verdict(doc, frozen, failed_before)` |
 | `scripts/mission_ops.py` | `gate cases`, `freeze-cases`, `precheck-verdict`; the new subcommands at the end of the list |
@@ -36,7 +36,7 @@ The spec section `## Names` starts with two lines for the script: `changes: <fol
 | `live-start` | `run all`, `run changed`, `skip: …`, `stop: …` | 0, 4, 5 |
 | `live-round --from F` (the worker) | `pass`, `fix: <ids>`, `full: …`, `stop: …` | 0, 6, 5 |
 | `live-verdict` | `done: …`, `bench: …`, `stop: …` | 0, 6, 5 |
-| `live-wrong --case VC-n --why T` | `ask: …`, `owner: …` | 0, 5 |
+| `live-wrong --case VC-n --why T --dispatch D` | `ask: …`, `owner: …` | 0, 5 |
 | `proof-table [--into PAGE]` | path | 0, 3 |
 
 Files in `<files>`: `cases.md`, `names.md`, `base-run.json`, `live-run.json`, `precheck-cases.json`, `case-wrong.md`, `proof-table.html`.
@@ -46,7 +46,7 @@ case and a restart: only the cases without a valid row run again.
 
 ## Tasks (test first, one commit each)
 
-1. Case form: the six lines, `parse_case_file`, `gate_cases`; `gate cases` and `freeze-cases`.
+1. Case form: the six lines, the marks, `gate_cases`; `gate cases` and `freeze-cases`.
 2. May this mission have live cases: config, `## Names`, the diff.
 3. Base run: worktree, needed, table.
 4. Live loop: start, rounds, limits, verdict, wrong case.
@@ -65,8 +65,7 @@ case and a restart: only the cases without a valid row run again.
 
 ## Tests
 
-Form: each missing line, a login that is not in the config, 24 and 6 cases, the old form in a spec, the hash of a file with a changed
-"Not covered". Needed: no config, another repo, `server`, a file outside the app, no screen, no section. Base: the four rows of the design
+Form: each missing line, a login that is not in the config, 24 and 6 cases, the old form in a spec, one mark without the other, a heading that is almost right. Needed: no config, another repo, `server`, a file outside the app, no screen, no section. Base: the four rows of the design
 table, a missing row, a rewrite only one time, a changed case. Loop: 3 fixes, 5 rounds, a partial pass asks for a full run, a changed hash,
 a commit after the run, a failed-before case, a blocked case. Precheck: a case with no row, a changed hash, a run of changed screens, two
 rows for one case, switch off = the output of today. Table: order, escaped text, a picture that is missing or too large.

@@ -24,7 +24,7 @@ python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py base-needed <slug> <id> 
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py base-verdict <slug> <id> --from <result file>   # exit 0 ok, 5 "rewrite: <ids>", 6 "bench: <ids>"
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py live-start <slug> <id>           # before each start of the loop: exit 0 "run all" | "run changed: <path>", 4 "skip", 5 "stop"
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py live-verdict <slug> <id>         # after "LIVE:": exit 0 "done: ...", 6 "bench", 5 "stop: ..."
-python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py live-wrong <slug> <id> --case <VC-n> --why '<why>'   # exit 0 the case writer decides, 5 "owner: ..."
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py live-wrong <slug> <id> --case <VC-n> --why '<why>' --dispatch <its dispatchId>   # exit 0 the case writer decides, 5 "owner: ..."
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py proof-table <slug> <id>          # -> <files>/proof-table.html
 ```
 
@@ -35,7 +35,8 @@ Exit 5 with the line `stop: cases.md changed after it was frozen`, from any of t
 | Field | Values |
 |---|---|
 | `stages.preflight.status` | `skipped` (no live cases), `active` (writer or prover at work), `done` |
-| `stages.preflight.writer` | the task that the case writer has now: `first`, `choices`, `rewrite`, `wrong`; `done` = the cases are frozen |
+| `stages.preflight.writer` | the task that the case writer has now: `first`, `choices`, `rewrite`, `wrong`, `again` (after a changed file); `done` = the cases are frozen |
+| `stages.preflight.wrong` | the id of the case for the task `wrong` |
 | `stages.preflight.writer_try` | `1`, or `2` after the form had errors |
 | `stages.preflight.prover` | ``, `active`, `done`; `prover_try` as above |
 | `stages.preflight.rewrite` | `asked`, then `done`: the one chance of the base run is used |
@@ -48,7 +49,7 @@ a lane, as for every worker. Lane names: `cases <task>`, `base run`, `live loop`
 On each `worker_done`: `settled+=`, release, then the step.
 
 **No live cases** (called "drop" below) = one `set`: `stages.build.live=skipped stages.preflight.status=skipped events+="no live cases: <why>"`. From
-then on the mission has the flow of `SKILL.md`, without the added blocks.
+then on the mission has the flow of `SKILL.md`, without the added blocks. All tasks are done and no worker of the mission runs → step 7 in the same step.
 
 ## L1. Start, beside the planner
 
@@ -70,7 +71,7 @@ then on the mission has the flow of `SKILL.md`, without the added blocks.
 
 `STAYS: <id>` (task `wrong` only) → `stages.preflight.writer=done`, then L4 with `{decisions}` = `<id> stays as it is; the reason is in <files>/case-wrong.md`.
 
-`stages.preflight.choices` is set and the writer is `done` → L5 now.
+`stages.preflight.choices` is set and the writer is `done` → L5 now, in place of L3.
 
 ## L3. Base run, beside the build
 
@@ -79,7 +80,7 @@ at the end of L2 and at the end of step 5; the later of the two starts it. It ne
 
 1. `base-needed`: exit 4 → `base-verdict` with no `--from` and point 3. Exit 0 → point 2.
 2. `base-worktree` → `{base_worktree}`. Start **prover** with `--worktree path:<repo>`, `{run_ids}` = the ids that `base-needed` printed,
-   `{result_path}`=`<files>/base-part.json`, `stages.preflight.prover=active stages.preflight.prover_try=1`. `base-worktree` fails → a notice, then as "bench" with
+   `{result_path}`=`<files>/base-part.json`, `stages.preflight.status=active stages.preflight.prover=active stages.preflight.prover_try=1`. `base-worktree` fails → a notice, then as "bench" with
    `base-verdict` with no `--from`.
 3. On `BASE:` → `base-verdict --from <files>/base-part.json`, `stages.preflight.prover=done stages.preflight.path=<files>/base-run.json`. The first word:
    - `ok` → `stages.preflight.status=done events+="base run: <line>"`.
@@ -119,20 +120,20 @@ The limits are in the script (the same case fails after 3 fixes, or 5 rounds): n
 ## L5. A changed early choice
 
 Step 3b stays as it is. In each `set` there that clears `choices_pending` (the planner runs once more, or Back to build), also
-`stages.preflight.choices='<the line>'`, unless `stages.build.live=skipped`. When `stages.preflight.choices` is set and no case writer runs (after that
-planner's `worker_done`, else at once): `live-names`, then **case_writer** with `{task}`=`choices`, `{owner_choices}`=`<files>/owner-choices.md`,
+`stages.preflight.choices='<the line>'`, unless `stages.build.live=skipped`. When `stages.preflight.choices` is set and no case writer and no prover runs (after that
+planner's `worker_done`, at the end of L2 or of L3, else at once; a file that changes under a running prover spoils its result): `live-names`, then **case_writer** with `{task}`=`choices`, `{owner_choices}`=`<files>/owner-choices.md`,
 `writer=choices writer_try=1 stages.preflight.status=active stages.preflight.choices=null`. Then L2 and L3: only the changed cases run on the old code.
 
 ## L6. A case that the builder calls wrong
 
-`live-wrong --case <id> --why '<why>'`. `stages.build.live` stays `active`, so the loop keeps its count.
-- Exit 0 → **case_writer** with `{task}`=`wrong <id>`, `{task_file}`=`<files>/case-wrong.md`, `writer=wrong writer_try=1`. `CASES:` → L2, L3 (this case only), L4.
+`live-wrong --case <id> --why '<why>' --dispatch <dispatchId of that builder>`. `stages.build.live` stays `active`, so the loop keeps its count.
+- Exit 0 → **case_writer** with `{task}`=`wrong <id>`, `{task_file}`=`<files>/case-wrong.md`, `writer=wrong writer_try=1 wrong=<id>`. `CASES:` → L2, L3 (this case only), L4.
   `STAYS:` → L2.
 - Exit 5 with `owner:` → one card with both readings: `attention.reason="case <id>: builder and case writer disagree"`, `state.py escalate <slug> <id>
   --station escalation --question 'Case <id>: the builder says it is wrong: <why>. Who is right?' --option 'The case is right' --option 'The case is wrong'
   --option 'Abort mission' --detail <files>/case-wrong.md`, `events+="inbox item <item id>"`. His word: "The case is right" → L4 with `{decisions}` = his word and the id.
   "The case is wrong" or other text → save it as `owner-choices.md` when there is none, else add it (`state.py file append`), then **case_writer** with
-  `{task}`=`wrong <id>`, `{task_file}` and that `{owner_choices}`; go on as for exit 0. "Abort mission" → step 10.
+  `{task}`=`wrong <id>`, `{task_file}` and that `{owner_choices}`, the same fields; go on as for exit 0. "Abort mission" → step 10.
 
 ## L7. After the loop
 
@@ -146,22 +147,24 @@ planner's `worker_done`, else at once): `live-names`, then **case_writer** with 
 ## The file changed
 
 Nobody may change `cases.md` after the freeze, only the case writer in L2. From `live-start` or `live-verdict` → as `STOP:` in L4. From `base-needed` or `base-verdict`
-→ the same stop, with station `escalation` when no builder ran yet. From `precheck-verdict` → its normal `stop`. "Retry" → **case_writer** with `{task}`=`first`, then L2.
+→ the same stop, with station `escalation` when no builder ran yet. From `precheck-verdict` → its normal `stop`. "Retry" → **case_writer** with `{task}`=`first`,
+`stages.build.live="" stages.preflight.status=active writer=again writer_try=1`, then L2.
 
 ## Restart
 
 At Binding, for each open mission with `flow.live_cases` whose `stages.build.live` is not `done` or `skipped`: `worker-show` on its last dispatch without `settled`.
-Still running → wait. Ended with a `worker_done` → take the step of that role. Ended with none → lane end `failed`, then the row below.
+Still running → wait. Ended with a `worker_done` → take the step of that role. Ended with none → lane end `failed`, then the first row below that fits.
 
 | State | Do |
 |---|---|
+| `attention` set (a card is open) | wait for the answer; start nothing |
 | spec done, `preflight.status=skipped`, `build.live` empty | L1 |
-| `writer` is `first`, `choices`, `rewrite` or `wrong` | `gate … cases`: exit 0 and task `first` → L2; else start the same task again |
+| `writer` is not `done` | `first`: `gate … cases`, exit 0 → L2. Any other task, or another exit → start the same task again (`wrong` with the id in `stages.preflight.wrong`) |
 | `preflight.choices` set | L5 |
 | `writer=done`, `prover` not `active`, `preflight.status=active` | L3 |
 | `prover=active` | `base-verdict --from <files>/base-part.json`, then L3 point 1: only the cases with no result run |
 | `preflight.status=done`, `done == tasks`, `build.live` empty | L4 |
-| `build.live=active` | `live-verdict`: exit 0 → L4 point 3; else L4 point 2, the count goes on |
+| `writer=done`, `build.live=active` | `live-verdict`: exit 0 → L4 point 3; else L4 point 2, the count goes on |
 | `build.live=failed` | the open card of the stop; none → write it again |
 
 Each command can run two times: a second run gives the same answer and counts nothing twice.

@@ -784,6 +784,11 @@ def cmd_precheck_verdict(a, m):
         print(CHANGED_CASES)
         return 5
     if cases:
+        walked = doc.get("frozen") if isinstance(doc, dict) else None
+        walked = walked.get("sha256") if isinstance(walked, dict) else None
+        if walked and walked != m["cases_hash"]:  # the first tool says which list it read
+            print("stop: the precheck walked another list than the frozen one")
+            return 5
         kept = store_check_rows(a, m, cases, doc)  # a run of the changed screens leaves the older results valid
         frozen = [(c["id"], c["title"]) for c in cases if kept.get(c["id"], {}).get("result") != "pass"]
         v = flow_rules.precheck_verdict(doc, frozen, older_defects(a, cases))
@@ -983,11 +988,10 @@ def cmd_gate(a, m):
 
 
 def cmd_freeze_cases(a, m):
-    block = gates.read_text(os.path.join(files_dir(a), live_cases.CASES))
-    if block is not None:  # live cases: the whole file, also what it does not cover
-        cases = gates.parse_case_file(block)[0]
-    else:
-        block, cases = gates.parse_cases(gates.read_text(stage(m, "spec", "path")) or "")[:2]
+    text = gates.read_text(os.path.join(files_dir(a), live_cases.CASES))
+    if text is None:  # no live cases: the spec holds them
+        text = gates.read_text(stage(m, "spec", "path")) or ""
+    block, cases = gates.parse_cases(text)[:2]
     if block is None or not cases:
         raise Refused("no case in cases.md or in a cases block of the spec")
     m["cases_hash"] = gates.cases_hash(block)
@@ -1139,10 +1143,8 @@ def frozen_cases(a, m):
     """The frozen cases. Refused when nothing is frozen; None when cases.md is not the frozen file any more."""
     if not m.get("cases_hash"):
         raise Refused("the cases are not frozen: run freeze-cases")
-    text = gates.read_text(live_file(a, live_cases.CASES))
-    if text is None or gates.cases_hash(text) != m["cases_hash"]:
-        return None
-    return gates.parse_case_file(text)[0]
+    block, cases = gates.parse_cases(gates.read_text(live_file(a, live_cases.CASES)) or "")[:2]
+    return cases if block is not None and gates.cases_hash(block) == m["cases_hash"] else None
 
 
 CHANGED_CASES = "stop: cases.md changed after it was frozen"
@@ -1384,14 +1386,15 @@ def cmd_live_wrong(a, m):
         return 5
     if a.case not in {c["id"] for c in cases}:
         raise Refused(f"{a.case} is not a frozen case")
-    p, line = live_file(a, "case-wrong.md"), f"- {a.case} | builder: {' '.join(a.why.split())}"
-    said = (gates.read_text(p) or "").splitlines()
-    if line not in said:  # the same message after a restart does not count again
-        state.append_text(p, line)
-        said.append(line)
-    mine = [x for x in said if x.startswith(f"- {a.case} | builder: ")]
-    print(f"{'ask the case writer' if mine.index(line) == 0 else 'owner'}: {a.case}; {p}")
-    return 0 if mine.index(line) == 0 else 5
+    p, head = live_file(a, "case-wrong.md"), f"- {a.case} | builder "
+    mine = [x for x in (gates.read_text(p) or "").splitlines() if x.startswith(head)]
+    me = f"{head}{a.dispatch}: "  # the same worker after a restart does not count again
+    if not any(x.startswith(me) for x in mine):
+        mine.append(me + " ".join(a.why.split()))
+        state.append_text(p, mine[-1])
+    first = mine[0].startswith(me)
+    print(f"{'ask the case writer' if first else 'owner'}: {a.case}; {p}")
+    return 0 if first else 5
 
 
 def live_frozen(a, m):
@@ -1458,6 +1461,7 @@ def add_live_commands(sub, cmds):
     cmds["live-round"][1].add_argument("--from", dest="src", required=True)
     cmds["live-wrong"][1].add_argument("--case", required=True)
     cmds["live-wrong"][1].add_argument("--why", required=True)
+    cmds["live-wrong"][1].add_argument("--dispatch", required=True)
     cmds["proof-table"][1].add_argument("--into")
 
 

@@ -13,7 +13,7 @@ File formats (design 5.17):
     case            ### VC-<nn> <title> / family: <f> / - [<surface>] <step> / expected: <text>
     no-case reason  - no error case: <reason>   |   - no permission case: <reason>
   cases.md          the same case form with six more lines: login, state, data, open, source, base (design 2026-12-23);
-                    no comment lines around it; a third reason line - no empty case: <reason>; then ## Not covered
+                    between the same marks; a third reason line - no empty case: <reason>; then ## Not covered
   case-task block   <!-- case-tasks:start --> ... <!-- case-tasks:end -->, lines VC-<nn>: T<n>[, T<n>]
   tier              tier: <value>                               (in the plan)
   found defect      - FD-<nn> | <place> | <in scope|out of scope> | <open|closed> | <who> | <evidence>
@@ -39,6 +39,8 @@ SPEC_SECTIONS = ("Goal", "Design")
 CITE = re.compile(r"\[([A-Za-z][A-Za-z0-9_.-]*):([^\]\s:]+):(\d+)(?:-(\d+))?\]")
 LOOSE_CITE = re.compile(r"\[([A-Za-z][A-Za-z0-9_.-]*):[^\]\n]*\]")  # starts like a citation; must then be a full one
 CASE_HEAD = re.compile(r"^### (VC-\d+)(?:\s+(.*))?$")
+HEADING = re.compile(r"^\s*#{1,6}(?:\s|VC-)", re.I)
+LIKE_CASE_HEAD = re.compile(r"^\s*#{1,6}\s*VC-", re.I)  # must then be a real one: a case is never lost without a word
 FINDING = re.compile(r"^- (RQ-\d+) \| ([^|]+?) \| (.+?) \| (.+)$")
 RESOLUTION = re.compile(r"^- (RQ-\d+):\s*\S", re.M)
 CASES = re.compile(r"<!-- cases:start -->\n(.*?)<!-- cases:end -->", re.S)
@@ -91,16 +93,17 @@ def parse_findings(text):
 
 def parse_cases(text):
     """(block text or None, cases, no-case reasons, bad heading lines) of a spec."""
+    text = text.lstrip(chr(0xFEFF))  # a byte order mark
     hit = CASES.search(text)
-    if not hit:
+    if not hit or marks_error(text):
         return None, [], set(), []
     return (hit.group(1), *parse_block(hit.group(1)))
 
 
-def parse_case_file(text):
-    """(cases, no-case reasons, bad heading lines, has a section "Not covered") of a cases.md."""
-    parts = NOT_COVERED.split(text, maxsplit=1)
-    return (*parse_block(parts[0]), len(parts) == 2)
+def marks_error(text):
+    """Why the marks around the cases are wrong, or "". No mark at all is no error here: the file has no cases."""
+    count = tuple(len(re.findall(rf"^<!-- cases:{word} -->\s*$", text, re.M)) for word in ("start", "end"))  # not one in a sentence
+    return "" if count in ((0, 0), (1, 1)) else f"want one start mark and one end mark, found {count[0]} and {count[1]}"
 
 
 def case_key(case):
@@ -112,7 +115,10 @@ def parse_block(block):
     """(cases, no-case reasons, bad heading lines)."""
     cases, reasons, bad_heads, cur = [], set(), [], None
     for line in block.splitlines():
-        if line.startswith("### "):
+        if HEADING.match(line):
+            if not line.startswith("### ") and not LIKE_CASE_HEAD.match(line):
+                cur = None  # another heading ends the case
+                continue
             head = CASE_HEAD.match(line)
             if not head:  # e.g. `### VC-02a`: not a case; its lines must not join the case before it
                 bad_heads.append(line)
@@ -233,10 +239,12 @@ def gate_cases(path, logins, limit):
     text = read_text(path)
     if text is None:
         return [("CASES-FILE-MISSING", f"{path}: cannot be read")]
-    cases, reasons, bad_heads, covered = parse_case_file(text)
+    marks = marks_error(text)
+    errs = [("CASES-CASES-MARKS", marks)] if marks else []
+    block, cases, reasons, bad_heads = parse_cases(text)
     if not cases and not bad_heads:
-        return [("CASES-NO-CASES", "no case '### VC-<nn> <title>'")]
-    errs = case_errors(cases, reasons, bad_heads, "CASES", LIVE_FAMILIES, ("error", "permission", "empty"))
+        return errs + [("CASES-NO-CASES", "no case '### VC-<nn> <title>' between <!-- cases:start --> and <!-- cases:end -->")]
+    errs += case_errors(cases, reasons, bad_heads, "CASES", LIVE_FAMILIES, ("error", "permission", "empty"))
     for c in cases:
         if c["login"] not in logins:
             errs.append(("CASES-LOGIN", f"{c['id']}: login '{c['login']}' is not one of {list(logins)}"))
@@ -251,8 +259,8 @@ def gate_cases(path, logins, limit):
             errs.append(("CASES-BASE", f"{c['id']}: base '{c['base']}' is not fails or passes"))
     if len(cases) > limit:
         errs.append(("CASES-TOO-MANY", f"{len(cases)} cases, at most {limit}: move the lowest risk to '## Not covered'"))
-    if not covered:
-        errs.append(("CASES-NO-NOT-COVERED", "no section '## Not covered' (write 'none' when all is covered)"))
+    if not NOT_COVERED.search(block):
+        errs.append(("CASES-NO-NOT-COVERED", "before the end mark: no section '## Not covered' (write 'none' when all is covered)"))
     return errs
 
 
@@ -265,6 +273,9 @@ def gate_spec(spec_path, findings_path):
         if not re.search(rf"^## {name}\b", text, re.M):
             errs.append(("SPEC-SECTION-MISSING", f"no section '## {name}'"))
     block, cases, reasons, bad_heads = parse_cases(text)
+    marks = marks_error(text)
+    if marks:
+        errs.append(("SPEC-CASES-MARKS", marks))
     if not cases:
         errs.append(("SPEC-NO-CASES", "no case between <!-- cases:start --> and <!-- cases:end -->"))
     errs += case_errors(cases, reasons, bad_heads, "SPEC", FAMILIES, ("error", "permission"))

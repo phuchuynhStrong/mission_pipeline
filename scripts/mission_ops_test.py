@@ -9,7 +9,8 @@ OPS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mission_ops.py")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I drops the script folder
 import gates  # noqa: E402
 
-CASES_OK = """### VC-01 The row shows
+CASES_OK = """<!-- cases:start -->
+### VC-01 The row shows
 family: main
 login: technician
 state: open
@@ -26,6 +27,7 @@ expected: the row shows
 
 ## Not covered
 none
+<!-- cases:end -->
 """
 
 
@@ -1106,12 +1108,13 @@ class GateTest(OpsCase):
         self.assertEqual(self.ops("gate", "app", "m1", "cases").stdout, "pass\n")
         spec_hash = gates.cases_hash(gates.parse_cases(SPEC_OK)[0])
         frozen = self.ops("freeze-cases", "app", "m1").stdout.strip()
-        self.assertEqual(frozen, gates.cases_hash(CASES_OK))
+        self.assertEqual(frozen, gates.cases_hash(gates.parse_cases(CASES_OK)[0]))
         self.assertNotEqual(frozen, spec_hash)
         self.write(cases, "# Cases\n")
         self.assertEqual(self.ops("freeze-cases", "app", "m1").returncode, 3)  # never falls back to the spec
-        seven = "".join(CASES_OK.split("- no error")[0].replace("VC-01", f"VC-{i:02}") for i in range(1, 8))
-        self.write(cases, seven + "- no error" + CASES_OK.split("- no error")[1])
+        one = CASES_OK.split("- no error")[0].replace("<!-- cases:start -->\n", "")
+        seven = "".join(one.replace("VC-01", f"VC-{i:02}") for i in range(1, 8))
+        self.write(cases, "<!-- cases:start -->\n" + seven + "- no error" + CASES_OK.split("- no error")[1])
         self.assertEqual(self.ops("gate", "app", "m1", "cases").stdout, "pass\n")
         self.set(risk_tier="fast")
         self.assertEqual(self.ops("gate", "app", "m1", "cases").returncode, 1)
