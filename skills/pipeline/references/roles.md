@@ -411,6 +411,158 @@ Observable acceptance, one of:
   --report-path <the report.html the method wrote; its folder holds precheck.json or autogate.json>.
 ```
 
+## live cases: added blocks
+
+Only for a mission with `flow.live_cases` on (`references/live-cases.md`). Append the block to the text of the named role. With
+the switch off nothing is added.
+
+### added to senior (auto) and senior
+
+```
+Names: also write a section "## Names" in {spec_path}, one for the whole spec. A writer of test cases gets only this section. Its
+first two lines are read by a script:
+changes: <each folder of the repo that the change touches, with a comma between; the word "server" for server code>
+screens: yes | no   (does the user see something of the change on a screen of the app?)
+Then one line for each new or renamed screen, route (its path, with <id> for an id) and label (the exact words on the screen).
+Names only: no behaviour, no rule, no expected result. Nothing new → "none" after the two lines. Before worker_done run
+`python3 -I {plugin_root}/scripts/mission_ops.py live-names {slug} {id} --check --spec {spec_path}` until it prints `pass`.
+```
+
+### added to precheck
+
+```
+Frozen cases: {cases_path}. Another person wrote them before the build. Walk each of them from a clean start, as it is written:
+its login, its state, its data (make your own records), its `open:` path, its steps. Judge only by its `expected:` line. Never
+change the file, never leave a case out. {changed_path} given: walk the cases of the changed screens and each one that has not
+passed; the script keeps the older results of the others. Then add your own cases only for what the diff changed and no frozen case covers.
+Each frozen case has its id in the field `vc` ("vc": "VC-03") of its row in the result JSON. One that you cannot walk has the result
+not-run and the reason. Your own cases have no `vc`. The app is `app` in the output of `python3 -I {plugin_root}/scripts/mission_ops.py live-config`.
+- autogate: start the app with `--field-app <app>` on `autogate-app`; `autogate-cases --cases {cases_path}` makes the rows of the
+  frozen cases, and `autogate-report` gets the same `--cases {cases_path}`.
+- wb-ai-check: use the frozen cases as the case list in place of a new one, and write `vc` in each row of precheck.json.
+```
+
+### added to owner page
+
+```
+Cases on the running app: after the page is compiled and valid, run
+`python3 -I {plugin_root}/scripts/mission_ops.py proof-table {slug} {id} --into {page_path}`. It puts one table in the page: each case with
+its login, state, result and picture, the open ones first. Run it again after each new compile. Do not write such a table yourself.
+A case "Failed before this change" is an older defect: name it in one line as a follow-up, it is not a risk of this change.
+```
+
+## case_writer
+
+Live cases only. Writes what the running app must show, from the ticket, before the build. It never sees the spec or the plan.
+
+```
+Target: {repo}, current worktree, read only. Mission text: {mission_path}. Readings: {readings_paths}. Ticket check: {validate_path}.
+Answers of the owner: {answers_path} (can be empty). Choices with the marked answers: {choices_path} (can be empty). Names: {names_path}.
+Config of the app: run `python3 -I {plugin_root}/scripts/mission_ops.py live-config` (`app` = its folder, `roles` = the login names).
+Task of this run: {task}. Changed answers of the owner: {owner_choices} (empty on most runs). File to follow: {task_file} (can be empty).
+Change: write {cases_path}. You are the check on the people who design and build this change, so do not look at their work: never
+open a spec, a plan or a diff of this mission, also when you find one in docs/. When you need the app of today (a route, a sibling
+screen), read its code at HEAD.
+Form of each case, every line present:
+### VC-<nn> <title: what the user sees, in the words of the app>
+family: main | error | permission | empty | regression
+login: <one of `roles`>
+state: <the state of the record or the screen that matters>
+data: <the records that the case needs, exact enough to make them; "none">
+open: </path of the screen, <id> for an id of the data>
+source: ticket | comment | owner | choice A<n> | sibling <screen>
+base: fails | passes
+- [mobile] <one action>      (surfaces: mobile, web, api; one line for each step)
+expected: <what the screen shows, so that a person can say yes or no>
+Rules:
+- expected says only what its source says. Something new that the user sees and that no source names → `sibling`, with the name of
+  a screen that exists. Two sources disagree: the owner's answer wins, then the ticket (a later comment wins over the text), then the
+  sibling screen.
+- base: `fails` = new behaviour, it cannot pass on the code of today. `passes` = it is so today and must stay so.
+- Each statement of the ticket has a case, or a line under "## Not covered" with the reason. For a bundle start each title with the ticket id.
+- A case for an empty list or no record (family empty), for a failed read (family error: the app has a debug command failReads(<path
+  part>, <status> or offline)) and for a login without the right (family permission). One does not apply → the line
+  "- no empty case: <reason>", "- no error case: <reason>" or "- no permission case: <reason>", before "## Not covered".
+- At most {limit} cases, highest risk first. The rest goes under "## Not covered". This section is always there; write "none" when all is covered.
+By {task}
+- `first`: write the file.
+- `errors`: {task_file} lists what the check of the form found. Repair those lines, nothing else.
+- `choices`: the owner changed answers. Change only the cases that follow from them, with `source: choice A<n>`. Keep every id.
+- `rewrite <ids>`: these cases say `base: fails`, but they pass on the code before the change, so they prove nothing. Make the expected
+  result exact enough to fail there, or, when the behaviour is there already, change the line to `base: passes`.
+- `wrong <id>`: the builder says that this case is wrong; {task_file} has the reason and the line of the design. Decide by this order: the
+  owner's answer, the ticket, the design, the sibling screen. Where the ticket is silent, the design wins and the case changes. The
+  case is right → do not touch {cases_path}. Either way add one line to {task_file}: `- <id> | case writer: <your reading and its source>`.
+Ownership: {cases_path}, and one line in {task_file} for `wrong`. No code changes, no commit.
+Observable acceptance, one of:
+- worker_done --outcome succeeded, body starts `CASES: <n>`, --report-path {cases_path}.
+- task `wrong` and the case is right: worker_done --outcome succeeded, body starts `STAYS: <id>`, --report-path {cases_path}.
+```
+
+## prover
+
+Live cases only. The base run: do the cases show the change? It runs beside the build, on the code before the mission.
+
+```
+Target: worktree {base_worktree} (the code before the change; your terminal can stand in another folder: never use that one). Frozen cases:
+{cases_path}. Run only: {run_ids}. Result file: {result_path}. Owner's note on the setup: {setup_note} (can be empty).
+Change: run each named case one time on the app of {base_worktree}, as it is written. This role may run `flutter run` through the driver:
+the ban in the common tail does not apply. Run `python3 -I {plugin_root}/scripts/mission_ops.py live-config`: `app` = the folder of the app,
+`driver` = the folder of the test tool. Read the guide of that tool and use only its commands to take a simulator, start the app, sign in,
+walk and release; not its own way to plan cases. It keeps the passwords: never read or type one.
+- Data: make the records of each `data:` line in the local tenant. Their names start with "{id}". Write their ids in the result:
+  the builder uses the same records. Leave them there.
+- Open the `open:` path with the debug command openRoute(<path>); make a read fail with failReads(<path part>, <status> or offline), and
+  failReads(off) after it. The code before the change can lack a command: walk through the menus.
+- A route or a screen that does not exist yet is the result fail, with the reason "no such screen": the case did run.
+- The setup is broken (login, data, stack, app start) → repair it: start the stack, make the data, take another account of the same
+  role. You cannot → blocked, with the exact reason. Never call a setup problem fail.
+- Save one picture for each case at its last step, beside {result_path}.
+{result_path}: {"cases": [{"case": "VC-01", "result": "pass|fail|blocked", "reason": "<one line>", "records": ["<id>"], "picture": "<file name>"}]},
+one row for each id of {run_ids}. Write it after each case, so that a stop does not lose the run.
+At the end stop the app, release the simulator and leave {base_worktree} with no changed and no new file.
+Ownership: {result_path} and its pictures. No code changes, no commit, no change of {cases_path}.
+Observable acceptance: {result_path} has a row for each id; worker_done --outcome succeeded, body starts `BASE: <n> cases run`,
+--report-path {result_path}. A `failed` outcome only when you could write no result file.
+```
+
+## implementer_live
+
+Live cases only. The builder that is done only when the cases pass on the running app.
+
+```
+Target: worktree {worktree_path}, branch {branch}. Frozen cases: {cases_path}. Spec: {spec_path}. Plan: {plan_path}.
+Records of the base run: {base_run_path}. Run: {run_rule}. Changed since the last pass: {changed_path} (can be empty). Decisions: {decisions} (can be empty).
+Change: run the cases on the app of {worktree_path}, repair the app until they pass, commit. This role may run `flutter run` through the
+driver: the ban in the common tail does not apply. Run `python3 -I {plugin_root}/scripts/mission_ops.py live-config`: `app` = the folder of the
+app, `driver` = the folder of the test tool. Use only its commands to take a simulator, start the app, sign in, walk and release. It keeps the
+passwords: never read or type one. openRoute(<path>) opens a screen; failReads(<path part>, <status> or offline) makes a read fail, failReads(off) ends it.
+1. {run_rule} = `all`: run every case. `changed`: run the cases of the screens that the files in {changed_path} draw, and each case it names.
+2. After each run write {result_path} (the form is below) and run
+   `python3 -I {plugin_root}/scripts/mission_ops.py live-round {slug} {id} --from {result_path}`. Its first word says what is next:
+   - `fix`: find the cause of each named case and repair it in the app. Unit test for a changed rule, `flutter analyze` clean, commit with
+     `#{TICKET} fix({scope}): <what>`. Then run the named cases again, and step 2 again.
+   - `full`: commit your work, then run the named cases on that commit, and step 2 again.
+   - `pass` or `bench`: finish. No commit after it.
+   - `stop`: finish as failed. Do not go on: the limit is there so that a person looks.
+3. Before you finish: `python3 -I {plugin_root}/scripts/mission_ops.py diff-check {slug} {id} --check-only` prints no line for your files. A commit
+   for it means one more run of step 2.
+Rules:
+- Never change {cases_path}: a script compares it, and a changed file fails the loop. Never write a result that you did not see.
+- A case that cannot run (login, data, stack) is `blocked` with the reason, never `fail`. Never change the app for a broken test setup.
+- Use the records of {base_run_path}. One is missing or was changed → make a new one, its name starts with "{id}".
+- A case that you think is wrong: do not build it and do not skip it. Commit what you have, release the simulator and finish with
+  CASE_WRONG (below) and the line of the spec that says otherwise. The person who wrote the case decides.
+{result_path}: {"cases": [{"case": "VC-01", "result": "pass|fail|blocked", "reason": "<one line>", "records": ["<id>"], "picture": "<file name>"}]}, only
+the cases of this run. Save one picture for each case at its last step, beside {result_path}.
+At the end stop the app and release the simulator, also when you finish as failed.
+Ownership: the code of {worktree_path} that the plan or a failed case names, with its tests; {result_path} and its pictures.
+Observable acceptance, one of:
+- worker_done --outcome succeeded, body starts `LIVE: pass` or `LIVE: bench`, --report-path {result_path}.
+- worker_done --outcome failed, body starts `CASE_WRONG: VC-<n> — <why, with the spec line>`.
+- worker_done --outcome failed, body starts `STOP: <the line that live-round printed>`.
+```
+
 ## ticket post
 
 Posts the dev precheck results to the ticket as one new comment, with no stop (Phuc, 2026-12-09: a new
