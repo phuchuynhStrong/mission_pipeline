@@ -8,8 +8,17 @@
   loop        fix, full, pass or bench; its limits
   proof       the table with the pictures inside the file
 """
+import base64
+import html
 import json
 import os
+import re
+import subprocess
+import tempfile
+
+import flow_rules
+import gates
+import quality_gates
 
 CONFIG = "live-cases.json"
 CASES = "cases.md"
@@ -34,3 +43,272 @@ def read_config(root):
 
 def case_limit(m):
     return CASES_MAX_FAST if m.get("risk_tier") == "fast" else CASES_MAX
+
+
+def write_problem(cfg):
+    """Why this config cannot be used, or ""."""
+    if not cfg["repo"] or "/" in cfg["repo"]:
+        return "--repo wants the folder name of the repo"
+    if not cfg["app"] or ".." in cfg["app"].split("/"):
+        return "--app wants the folder of the app in the repo"
+    if not cfg["roles"] or not all(re.fullmatch(r"[a-z][a-z0-9-]*", r) for r in cfg["roles"]):
+        return "--role wants one or more names of logins (a-z, 0-9, -)"
+    return ""
+
+
+# ---------- may this mission have live cases ----------
+CHANGES = re.compile(r"^(?:- )?changes:\s*(.+)$", re.M)
+SCREENS = re.compile(r"^(?:- )?screens:\s*(yes|no)\s*$", re.M)
+SERVER_EXTS = (".cs", ".sql", ".proto", ".php", ".scala")  # besides the ones that quality_gates counts as code
+
+
+def names_section(spec_text):
+    return quality_gates.extract_section(spec_text or "", "Names")
+
+
+def names_errors(section):
+    if not section:
+        return ["no section '## Names'"]
+    return ([] if CHANGES.search(section) else ["no line 'changes: <folder>[, <folder>]' (or 'server')"]) + \
+        ([] if SCREENS.search(section) else ["no line 'screens: yes' or 'screens: no'"])
+
+
+def under(path, folder):
+    folder = folder.strip("/")
+    return path == folder or path.startswith(folder + "/")
+
+
+def needed(cfg, slug, m, section, files):
+    """(yes or no, one line why). files = changed files of the branch; none before the build."""
+    if not cfg:
+        return False, "no app is configured for live cases"
+    if m.get("mode") == "plan":
+        return False, "plan mode builds nothing"
+    if slug != cfg["repo"]:
+        return False, "the mission is not in the repo of the configured app"
+    errors = names_errors(section)
+    if errors:
+        return False, f"the spec cannot be read by the script: {'; '.join(errors)}"
+    folders = [x.strip().strip("`").strip("/") for x in CHANGES.search(section).group(1).split(",") if x.strip().strip("`").strip("/")]
+    if any(f.lower() == "server" for f in folders):
+        return False, "it changes server code"
+    code = [f for f in files if quality_gates._is_prod_code(f) or f.lower().endswith(SERVER_EXTS)]
+    for what in (folders, code):
+        other = [f for f in what if not any(under(f, ok) for ok in [cfg["app"], *cfg["shared"]])]
+        if other:
+            return False, f"it changes {other[0]}, outside of the configured app"
+    if not any(under(f, cfg["app"]) for f in folders) or (code and not any(under(f, cfg["app"]) for f in code)):
+        return False, "it does not change the configured app"
+    if SCREENS.search(section).group(1) == "no":
+        return False, "it has no screen"
+    return True, "it changes only the configured app"
+
+
+# ---------- results: one row for each frozen case ----------
+class BadResult(Exception):
+    pass
+
+
+ORDER = {"pass": 0, "blocked": 1, "fail": 2}  # two rows for one case: the worst one counts
+
+
+def result_word(v):
+    w = str(v or "").strip().lower()
+    return "pass" if w in flow_rules.PASS else "fail" if w in flow_rules.FAIL else "blocked"
+
+
+def picture_of(row, folder):
+    """The last picture that a row names (the end of the case), as a full path; "" when there is none."""
+    found = []
+
+    def look(v):
+        if isinstance(v, str) and v.lower().endswith((".png", ".jpg", ".jpeg")):
+            found.append(v)
+        for x in v.values() if isinstance(v, dict) else v if isinstance(v, list) else []:
+            look(x)
+
+    if row.get("picture"):
+        look(row["picture"])
+    if not found:
+        look(row)
+    paths = [p for p in (os.path.join(folder, f) for f in found) if os.path.isfile(p)]
+    return os.path.realpath(paths[-1]) if paths else ""
+
+
+def rows_of(doc, cases, folder, commit):
+    """{id: row} from the result file of a worker. A row with an id that is not frozen is an error, not a pass."""
+    rows = doc.get("cases") if isinstance(doc, dict) else None
+    if not isinstance(rows, list) or not rows or not all(isinstance(r, dict) for r in rows):
+        raise BadResult('want {"cases": [{"case": "VC-01", "result": "pass|fail|blocked", "reason": "..."}]}')
+    keys, out = {c["id"]: gates.case_key(c) for c in cases}, {}
+    for r in rows:
+        cid = flow_rules.vc_of(r)
+        if cid not in keys:
+            raise BadResult(f"{cid or 'a row with no case id'} is not a frozen case")
+        row = {"key": keys[cid], "result": result_word(r.get("result")), "commit": commit,
+               "reason": str(r.get("reason") or r.get("error") or ""), "records": r.get("records") or [],
+               "picture": picture_of(r, folder)}
+        if cid not in out or ORDER[row["result"]] > ORDER[out[cid]["result"]]:
+            out[cid] = row
+    return out
+
+
+def valid(rows, cases):
+    """The rows that were made with the text that the case has now."""
+    keys = {c["id"]: gates.case_key(c) for c in cases}
+    return {cid: r for cid, r in (rows or {}).items() if isinstance(r, dict) and r.get("key") == keys.get(cid)}
+
+
+def read_json(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
+# ---------- base run ----------
+def base_table(cases, rows, rewritten):
+    """{"ok", "rewrite", "already", "before", "bench"} -> case ids (design: table of the base run).
+    rewritten = the case writer had its one chance: a case that still passes is only named on the owner page."""
+    out = {"ok": [], "rewrite": [], "already": [], "before": [], "bench": []}
+    have = valid(rows, cases)
+    for c in cases:
+        result = have.get(c["id"], {}).get("result", "blocked")
+        if result == "blocked":
+            kind = "bench"
+        elif c["base"] == "fails":
+            kind = "ok" if result == "fail" else "already" if rewritten else "rewrite"
+        else:
+            kind = "ok" if result == "pass" else "before"
+        out[kind].append(c["id"])
+    return out
+
+
+# ---------- live loop ----------
+FIXES_MAX, ROUNDS_MAX = 3, 5
+
+
+def add_round(run, rows, before):
+    """Put the rows of one run into the loop file and count: a run with a failure is a round, a failed case after
+    a failure was fixed one time. A case with a new text starts its own count again."""
+    have = run.setdefault("cases", {})
+    failed = False
+    for cid, row in rows.items():
+        old = have.get(cid) or {}
+        fails = old.get("fails", 0) if old.get("key") == row["key"] else 0
+        if row["result"] == "fail" and cid not in before:
+            fails, failed = fails + 1, True
+        have[cid] = {**row, "fails": fails, "session": run.get("session", 1)}
+    run["failures"] = run.get("failures", 0) + (1 if failed else 0)
+    return run
+
+
+def loop_state(run, cases, before, head, all_again):
+    """("stop"|"fix"|"full"|"pass"|"bench", case ids). before = cases that failed before the mission: they never block.
+    all_again = every case must have run on this head; else an older pass stays valid."""
+    have = valid(run.get("cases"), cases)
+    bad = [c["id"] for c in cases if have.get(c["id"], {}).get("result") == "fail" and c["id"] not in before]
+    stuck = [cid for cid in bad if have[cid].get("fails", 0) > FIXES_MAX]
+    if stuck:
+        return "stop", stuck
+    if bad:
+        return ("stop" if run.get("failures", 0) >= ROUNDS_MAX else "fix"), bad
+    mine = [cid for cid, r in have.items() if r.get("session") == run.get("session", 1)]
+    old = [c["id"] for c in cases if c["id"] not in have
+           or ((all_again or c["id"] in mine) and have[c["id"]].get("commit") != head)]
+    if old or not mine:
+        return "full", old or [c["id"] for c in cases]
+    if not any(r["result"] == "pass" for r in have.values()):
+        return "bench", [c["id"] for c in cases]
+    return "pass", []
+
+
+# ---------- proof table ----------
+MARK = ("<!-- live-cases:start -->", "<!-- live-cases:end -->")
+THUMB_PX, THUMB_BYTES, PAGE_BYTES = 320, 150_000, 2_500_000  # the inbox keeps a copy of a page of at most 5 MB
+
+
+STYLE = ("<style>.live-cases{max-width:1100px;margin:24px auto;padding:0 16px;overflow-x:auto}"
+         ".live-cases table{border-collapse:collapse;width:100%}.live-cases th,.live-cases td{padding:8px;text-align:left;"
+         "vertical-align:top;border-top:1px solid #8886}.live-cases img{max-width:120px;height:auto}</style>")
+STYLE_NONCE = re.compile(r"style-src (?:'|&#39;)nonce-([A-Za-z0-9+/=_-]+)")
+
+
+def thumb(path):
+    """A small picture as a data link, or "" when there is no picture that fits."""
+    if not path or not os.path.isfile(path):
+        return ""
+    with tempfile.TemporaryDirectory() as t:
+        small = os.path.join(t, "small.jpg")
+        try:
+            subprocess.run(["sips", "-Z", str(THUMB_PX), "-s", "format", "jpeg", "-s", "formatOptions", "60", path, "--out", small],
+                           capture_output=True, timeout=30, check=True)
+            src, kind = small, "jpeg"
+        except (OSError, subprocess.SubprocessError):  # no sips, or not a picture for it
+            src, kind = path, "png" if path.lower().endswith(".png") else "jpeg"
+        try:
+            with open(src, "rb") as f:
+                data = f.read(THUMB_BYTES + 1)
+        except OSError:
+            return ""
+    if len(data) > THUMB_BYTES or data[:2] not in (b"\x89P", b"\xff\xd8"):
+        return ""
+    return f"data:image/{kind};base64," + base64.b64encode(data).decode()
+
+
+def proof_rows(cases, base, live, check):
+    """One dict for each case, the open ones first: a failure, not checked, failed before, passed."""
+    table = base_table(cases, base, True)
+    live, check, out = valid(live, cases), valid(check, cases), []
+    for c in cases:
+        cid, now = c["id"], check.get(c["id"]) or {}
+        built = live.get(cid) or {}
+        row = now if now.get("result") in ("pass", "fail") else built if built.get("result") == "fail" else now or built
+        result, reason = row.get("result"), row.get("reason") or ""
+        if result == "fail":
+            rank, word = (2, "Failed before this change") if cid in table["before"] else (0, "Failed")
+        elif result == "pass" and row is now:
+            rank, word = 3, "Passed"
+        else:
+            rank, word = 1, "Not checked"
+            if built.get("result") == "pass":
+                reason = (reason + "; " if reason else "") + "it passed while the change was built"
+        if cid in table["already"]:
+            reason = (reason + "; " if reason else "") + "it also passed before the change"
+        out.append({"rank": rank, "id": cid, "title": c["title"], "login": c["login"], "state": c["state"], "word": word,
+                    "reason": reason, "commit": (row.get("commit") or "")[:10], "picture": row.get("picture") or built.get("picture") or ""})
+    return sorted(out, key=lambda r: r["rank"])
+
+
+def proof_html(rows):
+    e, size, body = html.escape, 0, []
+    for r in rows:
+        link = thumb(r["picture"]) if size < PAGE_BYTES else ""
+        size += len(link)
+        shot = f'<img src="{link}" alt="{e(r["title"], quote=True)}">' if link else \
+            "picture too large" if r["picture"] else "no picture"
+        said = f'<strong>{e(r["word"])}</strong>' + (f'<br>{e(r["reason"][:300])}' if r["reason"] else "") + \
+            (f'<br><small>commit {e(r["commit"])}</small>' if r["commit"] else "")
+        body.append("<tr>" + "".join(f"<td>{x}</td>" for x in (
+            f'{e(r["title"])}<br><small>{e(r["id"])}</small>', e(r["login"]), e(r["state"]), said, shot)) + "</tr>")
+    head = "".join(f"<th>{h}</th>" for h in ("Case", "Login", "State", "Result", "Picture"))
+    done = sum(1 for r in rows if r["rank"] == 3)
+    return (f'{MARK[0]}\n{STYLE}\n<section class="live-cases">'
+            f'<h2>Cases on the running app: {done} of {len(rows)} passed</h2>\n'
+            f'<table><thead><tr>{head}</tr></thead>\n<tbody>' + "\n".join(body) +
+            f"</tbody></table></section>\n{MARK[1]}\n")
+
+
+def put_into(page, table):
+    """The page with the table in it, one time: a second run replaces the first."""
+    nonce = STYLE_NONCE.search(page)  # a compiled page allows only a style block with its own nonce
+    if nonce:
+        table = table.replace("<style>", f'<style nonce="{nonce.group(1)}">', 1)
+    a, b = page.find(MARK[0]), page.find(MARK[1])
+    if 0 <= a < b:
+        return page[:a] + table.rstrip("\n") + page[b + len(MARK[1]):]
+    at = page.rfind("</main>")
+    at = at if at >= 0 else page.rfind("</body>")
+    return page[:at] + table + page[at:] if at >= 0 else page + table

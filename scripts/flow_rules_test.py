@@ -90,6 +90,20 @@ class PrecheckTest(unittest.TestCase):
         self.assertEqual(fr.precheck_verdict({"cases": [unit, live, {**live, "result": "failed"}]})["next"], "stop")
 
 
+    def test_frozen_cases_need_a_row_and_an_older_defect_does_not_stop(self):
+        frozen = [("VC-01", "Row"), ("VC-02", "Button")]
+        ok = {"id": "R-C1", "vc": "VC-01", "result": "passed"}
+        v = fr.precheck_verdict({"cases": [ok]}, frozen)
+        self.assertEqual((v["next"], v["not_checked"]), ("go", ["VC-02 Button — no result"]))
+        bad = {"id": "VC-02", "result": "failed"}
+        self.assertEqual(fr.precheck_verdict({"gate": "RED", "cases": [ok, bad]}, frozen)["next"], "stop")
+        v = fr.precheck_verdict({"gate": "RED", "cases": [ok, bad]}, frozen, ["VC-02"])
+        self.assertEqual((v["next"], v["why"]), ("go", "1 passed, 0 failed, 0 not checked, 1 failed before this change"))
+        own = {"id": "C9", "title": "A new defect", "result": "failed"}
+        self.assertEqual(fr.precheck_verdict({"cases": [ok, bad, own]}, frozen, ["VC-02"])["next"], "stop")
+        self.assertEqual([fr.vc_of(c) for c in (ok, bad, own, {"title": "VC-07 x"}, {"id": "VC-1a"})],
+                         ["VC-01", "VC-02", "", "VC-07", ""])
+
     def test_open_items_with_a_dash_in_the_name(self):
         old = ["Sort — newest first — no data", "Tab — photo — no login", "Tab — note"]
         doc = {"cases": [{"title": "Sort — newest first", "result": "passed"}]}

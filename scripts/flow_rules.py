@@ -97,15 +97,31 @@ def _case_name(c):
     return _line(c.get("title") or c.get("expected") or c.get("id") or "a case", 160)
 
 
-def precheck_verdict(doc):
+VC_RE = re.compile(r"^(VC-\d+)\b")
+
+
+def vc_of(case):
+    """The id of the frozen case that a result row belongs to, or "": its own field, else the start of its id or title."""
+    for key in ("vc", "case", "id", "title"):
+        m = VC_RE.match(str(case.get(key) or "").strip())
+        if m:
+            return m.group(1)
+    return ""
+
+
+def precheck_verdict(doc, frozen=(), failed_before=()):
     """{"next": "go"|"retry"|"stop", "why": one line, "passed", "failed", "not_checked": [lines]} from precheck.json or
     autogate.json. stop = a defect (a failed case, a unit test that fails on the head, gate RED) or an empty result.
     retry = live cases were planned and not one passed: the setup is broken (login, test data, stack, app start).
-    Replayed on 58 real stops: with no live pass the owner asked for a retry or a fix 9 of 12 times."""
+    Replayed on 58 real stops: with no live pass the owner asked for a retry or a fix 9 of 12 times.
+    With live cases: frozen = [(id, title)] that must have a row, else they are "not checked"; failed_before = ids that
+    failed before the mission: such a failure does not stop."""
     doc = doc if isinstance(doc, dict) else {}
     cases = [c for c in doc.get("cases") or [] if isinstance(c, dict)]
     units = [u for u in doc.get("unit") or [] if isinstance(u, dict)]
     failed = [c for c in cases if _word(c.get("result")) in FAIL]
+    older = [c for c in failed if vc_of(c) in failed_before and vc_of(c)]
+    failed = [c for c in failed if c not in older]
     passed = [c for c in cases if _word(c.get("result")) in PASS]
     bad_units = [u for u in units if _word(u.get("head")) in FAIL]
     not_checked = []
@@ -118,14 +134,17 @@ def precheck_verdict(doc):
             x = _line(x.get("item") or x.get("text") or "") + (f" — {_line(x.get('reason'))}" if x.get("reason") else "")
         if _line(x) and _line(x) not in not_checked:
             not_checked.append(_line(x))
+    seen = {vc_of(c) for c in cases}
+    not_checked += [_line(f"{cid} {title}", 160) + " — no result" for cid, title in frozen if cid not in seen]
     live = [c for c in cases if _word(c.get("surface") or c.get("platform")) not in ("unit", "api")]
-    counts = f"{len(passed)} passed, {len(failed)} failed, {len(not_checked)} not checked"
+    counts = f"{len(passed)} passed, {len(failed)} failed, {len(not_checked)} not checked" + \
+        (f", {len(older)} failed before this change" if older else "")
     nxt = "stop"
     if failed:
         why = f"{counts}; failed: {_case_name(failed[0])}"
     elif bad_units:
         why = f"{counts}; {len(bad_units)} unit test(s) fail on the head"
-    elif _word(doc.get("gate")) in FAIL:
+    elif _word(doc.get("gate")) in FAIL and not older:  # RED only for an older defect is not a stop
         why = f"{counts}; the tool says RED"
     elif live and not any(_word(c.get("result")) in PASS for c in live):
         nxt, why = "retry", f"{counts}; not one of {len(live)} live cases ran: {_line(live[0].get('reason') or live[0].get('error') or 'no reason given')}"
