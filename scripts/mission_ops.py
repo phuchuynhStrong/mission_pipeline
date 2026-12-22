@@ -43,6 +43,7 @@ import state  # noqa: E402
 import gates  # noqa: E402
 import quality_gates  # noqa: E402
 import flow_rules  # noqa: E402
+import stack  # noqa: E402
 
 GIT_STATE = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
 
@@ -879,6 +880,13 @@ def cmd_gate_pass(a, m):
     print(st[started])
 
 
+def cmd_stack(a, m):
+    """stack-start, stack-sync, ...: the work is in stack.py."""
+    code, line = stack.run(a.cmd, a.slug, a.id, m)
+    print(line, file=sys.stderr if code == 3 else sys.stdout)
+    return code
+
+
 def cmd_merge_watch(a, m):
     n, deadline = pr_number(m), time.time() + a.deadline
     while time.time() < deadline:
@@ -1119,7 +1127,8 @@ def main():
                      ("greptile-delay", cmd_greptile_delay), ("greptile-wait", cmd_greptile_wait),
                      ("ticket-pack", cmd_ticket_pack), ("choices", cmd_choices), ("choices-answer", cmd_choices_answer),
                      ("base-check", cmd_base_check), ("precheck-verdict", cmd_precheck_verdict),
-                     ("gate-pass", cmd_gate_pass), ("gate-needed", cmd_gate_needed), ("merge-watch", cmd_merge_watch)):
+                     ("gate-pass", cmd_gate_pass), ("gate-needed", cmd_gate_needed), ("merge-watch", cmd_merge_watch),
+                     *((name, cmd_stack) for name in stack.COMMANDS)):
         s = sub.add_parser(name)
         s.add_argument("slug")
         s.add_argument("id")
@@ -1173,7 +1182,11 @@ def main():
         print(f"mission {a.slug}/{a.id}: {e}", file=sys.stderr)
         return 3
     try:
+        stack.bind(m)
         return cmds[a.cmd][0](a, m) or 0
+    except stack.Stop as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 3
     except Refused as e:
         print(f"refused: {e}", file=sys.stderr)
         return 3

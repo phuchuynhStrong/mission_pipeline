@@ -224,5 +224,101 @@ class MarkTest(StackCase):
         self.assertEqual(self.ops("base-check", "b", code=5), "conflict with stack/b in 1 file(s): lib/b.dart")
 
 
+class ReleaseTest(StackCase):
+    """epic ready and stack-start: a child is released on missions that are proved."""
+
+    def epic(self, *children):
+        self.write(os.path.join(self.root, "epics", "app", "e1.json"), json.dumps(
+            {"id": "e1", "repo_slug": "app", "status": "building", "children": list(children), "events": []}))
+
+    def ready(self):
+        r = self.run_script("state.py", "epic", "ready", "app", "e1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.split()
+
+    def test_ready_counts_a_proved_mission_only_with_the_switch(self):
+        self.proved("a")
+        self.child("on", "a")
+        self.child("off", "a", stack=False)
+        self.epic("a", "on", "off")
+        self.assertEqual(self.ready(), ["on"])
+        a = self.load("a")
+        self.change("a", stage="build")  # it went back to build
+        self.assertEqual(self.ready(), [])
+        self.change("a", stage="merged", merged=True)
+        self.assertEqual(self.ready(), ["on", "off"])
+        # a pass on an older head counts when that gate would not run again, as for gate-needed
+        self.commit(self.wt("a"), "test/a_test.dart", "t\n", "test: a")
+        a["stages"]["review"]["passed_head"] = git(self.wt("a"), "rev-parse", "HEAD")
+        self.change("a", **a)
+        self.assertEqual(self.ready(), ["on"])
+        self.commit(self.wt("a"), "lib/a_service.dart", "x\n", "fix: a")
+        a["stages"]["review"]["passed_head"] = git(self.wt("a"), "rev-parse", "HEAD")
+        self.change("a", **a)
+        self.assertEqual(self.ready(), [])
+
+    def test_ready_needs_every_awaited_mission(self):
+        self.proved("a")
+        self.child("b")
+        self.child("c", "a", "b")
+        self.epic("a", "b", "c")
+        self.assertEqual(self.ready(), ["b"])
+        self.assertIn("b", self.ops("stack-start", "c", code=4))
+        self.assertNotIn("stack", self.load("c"))
+
+    def test_start_from_one_two_and_a_merged_mission(self):
+        self.proved("a")
+        self.proved("b")
+        self.child("one", "a")
+        self.assertEqual(self.ops("stack-start", "one"), "stack/one")
+        self.assertEqual(self.ref("stack/one"), self.load("a")["stages"]["review"]["passed_head"])
+        self.assertEqual(self.load("one")["stack"]["on"], {"a": self.ref("stack/one")})
+        self.child("two", "a", "b")
+        self.assertEqual(self.ops("stack-start", "two"), "stack/two")
+        self.worktree("two", "stack/two")
+        self.commit(self.wt("two"), "lib/two.dart", "2\n")
+        self.assertEqual(self.ops("ui-changed", "two"), "no")  # any command writes the mark
+        self.assertEqual(self.own("two"), ["lib/two.dart"])
+        self.assertTrue(os.path.exists(os.path.join(self.wt("two"), "lib/b.dart")))
+        self.merge("a", squash=True)
+        self.child("mixed", "a", "b")
+        self.assertEqual(self.ops("stack-start", "mixed"), "stack/mixed")
+        self.worktree("mixed", "stack/mixed")
+        self.assertTrue(all(os.path.exists(os.path.join(self.wt("mixed"), f"lib/{x}.dart")) for x in "ab"))
+        self.merge("b")
+        self.child("late", "a", "b")
+        self.assertEqual(self.ops("stack-start", "late"), "origin/main")
+        self.assertNotIn("stack", self.load("late"))
+        self.assertEqual(git(self.repo, "rev-parse", "origin/main"), self.load("b")["merge_sha"])
+
+    def test_start_again_after_a_restart_keeps_the_branch(self):
+        self.proved("a")
+        self.proved("b")
+        self.child("c", "a", "b")
+        self.ops("stack-start", "c")
+        before = self.ref("stack/c")
+        self.assertEqual(self.ops("stack-start", "c"), "stack/c")
+        self.assertEqual(self.ref("stack/c"), before)
+
+    def test_a_conflict_between_the_awaited_missions_leaves_nothing(self):
+        self.proved("a")
+        self.proved("b")
+        self.commit(self.wt("b"), "lib/a.dart", "of b\n")
+        self.prove("b")
+        self.child("c", "a", "b")
+        state_before = self.load("c")
+        self.assertIn("lib/a.dart", self.ops("stack-start", "c", code=5))
+        self.assertEqual(self.ref("stack/c"), "")
+        self.assertEqual(self.load("c"), state_before)
+
+    def test_start_is_refused_without_the_switch_or_with_a_worktree(self):
+        self.proved("a")
+        self.child("c", "a", stack=False)
+        self.ops("stack-start", "c", code=3)
+        self.child("d", "a")
+        self.worktree("d")
+        self.ops("stack-start", "d", code=3)
+
+
 if __name__ == "__main__":
     unittest.main()
