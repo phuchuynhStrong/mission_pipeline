@@ -210,9 +210,47 @@ def _git(worktree, *args):
     return subprocess.run(["git", "-C", worktree, *args], capture_output=True, text=True)
 
 
+STACK_MARK = "pipeline-stack"  # in the git folder of a worktree: which stack/<id> its mission is built on (stack.py)
+
+
+def _stack_mark_path(worktree):
+    r = _git(worktree, "rev-parse", "--absolute-git-dir")
+    return os.path.join(r.stdout.strip(), STACK_MARK) if r.returncode == 0 else ""
+
+
+def stack_mark(worktree):
+    """(ref, past): the branch stack/<id> that this worktree is built on, "" when there is none, and the commits of
+    stacks that it was built on before."""
+    path = _stack_mark_path(worktree)
+    try:
+        with open(path, encoding="utf-8") as f:
+            raw = json.load(f)
+    except (OSError, ValueError):
+        return "", []
+    raw = raw if isinstance(raw, dict) else {}
+    ref, past = raw.get("ref"), raw.get("past")
+    if not isinstance(ref, str) or not ref or _git(worktree, "rev-parse", "--verify", "-q", f"refs/heads/{ref}").returncode != 0:
+        ref = ""
+    return ref, [p for p in past if isinstance(p, str) and p] if isinstance(past, list) else []
+
+
+def write_stack_mark(worktree, ref, past):
+    path = _stack_mark_path(worktree)
+    if not path:
+        raise OSError(f"{worktree}: no git folder")
+    tmp = f"{path}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"ref": ref, "past": list(dict.fromkeys(past))}, f)
+    os.replace(tmp, path)
+
+
 def base_ref(worktree, base_branch):
-    """origin/<base> when it is there: the pull request is compared with it, and the local branch is often old (after
+    """What the diff of a mission starts from. stack/<id> while the mission is built on missions that are not merged.
+    Else origin/<base> when it is there: the pull request is compared with it, and the local branch is often old (after
     a merge of origin/<base>, a diff against the old one lists the changes of the base as the mission's)."""
+    stack, _ = stack_mark(worktree)
+    if stack:
+        return stack
     r = _git(worktree, "rev-parse", "--verify", "-q", f"refs/remotes/origin/{base_branch}")
     return f"origin/{base_branch}" if r.returncode == 0 else base_branch
 
@@ -329,7 +367,9 @@ def check_diff(worktree, base_branch, spec_path="", plan_path="", tickets=None):
     bundle_counts = {t: 0 for t in active_tickets}
     bundle_untagged = []
     bundle_mixed = []
-    log_r = _git(worktree, "log", "--format=%h %s", f"{base_branch}..HEAD")
+    # after a squash merge the commits of an awaited mission are not in the base, but they are not of this mission either
+    past = [f"^{sha}" for sha in stack_mark(worktree)[1]]
+    log_r = _git(worktree, "log", "--format=%h %s", f"{base_branch}..HEAD", *past)
     if log_r.returncode == 0:
         for line in log_r.stdout.splitlines():
             if WORKFLOW_LEAK_RE.search(line):

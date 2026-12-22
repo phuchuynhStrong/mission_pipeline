@@ -751,12 +751,17 @@ def cmd_choices_answer(a, m):
 
 
 def cmd_base_check(a, m):
-    """Does the branch merge with the newest base? Touches no file of the worktree. Exit 0 = clean, 5 = conflict."""
+    """Does the branch merge with the newest base? Touches no file of the worktree. Exit 0 = clean, 5 = conflict.
+    A mission on a stack is checked against its stack: the base comes in after the awaited missions are merged."""
     wt, base = stage(m, "worktree", "path"), m.get("base_branch") or ""
     if not wt or not base:
         raise Refused("mission has no worktree path or base_branch")
-    git(wt, "fetch", "-q", "origin", base)
-    r = git(wt, "merge-tree", "--write-tree", "--name-only", "--no-messages", "HEAD", "FETCH_HEAD", check=False)
+    stack_ref, other = quality_gates.stack_mark(wt)[0], "FETCH_HEAD"
+    if stack_ref:
+        base = other = stack_ref
+    else:
+        git(wt, "fetch", "-q", "origin", base)
+    r = git(wt, "merge-tree", "--write-tree", "--name-only", "--no-messages", "HEAD", other, check=False)
     if r.returncode == 0:
         print("clean")
         return 0
@@ -802,17 +807,19 @@ def store_gate(a, change):
 
 
 def mission_changes(wt, base, seen, head):
-    """(files of the mission's own commits, files a merge resolved by hand, merges of the base) from seen to head."""
+    """(files of the mission's own commits, files a merge resolved by hand, merges of the base) from seen to head.
+    A merge of the mission's stack, also of one that is gone, is a merge of the base."""
     files, by_hand, merges = set(), set(), 0
     names = lambda *args: set(git(wt, *args).stdout.split("\n")) - {""}
-    ref = quality_gates.base_ref(wt, base)
+    bases = [quality_gates.base_ref(wt, base), *quality_gates.stack_mark(wt)[1]]
+    of_base = lambda p: any(git(wt, "merge-base", "--is-ancestor", p, ref, check=False).returncode == 0 for ref in bases)
     # --first-parent: the commits that a merge brings in are not commits of this branch
     for line in git(wt, "rev-list", "--first-parent", "--parents", f"{seen}..{head}").stdout.splitlines():
         sha, first, *others = line.split() + [""]
         others = [p for p in others if p]
         if not others:
             files |= names("diff-tree", "-r", "--no-commit-id", "--name-only", sha)
-        elif all(git(wt, "merge-base", "--is-ancestor", p, ref, check=False).returncode == 0 for p in others):
+        elif all(of_base(p) for p in others):
             merges += 1
             by_hand |= names("show", "--remerge-diff", "--format=", "--name-only", sha)
         else:  # another branch came in: all its files are new to the gates
