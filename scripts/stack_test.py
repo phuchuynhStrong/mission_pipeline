@@ -467,5 +467,143 @@ class SyncTest(StackCase):
         self.assertEqual(self.ref("stack/c"), head)
 
 
+class PullRequestTest(StackCase):
+    """The pull request of a child, and no risk gate card before the awaited missions are merged."""
+
+    def setUp(self):
+        super().setUp()
+        self.proved("a")
+        self.child("c", "a")
+        self.worktree("c", self.ops("stack-start", "c"))
+        files = os.path.join(self.root, "files", "app", "c")
+        self.write(os.path.join(files, "pr-title.txt"), "feat: c\n")
+        self.write(os.path.join(files, "pr-body-rest.md"), "body\n")
+
+    def gh(self):
+        with open(self.gh_log) as f:
+            return f.read()
+
+    def number(self):
+        m = self.load("c")
+        m["stages"]["pr"] = {"number": 9}
+        self.change("c", stages=m["stages"])
+
+    def test_create_is_a_draft_against_the_one_open_mission(self):
+        self.ops("pr-create", "c")
+        self.assertIn("--base feature/a ", self.gh())
+        self.assertIn("--draft", self.gh())
+
+    def test_without_a_stack_create_is_the_call_of_today(self):
+        m = self.load("c")
+        m.pop("stack")
+        self.write(self.path("c"), json.dumps(m))
+        d = os.path.join(self.root, "files", "app", "c")
+        self.ops("pr-create", "c")
+        self.assertEqual(self.gh(), f"pr create --repo o/r --base main --head feature/c --title feat: c --body-file {d}/pr-body-rest.md\n")
+
+    def test_two_open_missions_and_a_chain(self):
+        self.proved("b")
+        self.child("two", "a", "b")
+        self.ops("stack-start", "two")
+        self.proved("on_a", "a")
+        self.child("chain", "a", "on_a")
+        self.ops("stack-start", "chain")
+        import stack
+        old, stack.state.ROOT = stack.state.ROOT, self.root
+        try:
+            self.assertEqual(stack.pr_target("app", self.load("two")), "main")
+            self.assertEqual(stack.pr_target("app", self.load("chain")), "feature/on_a")  # it holds the other one
+        finally:
+            stack.state.ROOT = old
+
+    def test_the_pull_request_goes_to_the_base_after_the_merge(self):
+        self.assertEqual(self.ops("stack-pr", "c"), "no pull request yet")
+        self.number()
+        self.change("a", merged=True, stage="merged")
+        self.change("c", dispatches=["ctx_1"])  # also while a worker of the child runs
+        self.assertEqual(self.ops("stack-pr", "c"), "PR 9 is against main")
+        self.assertIn("pr edit 9 --repo o/r --base main\n", self.gh())
+        self.ops("stack-pr", "c", "--ready", code=3)
+        self.assertNotIn("pr ready", self.gh())
+        m = self.load("c")
+        m.pop("stack")
+        self.write(self.path("c"), json.dumps(m))
+        self.ops("stack-pr", "c", "--ready")
+        self.assertIn("pr ready 9 --repo o/r\n", self.gh())
+
+    def test_a_base_that_did_not_change_is_an_error(self):
+        self.number()
+        self.write(os.path.join(self.t, "bin", "gh"), "#!/bin/sh\necho '{\"baseRefName\": \"other\"}'\n")
+        self.ops("stack-pr", "c", code=3)
+
+    def test_no_risk_gate_card_while_a_stack_exists(self):
+        card = lambda station: self.run_script("state.py", "escalate", "app", "c", "--station", station, "--question", "q", "--option", "x").returncode
+        self.assertEqual(card("risk_gate"), 3)
+        self.assertEqual(card("review"), 0)
+        m = self.load("c")
+        m.pop("stack")
+        self.write(self.path("c"), json.dumps(m))
+        self.assertEqual(card("risk_gate"), 0)
+
+
+class RestartTest(StackCase):
+    """An awaited mission is aborted or closed: start again from the base, or stop."""
+
+    def setUp(self):
+        super().setUp()
+        self.proved("a")
+        self.proved("b")
+        self.child("c", "a", "b")
+        self.worktree("c", self.ops("stack-start", "c"))
+        for name in ("spec", "plan"):
+            self.commit(self.wt("c"), f"docs/{name}.md", f"{name}\n", f"docs: {name}")
+        self.commit(self.wt("c"), "lib/c.dart", "c\n")
+        self.prove("c")
+        m = self.load("c")
+        m["stages"].update(spec={"path": os.path.join(self.wt("c"), "docs/spec.md")}, plan={"path": os.path.join(self.wt("c"), "docs/plan.md")})
+        m["stages"]["build"] = {"status": "done", "done": 3}
+        self.change("c", stages=m["stages"])
+
+    def test_start_again_keeps_the_spec_and_the_plan_and_the_other_mission(self):
+        self.change("a", stage="aborted")
+        head = git(self.wt("c"), "rev-parse", "HEAD")
+        self.assertEqual(self.ops("stack-restart", "c"), "stack/c")
+        self.assertEqual(self.own("c"), ["docs/plan.md", "docs/spec.md"])
+        have = lambda x: os.path.exists(os.path.join(self.wt("c"), x))
+        self.assertEqual((have("lib/a.dart"), have("lib/b.dart"), have("lib/c.dart")), (False, True, False))
+        self.assertEqual(git(self.wt("c"), "merge-base", head, "HEAD"), head)  # no history is rewritten: no force push
+        m = self.load("c")
+        self.assertEqual((m["waits_for"], list(m["stack"]["on"]), m["stages"]["build"]["done"]), (["b"], ["b"], 0))
+        self.assertEqual(len(self.needed("c")), 5)
+        self.commit(self.wt("c"), "lib/c.dart", "c again\n")
+        self.merge("b", squash=True)
+        self.ops("stack-sync", "c")
+        self.assertEqual(self.own("c"), ["docs/plan.md", "docs/spec.md", "lib/c.dart"])
+
+    def test_start_again_from_the_base_alone(self):
+        self.change("a", stage="aborted")
+        self.change("b", stage="ready", pr_closed=True)
+        self.assertEqual(self.ops("stack-restart", "c"), "origin/main")
+        self.assertEqual(self.own("c"), ["docs/plan.md", "docs/spec.md"])
+        self.assertEqual((self.ref("stack/c"), self.load("c")["waits_for"], "stack" in self.load("c")), ("", [], False))
+
+    def test_restart_waits_and_refuses(self):
+        self.ops("stack-restart", "c", code=3)  # nothing is closed
+        self.change("a", stage="aborted")
+        self.change("b", stage="build")
+        self.ops("stack-restart", "c", code=4)
+        self.change("b", stage="ready")
+        self.write(os.path.join(self.wt("c"), "left.txt"), "x")
+        self.ops("stack-restart", "c", code=3)
+        self.assertIn("lib/c.dart", self.own("c"))
+
+    def test_drop_deletes_only_the_stack(self):
+        self.change("c", stage="aborted")
+        self.ops("stack-drop", "c")
+        self.assertEqual((self.ref("stack/c"), "stack" in self.load("c")), ("", False))
+        self.assertTrue(self.ref("feature/c") and self.ref("feature/a") and os.path.isdir(self.wt("c")))
+        self.assertEqual(self.ops("stack-drop", "c"), "no stack")
+
+
 if __name__ == "__main__":
     unittest.main()

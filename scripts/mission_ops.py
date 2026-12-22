@@ -277,8 +277,9 @@ def cmd_pr_create(a, m):
         raise Refused("mission has no worktree branch, owner_repo or base_branch")
     with open(os.path.join(d, "pr-title.txt")) as f:
         title = f.read().strip("\n")
-    r = subprocess.run(["gh", "pr", "create", "--repo", repo, "--base", m["base_branch"], "--head", branch,
-                        "--title", title, "--body-file", os.path.join(d, "pr-body-rest.md")],
+    r = subprocess.run(["gh", "pr", "create", "--repo", repo, "--base", stack.pr_target(a.slug, m), "--head", branch,
+                        "--title", title, "--body-file", os.path.join(d, "pr-body-rest.md"),
+                        *(["--draft"] if m.get("stack") else [])],  # it cannot be merged before the missions under it
                        capture_output=True, text=True)
     if r.returncode == 0:
         url = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
@@ -882,7 +883,7 @@ def cmd_gate_pass(a, m):
 
 def cmd_stack(a, m):
     """stack-start, stack-sync, ...: the work is in stack.py."""
-    code, line = stack.run(a.cmd, a.slug, a.id, m)
+    code, line = stack.run(a.cmd, a.slug, a.id, m, **({"ready": a.ready} if a.cmd == "stack-pr" else {}))
     print(line, file=sys.stderr if code == 3 else sys.stdout)
     return code
 
@@ -1162,6 +1163,7 @@ def main():
     cmds["greptile-delay"][1].add_argument("--seconds", type=float, default=300)
     cmds["merge-watch"][1].add_argument("--interval", type=float, default=300)
     cmds["merge-watch"][1].add_argument("--deadline", type=float, default=6 * 3600)
+    cmds["stack-pr"][1].add_argument("--ready", action="store_true")
     a = p.parse_args()
     if a.cmd == "owner-repo":  # intake: runs before the mission exists
         try:

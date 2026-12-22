@@ -7,6 +7,7 @@ Its worktree starts there and merges only that branch, so `git diff stack/<id>..
 
 Every function returns (exit code, one line). Merges are made without a checkout: a conflict leaves nothing behind.
 """
+import json
 import os
 import subprocess
 import sys
@@ -206,6 +207,18 @@ def merge_into_child(wt, ref):
         raise Stop(REFUSED, f"git merge: {(r.stderr + r.stdout).strip()}")
 
 
+def pr_target(slug, m):
+    """The base of the pull request: the branch of the one awaited mission that is open, else the base branch.
+    An open mission that another open one is built on does not count: the other one holds it."""
+    base, on = m.get("base_branch") or "", (m.get("stack") or {}).get("on") or {}
+    if not on:
+        return base
+    kids = {w: state.kid_of(slug, w) for w in m.get("waits_for") or []}
+    is_open = [w for w, k in kids.items() if on.get(w) and k and not state.is_merged(k)]
+    tips = [w for w in is_open if not any(x != w and on[x] != on[w] and holds(m["repo"], on[x], on[w]) for x in is_open)]
+    return (part(kids[tips[0]], "worktree", "branch") or base) if len(tips) == 1 else base
+
+
 # ---------- commands ----------
 def start(slug, mid, m):
     """Before the worktree: make stack/<id>. Prints the ref that the worktree starts from."""
@@ -274,11 +287,39 @@ def leave(slug, mid, wt, ref, head):
     store(slug, mid, lambda x: x.pop("stack", None), f"{ref} is gone")
 
 
-COMMANDS = {"stack-start": start, "stack-sync": sync}
+def gh(*args):
+    r = subprocess.run(["gh", "pr", *args], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise Stop(REFUSED, f"gh pr {args[0]}: {(r.stderr + r.stdout).strip()}")
+    return r.stdout
 
 
-def run(name, slug, mid, m, *args):
+def pr(slug, mid, m, ready=False):
+    """Point the pull request to its right base. It touches no worktree, so a worker can run."""
+    if ready and m.get("stack"):
+        raise Stop(REFUSED, "still built on missions that are not merged: the PR stays a draft")
+    number, repo, base = str(part(m, "pr", "number")), m.get("owner_repo") or "", pr_target(slug, m)
+    if not number:
+        return 0, "no pull request yet"
+    if not repo or not base:
+        raise Stop(REFUSED, "mission has no owner_repo or base_branch")
+    gh("edit", number, "--repo", repo, "--base", base)
     try:
-        return COMMANDS[name](slug, mid, m, *args)
+        now = json.loads(gh("view", number, "--repo", repo, "--json", "baseRefName")).get("baseRefName")
+    except ValueError:
+        now = ""
+    if now != base:
+        raise Stop(REFUSED, f"PR {number} is against {now or '?'}, not {base}")
+    if ready:
+        gh("ready", number, "--repo", repo)
+    return 0, f"PR {number} is against {base}" + (", ready for review" if ready else "")
+
+
+COMMANDS = {"stack-start": start, "stack-sync": sync, "stack-pr": pr}
+
+
+def run(name, slug, mid, m, **args):
+    try:
+        return COMMANDS[name](slug, mid, m, **args)
     except Stop as e:
         return e.code, str(e)
