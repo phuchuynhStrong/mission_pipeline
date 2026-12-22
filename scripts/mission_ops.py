@@ -532,7 +532,8 @@ def cmd_greptile_delay(a, m):  # replaced by greptile-wait; kept for a coordinat
 def greptile_items(repo, n, since):
     """Greptile reviews and comments on the PR that are newer than `since` (epoch seconds). None = gh failed."""
     total = 0
-    for path, field in ((f"issues/{n}/comments", "updated_at"), (f"pulls/{n}/reviews", "submitted_at")):
+    for path, field in ((f"issues/{n}/comments", "updated_at"), (f"pulls/{n}/reviews", "submitted_at"),
+                        (f"pulls/{n}/comments", "updated_at")):
         r = subprocess.run(["gh", "api", "-X", "GET", "--paginate", "--slurp", f"repos/{repo}/{path}"],
                            capture_output=True, text=True)
         if r.returncode != 0:

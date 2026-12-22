@@ -22,25 +22,27 @@ Non-goals: parallel gates after the PR, more power for the advisor, changes in t
 
 | Part | Rule | Where |
 |---|---|---|
-| Choices in the spec | `A<n>. [HIGH] <topic> → <marked answer> — other: <answer> \| <answer> — why: … — source: …` | `flow_rules.spec_choices`; the writer checks the form with `doc-check` |
+| Choices in the spec | `A<n>. [HIGH] <topic> → <marked answer> — other: <answer> \| <answer> — why: … — source: …` | `flow_rules.spec_choices`; the writer checks topic, answers and numbers with `doc-check` (`why` and `source` are not checked) |
 | Early card | Station `early_choices`. One group of answers for each choice, the marked one selected. No `attention`, no stop | `mission_ops.py choices`, `state.py escalate --choices`, inbox page, mobile app |
 | His answer | Same as marked → nothing to do. Different → before the first build task the planner changes spec and plan; later one fix round before the review | `mission_ops.py choices-answer` |
 | No answer | The card closes when the review starts. The review asks, as today | SKILL.md step 7 |
 | UI check from the code | Its own gate (`ui_code`), beside the review, only before the PR. At most one stop and one fix round for both reports | SKILL.md step 7 |
-| Conflict check | Before the PR, before the precheck, before the owner page. A script, no model | `mission_ops.py base-check` |
+| Conflict check | Before the review, before the PR, before the precheck, before the owner page. A script, no model | `mission_ops.py base-check` |
 | Precheck verdict | `stop`: a failed case, a unit test that fails on the head, or nothing checked. `retry`: live cases were planned and not one passed (login, data, stack or app start is broken): one more run that repairs the setup first, with the other method. `go`: else; `not-checked.md` goes to the owner page and the risk gate | `mission_ops.py precheck-verdict` |
 | Gates again | `gate-needed` stores the head a gate starts on; `gate-pass` makes it the passed head, so a commit that comes during the gate is not passed. It runs again only when the files changed since then matter to it | `mission_ops.py gate-needed`, `gate-pass` |
 
 ### Which files matter to which gate
 
-| Changed since the gate passed | review | greptile | precheck | ui_review | owner_page |
-|---|---|---|---|---|---|
-| nothing | – | – | – | – | – |
-| only docs | – | – | – | – | – |
-| only merges of the base | runs | – | – | – | – |
-| only tests | runs | – | – | – | – |
-| only UI files | runs | runs | changed screens | runs | runs |
-| anything else | runs | runs | runs | runs | runs |
+| Changed since the gate passed | review | ui_code | greptile | precheck | ui_review | owner_page |
+|---|---|---|---|---|---|---|
+| nothing | – | – | – | – | – | – |
+| only docs | – | – | – | – | – | – |
+| only merges of the base | runs | – | – | – | – | – |
+| only tests | runs | – | – | – | – | – |
+| only UI files | runs | runs | runs | changed screens | runs | runs |
+| anything else | runs | runs | runs | runs | runs | runs |
+
+`ui_code` starts only before the PR. After it, the review on the screenshots sees each UI change.
 
 - A gate that has not passed always runs. So the gate that asked for the fix always runs again.
 - Doc = a `.md` file that no agent reads (not in a skills, agents, commands or prompts folder, not CLAUDE.md or

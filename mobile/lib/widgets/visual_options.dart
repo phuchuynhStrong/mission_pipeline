@@ -284,57 +284,61 @@ class _TextOptionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = palette;
-    return InkWell(
-      onTap: enabled ? onTap : null,
-      child: Container(
-        color: selected ? p.surfaceRaised : Colors.transparent,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: _RadioCircle(selected: selected, palette: p),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    option.label,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
-                      color: selected ? p.textPrimary : p.textSecondary,
-                    ),
-                  ),
-                  if (option.caption != null && option.caption!.isNotEmpty) ...[
-                    const SizedBox(height: 2),
+    return Semantics(
+      selected: selected,
+      inMutuallyExclusiveGroup: true,
+      child: InkWell(
+        onTap: enabled ? onTap : null,
+        child: Container(
+          color: selected ? p.surfaceRaised : Colors.transparent,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: _RadioCircle(selected: selected, palette: p),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     Text(
-                      option.caption!,
+                      option.label,
                       style: TextStyle(
-                        fontSize: 11.5,
-                        height: 1.35,
-                        color: p.textTertiary,
+                        fontSize: 13,
+                        fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
+                        color: selected ? p.textPrimary : p.textSecondary,
                       ),
                     ),
+                    if (option.caption != null && option.caption!.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        option.caption!,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          height: 1.35,
+                          color: p.textTertiary,
+                        ),
+                      ),
+                    ],
                   ],
-                ],
-              ),
-            ),
-            if (recommended) ...[
-              const SizedBox(width: 8),
-              Text(
-                'Recommended',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w500,
-                  color: p.signalGreen,
                 ),
               ),
+              if (recommended) ...[
+                const SizedBox(width: 8),
+                Text(
+                  'Recommended',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    color: p.signalGreen,
+                  ),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );

@@ -35,12 +35,12 @@ python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py lane <slug> <id> end --dispatc
 # intake: the mission's repo must be registered; owner/repo from its origin
 orca repo list --json
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py owner-repo <repo>   # <repo> = absolute path from repo list -> owner/repo; exit 3 = no GitHub origin
-# mission.md: Linear -> description, comments, links, images (quoted), then owner-text.md and the product rules.
-# No ticket: owner-text.md and the rules only
-python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py ticket-pack <slug> <id> [--refresh]   # -> {"path","tickets","comments","images","links","owner_rules"}; exit 3 = refused
-# before it: the user's own words, as they are
+# 1. first, when the user said more than the ticket id (always with no ticket): his own words, as they are
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py file write <slug> <id> owner-text.md <<'OWNER_EOF'
 # text on stdin through that quoted heredoc, closed by an OWNER_EOF line; never the Write tool
+# 2. then mission.md: Linear -> description, comments, links, images (quoted), then owner-text.md and the product rules.
+# No ticket: owner-text.md and the rules only
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py ticket-pack <slug> <id> [--refresh]   # -> {"path","tickets","comments","images","links","owner_rules"}; exit 3 = refused
 
 # provider & role config (single source of truth: references/providers.json + ~/.claude/pipeline/provider.json + optional roles.json overrides)
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py provider get               # -> claude | codex | antigravity
@@ -141,6 +141,7 @@ orca terminal rename --terminal <handle> --title "<role> <id>"
 
 ```text
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py choices <slug> <id>                    # [HIGH] assumptions -> {"count","path"}
+# only when count > 0:
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py escalate <slug> <id> --station early_choices --question '<q>' --option 'Keep the marked answers' --choices <path> --detail <spec>
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py choices-answer <slug> <id>             # owner-choices.md: exit 0 same, 5 "changed: ..."
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py base-check <slug> <id>                 # exit 0 clean, 5 "conflict with <base> in <n> file(s): ..."

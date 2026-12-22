@@ -743,7 +743,9 @@ def read_rules():
                 if not isinstance(e, dict):
                     raise ValueError(line)
                 if "text" in e:
-                    out[e.get("id")] = e
+                    if not all(isinstance(e.get(k), str) for k in ("id", "at", "kind", "text")):
+                        raise ValueError(line)
+                    out[e["id"]] = e
                 elif e.get("ended") and e.get("id") in out:
                     out[e["id"]] = {**out[e["id"]], "ended": e["ended"], "reason": e.get("reason") or ""}
     except (ValueError, OSError):
@@ -768,7 +770,7 @@ def cmd_rule(a):
         if not text:
             print("refused: empty rule", file=sys.stderr)
             sys.exit(3)
-        same = next((r for r in known.values() if r["text"] == text and not r.get("ended")), None)
+        same = next((r for r in known.values() if (r["text"], r["kind"]) == (text, a.kind) and not r.get("ended")), None)
         rid = same["id"] if same else f"R{len(known) + 1}"
         if not same:
             append_text(RULES, json.dumps({"id": rid, "at": now(), "kind": a.kind, "text": text}))
@@ -1068,6 +1070,9 @@ def read_choices(p):
 
 def cmd_escalate(a):
     choices = read_choices(a.choices) if getattr(a, "choices", None) else None
+    if choices and a.station != "early_choices":
+        print("refused: --choices needs --station early_choices", file=sys.stderr)
+        sys.exit(3)
     is_general = bool(getattr(a, "general", False)) or (a.slug in (None, "-") and a.id in (None, "-"))
     if bool(a.msg_id) != bool(a.from_handle):
         print("refused: --msg-id and --from-handle go together", file=sys.stderr)

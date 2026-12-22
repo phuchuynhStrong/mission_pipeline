@@ -429,7 +429,8 @@ class EarlyChoicesTest(OpsCase):
         self.assertIn('A1: write "<topic> → <marked answer>', r.stdout)
         self.assertIn("1 [HIGH] line(s) have no answers to choose from", r.stdout)
         self.write(sp, self.SPEC)
-        self.assertEqual(self.ops("doc-check", "app", "m1", sp).stdout, "pass\n")
+        r = self.ops("doc-check", "app", "m1", sp)
+        self.assertEqual((r.returncode, r.stdout), (0, "pass\n"))
 
 
 class PrecheckVerdictTest(OpsCase):
@@ -509,14 +510,19 @@ class FlowGitTest(OpsCase):
         self.assertEqual(self.ops("gate-pass", "app", "m1", "--gate", "precheck").returncode, 0)
         self.assertEqual(self.needed("precheck"), (0, "run all"))
 
-    def test_two_gates_at_the_same_time_keep_both_starts(self):
-        env = {**os.environ, "HOME": self.home}
-        for _ in range(4):
-            jobs = [subprocess.Popen([sys.executable, "-I", OPS, "gate-needed", "app", "m1", "--gate", g], env=env,
-                                     stdout=subprocess.DEVNULL) for g in ("review", "ui_code")]
-            self.assertEqual([j.wait() for j in jobs], [0, 0])
-        stages = json.loads(self.read(os.path.join(self.root, "app", "m1.json")))["stages"]
-        self.assertTrue(stages["review"]["started_head"] and stages["ui_review"]["code_started_head"])
+    def test_a_save_by_another_command_is_kept(self):
+        p = os.path.join(self.root, "app", "m1.json")
+        real = subprocess.run(["which", "git"], capture_output=True, text=True).stdout.strip()
+        other = os.path.join(self.home, "other.py")  # another command that saves while gate-needed runs git
+        self.write(other, f"import json\nm = json.load(open({p!r}))\nm['note'] = 'other'\n"
+                          f"m['stages'].setdefault('ui_review', {{}})['code_started_head'] = 'abc'\njson.dump(m, open({p!r}, 'w'))\n")
+        fake = os.path.join(self.bin, "git")
+        self.write(fake, f"#!/bin/sh\ncase \"$*\" in *rev-parse*HEAD*) '{sys.executable}' '{other}';; esac\nexec '{real}' \"$@\"\n")
+        os.chmod(fake, os.stat(fake).st_mode | stat.S_IEXEC)
+        self.assertEqual(self.ops("gate-needed", "app", "m1", "--gate", "review").returncode, 0)
+        m = json.loads(self.read(p))
+        self.assertEqual((m["note"], m["stages"]["ui_review"]["code_started_head"]), ("other", "abc"))
+        self.assertTrue(m["stages"]["review"]["started_head"])
 
     def test_the_two_ui_checks_pass_on_their_own(self):
         self.pass_gate("ui_code")
@@ -616,6 +622,7 @@ class UiChangedTest(OpsCase):
         self.write(os.path.join(self.repo, "lib/screens/old.dart"), "x\n")
         git("-C", self.repo, "add", "lib/screens/old.dart")
         git("-C", self.repo, "commit", "-q", "-m", "add")
+        git("-C", self.repo, "push", "-q", "origin", "main")
         git("-C", self.wt, "checkout", "-q", "--detach", "main")
         self.commit({}, delete=["lib/screens/old.dart"])
         self.assertEqual(self.ops("ui-changed", "app", "m1").stdout.splitlines(), ["yes", "lib/screens/old.dart"])
@@ -825,7 +832,7 @@ class GreptileWaitTest(OpsCase):
         self.mission()
         self.gh_rows("greptile-apps[bot]", "2099-01-01T00:00:00Z")
         r = self.wait()
-        self.assertEqual((r.returncode, r.stdout), (0, "GREPTILE here: 2 new item(s) on PR 7\n"))
+        self.assertEqual((r.returncode, r.stdout), (0, "GREPTILE here: 3 new item(s) on PR 7\n"))
 
     def test_exit_4_for_an_old_review_or_another_author(self):
         self.mission()

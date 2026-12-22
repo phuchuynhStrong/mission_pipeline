@@ -89,12 +89,12 @@ plugin folder; `<shared>` comes from `python3 -I <root>/scripts/state.py run`.
 
 ## What the workers know about a ticket
 
-- `mission_ops.py ticket-pack <repo> <id>` writes the brief of every worker from Linear: the description, the
-  comments, the linked tickets and the images (saved as files). It adds your own words for the mission and your
+- `mission_ops.py ticket-pack <repo-basename> <id>` writes the brief of every worker from Linear: the description, the
+  comments, the linked tickets and up to 12 images for each ticket (saved as files; it says how many files it left out). It adds your own words for the mission and your
   product rules.
 - `state.py rule add '<text>' [--kind product]` keeps a rule until `rule end <id>`. The rules in force lead
   `note show`, which the coordinator reads again after every `/compact`. Product rules go into every brief.
-- `mission_ops.py lessons <repo> <id>` gives the planner and the builder the defects that the gates found here in
+- `mission_ops.py lessons <repo-basename> <id>` gives the planner and the builder the defects that the gates found here in
   the last 30 days.
 
 ## Factory inbox

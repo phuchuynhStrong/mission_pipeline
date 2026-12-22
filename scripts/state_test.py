@@ -469,8 +469,13 @@ class RuleTest(StateCase):
     def test_refusals(self):
         self.assertEqual(self.state("rule", "add", "  ").returncode, 3)
         self.assertEqual(self.state("rule", "end", "R9").returncode, 3)
-        self.write(os.path.join(self.root, "rules.jsonl"), "broken\n")
-        self.assertEqual(self.state("rule", "list").returncode, 3)
+        for bad in ("broken\n", '{"id": "R1", "text": "no kind"}\n'):
+            self.write(os.path.join(self.root, "rules.jsonl"), bad)
+            self.assertEqual(self.state("rule", "list").returncode, 3, bad)
+
+    def test_the_same_words_can_be_a_product_rule_too(self):
+        ids = [self.state("rule", "add", "As the web does", *k).stdout.strip() for k in ((), ("--kind", "product"), ("--kind", "product"))]
+        self.assertEqual(ids, ["R1", "R2", "R2"])
 
 
 class HeartbeatTest(StateCase):
@@ -662,6 +667,9 @@ class EscalateTest(StateCase):
             self.write(p, bad)
             self.assertEqual(ask(p).returncode, 3, bad)
         self.assertEqual(ask(p + ".none").returncode, 3)
+        self.write(p, json.dumps([row]))
+        r = self.state("escalate", "app", "m1", "--station", "review", "--question", "x", "--choices", p)
+        self.assertEqual(r.returncode, 3)
 
     def test_two_questions_of_one_mission_keep_two_items(self):
         ask = lambda q, *x: self.state("escalate", "app", "m1", "--station", "question", "--question", q, *x).stdout.strip()

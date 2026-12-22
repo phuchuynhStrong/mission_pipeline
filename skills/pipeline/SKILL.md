@@ -294,7 +294,8 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
    failure while it is still open prints the same id. When the user's word clears `attention`, run `state.py
    escalate-close <repo-basename> <id> --item <item id> --reason '<why>'` (Waiting: `--item`).
 7. **Review.** When `done == tasks`:
-   1. `choices_pending` set → step 3b. The early choices card is still open → `state.py escalate-close <repo-basename>
+   1. `choices_pending` set → step 3b. The conflict check of step 8 (`base-check`): exit 5 → Back to build with gate
+      `conflict` first, so that no check runs on a branch that must change. The early choices card is still open → `state.py escalate-close <repo-basename>
       <id> --item <item id> --reason 'the review asks again'`. `{owner_choices}` = `<files>/owner-choices.md` when he
       answered, else empty.
    2. `mission_ops.py diff-check <repo-basename> <id>` → `<files>/diff-check.md` (`{diff_check_path}`; static audit of debug
@@ -336,7 +337,7 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
      <repo-basename> <id> --item <item id> --reason '<why>'`, then **Back to build** (step 8c) with gate
      `review`, `--report` the review report and `--user-text` their decisions.
 8. **PR.** `choices_pending` set → step 3b first. `stage=pr stages.pr.status=active note="opening PR"`.
-   **Conflict check** (here, before the precheck in 8b.1 and before the owner page in 8b.2): `mission_ops.py base-check
+   **Conflict check** (here, before the review in step 7, before the precheck in 8b.1 and before the owner page in 8b.2): `mission_ops.py base-check
    <repo-basename> <id>`. Exit 0 → go on. Exit 5 (`conflict with <base> in <n> file(s): …`) → **Back to build** (step 8c)
    with gate `conflict` and `--line` that line; no stop, he does not have to say it. Any other exit (no network) → a
    notice, go on.
@@ -359,8 +360,8 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
      on merge"`, then step 8b. In the same `set`, only when `stages.pr.greptile` is empty (the first round):
      `stages.pr.greptile=none`; with `none` recorded, every later round of this mission skips the wait by
      itself (Phuc, 2026-12-20). A score of an earlier round stays. Exit 0 (Greptile wrote) → start the greptile
-     reviewer (roles.md), end the turn. Exit 6 or any other (GitHub gave no answer) → a notice, then as exit 4
-     without the `none`.
+     reviewer (roles.md), end the turn. Exit 6 or any other (GitHub gave no answer) → arm the wait one more
+     time; the second time → a notice, then as exit 4 without the `none`.
      `GREPTILE_OK` and exit 4 both → `mission_ops.py gate-pass <repo-basename> <id> --gate greptile`.
      `GREPTILE_OK` → release it, `stages.pr.greptile=<score>` (`<score>` as `N/5`; no number → `none`, only when the field is empty), `stage=ready
      stages.pr.status=done note="ready: PR #<n> open, Greptile <score>; closes on merge"`, then step 8b.
@@ -480,8 +481,8 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
       Otherwise start the owner page worker (roles.md "owner page", `{page_path}` = `<files>/owner-page.html`,
       `{precheck_path}` = the report or empty, `{not_checked_path}` = `<files>/not-checked.md` or empty), `stages.handoff.decision=null` (his word was for the old page) `stages.handoff.status=active note="ready: owner page"`, end
       the turn. On its `worker_done` release it, record `stages.handoff.path=<page>
-      stages.handoff.risk=<Low|Medium|High>`, `gate-pass --gate owner_page`; no `RISK:` word or `failed` → `stages.handoff.risk=High`
-      and tell the user the page failed. Score the page (a script, no model): `node
+      stages.handoff.risk=<Low|Medium|High>` and `gate-pass --gate owner_page`; no `RISK:` word or `failed` →
+      `stages.handoff.risk=High`, no `gate-pass`, and tell the user the page failed. Score the page (a script, no model): `node
       ~/brain/evals/agent-work-handoff/grade.mjs <page> - -` prints JSON; record
       `stages.handoff.score=<its score>` (no `score` key or a failure: leave it empty).
    3. **Risk gate.** `<k>` = the number in the first line of `<files>/not-checked.md` (0 when there is no file). Low →

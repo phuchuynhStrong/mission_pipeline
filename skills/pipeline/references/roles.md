@@ -247,7 +247,8 @@ Commit with message `#{TICKET} {type}({scope}): <what>`; one commit per task, no
 multi-ticket bundle, use Task {n}'s own `#<TASK_TICKET>` prefix and never mix two tickets in one
 commit.) After the commit run `python3 -I {plugin_root}/scripts/mission_ops.py diff-check {slug} {id}
 --check-only` and fix each line it prints for a file of Task {n} (a line for another file is not yours: name it in
-your summary). If the plan
+your summary). Commit that correction too: amend your commit when it is still the last one, else add a small
+commit with the same prefix (another task can have committed after you); then run the check again. If the plan
 has a gap you cannot close without guessing, stop and send worker_done --outcome failed with the
 gap in the body.
 Ownership: only the files Task {n} names.

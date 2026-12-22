@@ -54,7 +54,7 @@ WORKFLOW_LEAK_RE = re.compile(
 )
 # Files and folders that exist only on this Mac. A committed spec, plan or code line must not name them.
 LOCAL_REF_RE = re.compile(
-    r"/Users/[^\s/]+/|/private/tmp/|~/\.claude\b|\b(?:mission|validate|validate-answers)\.md\b|\bwbs-\d+[\w-]*/mission\b",
+    r"/Users/[^\s/]+/|/private/tmp/|~/\.claude\b|\breadings/|\b(?:mission|validate|validate-answers)\.md\b|\bwbs-\d+[\w-]*/mission\b",
     re.I,
 )
 UI_NONE_RE = re.compile(r"^\s*(?:none|n/?a|no ui changes?\.?)\s*$", re.I)
@@ -211,17 +211,10 @@ def _git(worktree, *args):
 
 
 def base_ref(worktree, base_branch):
-    """origin/<base>, or the local <base> when the branch started from a newer commit there. The local branch is often
-    old: after a merge of origin/<base>, a diff against it lists the changes of the base as the mission's."""
-    remote = f"origin/{base_branch}"
-    theirs = _git(worktree, "merge-base", f"refs/remotes/{remote}", "HEAD")
-    if theirs.returncode != 0:
-        return base_branch
-    ours = _git(worktree, "merge-base", base_branch, "HEAD")
-    a, b = theirs.stdout.strip(), ours.stdout.strip()
-    if ours.returncode == 0 and a != b and _git(worktree, "merge-base", "--is-ancestor", a, b).returncode == 0:
-        return base_branch
-    return remote
+    """origin/<base> when it is there: the pull request is compared with it, and the local branch is often old (after
+    a merge of origin/<base>, a diff against the old one lists the changes of the base as the mission's)."""
+    r = _git(worktree, "rev-parse", "--verify", "-q", f"refs/remotes/origin/{base_branch}")
+    return f"origin/{base_branch}" if r.returncode == 0 else base_branch
 
 
 def _is_prod_code(path):
@@ -301,7 +294,7 @@ def check_diff(worktree, base_branch, spec_path="", plan_path="", tickets=None):
                     "line": cur_line,
                     "message": f"{cur_file}:{cur_line}: internal workflow term leaked into code",
                 })
-            if LOCAL_REF_RE.search(added_text):
+            if LOCAL_REF_RE.search(added_text) and not TEST_PATH_RE.search(cur_file):  # a test can need such a path
                 local_refs.setdefault(cur_file, []).append(cur_line)
             if _is_prod_code(cur_file):
                 for code, pat in DEBUG_PATTERNS:
@@ -511,7 +504,7 @@ def report_findings(text, limit=6):
         if not (kind or FINDING_KIND_RE.search(plain[:40])) or FINDING_NOT_OPEN_RE.search(plain[:200]):
             continue
         t = _finding_text(body)
-        if len(t) >= 15 and t not in out:
+        if len(t) >= 8 and t not in out:
             out.append(t)
         if len(out) >= limit:
             break
