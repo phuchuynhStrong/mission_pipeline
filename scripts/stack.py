@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I drops the script folder
 import flow_rules  # noqa: E402
@@ -33,8 +34,8 @@ class Conflict(Stop):
 
 
 # ---------- git ----------
-def git(where, *args, check=True):
-    r = subprocess.run(["git", "-C", where, *args], capture_output=True, text=True)
+def git(where, *args, check=True, env=None):
+    r = subprocess.run(["git", "-C", where, *args], capture_output=True, text=True, env=env)
     if check and r.returncode != 0:
         raise Stop(REFUSED, f"git {args[0]}: {(r.stderr + r.stdout).strip()}")
     return r
@@ -315,7 +316,68 @@ def pr(slug, mid, m, ready=False):
     return 0, f"PR {number} is against {base}" + (", ready for review" if ready else "")
 
 
-COMMANDS = {"stack-start": start, "stack-sync": sync, "stack-pr": pr}
+def clean_tree(m, wt, tip):
+    """The files of tip plus the spec and the plan of the mission, as a tree."""
+    with tempfile.TemporaryDirectory() as d:
+        env = {**os.environ, "GIT_INDEX_FILE": os.path.join(d, "index")}
+        git(wt, "read-tree", tip, env=env)
+        for path in {part(m, "spec", "path"), part(m, "plan", "path")} - {""}:
+            rel = os.path.relpath(os.path.realpath(path), os.path.realpath(wt))
+            entry_of = "" if rel.startswith("..") else git(wt, "ls-tree", "HEAD", "--", rel).stdout.strip()
+            if entry_of:
+                mode, _, blob = entry_of.split("\t")[0].split()
+                git(wt, "update-index", "--add", "--cacheinfo", f"{mode},{blob},{rel}", env=env)
+        return git(wt, "write-tree", env=env).stdout.strip()
+
+
+def restart(slug, mid, m):
+    """An awaited mission is closed: throw the code of the child away and start again without that mission. One commit on
+    top, so no history is rewritten and the branch and its pull request stay."""
+    st, closed = m.get("stack") or {}, [x.split()[0] for x in closed_waits(slug, m)]
+    if not st.get("ref") or not closed:
+        raise Stop(REFUSED, "no stack, or no awaited mission is closed")
+    wt, ref = idle_worktree(m), st["ref"]
+    waits = [w for w in m["waits_for"] if w not in closed]
+    tip, heads = compose(slug, m, waits)
+    old = sha_of(wt, "HEAD")
+    new = commit_tree(wt, clean_tree(m, wt, tip), (old, tip), f"Start again without {', '.join(closed)}")
+    git(wt, "merge", "-q", "--ff-only", new)
+    if heads:
+        git(wt, "branch", "-f", "--no-track", ref, tip)
+    quality_gates.write_stack_mark(wt, ref if heads else "", quality_gates.stack_mark(wt)[1] + [st.get("head") or old, old])
+    if not heads and sha_of(wt, f"refs/heads/{ref}"):
+        git(wt, "branch", "-D", ref)
+
+    def change(x):
+        x["waits_for"] = waits
+        x.pop("stack", None)
+        if heads:
+            x["stack"] = entry(ref, heads, tip)
+        stages = x.setdefault("stages", {})
+        for stage, prefix in flow_rules.GATE_STAGES.values():  # what a gate saw is thrown away
+            for key in (prefix + "started_head", prefix + "passed_head"):
+                stages.setdefault(stage, {}).pop(key, None)
+        stages.setdefault("build", {}).update(status="pending", done=0)
+        stages["handoff"]["decision"] = None
+
+    store(slug, mid, change, f"started again without {', '.join(closed)}")
+    return 0, ref if heads else f"origin/{m['base_branch']}"
+
+
+def drop(slug, mid, m):
+    """After an abort: the branch stack/<id> goes away. The worktree and every other branch stay."""
+    ref = (m.get("stack") or {}).get("ref")
+    if not ref:
+        return 0, "no stack"
+    if worktree_of(m):
+        quality_gates.write_stack_mark(worktree_of(m), "", quality_gates.stack_mark(worktree_of(m))[1])
+    if sha_of(m["repo"], f"refs/heads/{ref}"):
+        git(m["repo"], "branch", "-D", ref)
+    store(slug, mid, lambda x: x.pop("stack", None), f"{ref} is gone")
+    return 0, f"{ref} is gone"
+
+
+COMMANDS = {"stack-start": start, "stack-sync": sync, "stack-pr": pr, "stack-restart": restart, "stack-drop": drop}
 
 
 def run(name, slug, mid, m, **args):
