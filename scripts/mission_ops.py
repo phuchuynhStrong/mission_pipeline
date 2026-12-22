@@ -280,13 +280,14 @@ def cmd_pr_create(a, m):
     d, branch, repo = files_dir(a), stage(m, "worktree", "branch"), m.get("owner_repo") or ""
     if not branch or not repo or not m.get("base_branch"):
         raise Refused("mission has no worktree branch, owner_repo or base_branch")
-    draft = []
+    draft = bool(m.get("stack"))  # built on missions that are not merged: it cannot be merged before them
     if a.draft:  # a wave of checks: the PR opens before the reviewer has written its text
         draft = wave.open_early(a, m, sys.modules[__name__])
     with open(os.path.join(d, "pr-title.txt")) as f:
         title = f.read().strip("\n")
     r = subprocess.run(["gh", "pr", "create", "--repo", repo, "--base", m["base_branch"], "--head", branch,
-                        "--title", title, "--body-file", os.path.join(d, "pr-body-rest.md"), *draft],
+                        "--title", title, "--body-file", os.path.join(d, "pr-body-rest.md"),
+                        *(["--draft"] if draft else [])],
                        capture_output=True, text=True)
     if r.returncode == 0:
         url = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""

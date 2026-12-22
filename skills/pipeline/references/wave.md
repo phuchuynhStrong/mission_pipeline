@@ -170,6 +170,9 @@ running: a notice. Then the result line, and arm `wave-watch` again while a chec
 4. `base-check`, then points 2 and 3 of step 8b: owner page (with its own `gate-needed` and `gate-pass`) and risk gate. A fix that he asks for there goes
    through step 8c with gate `risk_gate`; after that build → W1.
 
+**The mission has a `stack`** (it is built on missions that are not merged): `pr-ready` refuses, so leave out point 2 and stop before the
+risk gate, as `stack.md` says. The stack is gone → W1: only the checks that the merge can change run, and W8 then runs in full.
+
 ## While a wave runs
 
 - **"Request fix", or `choices_pending`:** do not go to 8c while a wave has no end. `wave-store --gate user_review --verdict fix --line 'User requested

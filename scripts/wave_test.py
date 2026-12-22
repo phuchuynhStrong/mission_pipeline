@@ -563,6 +563,17 @@ exit 0
         self.assertNotIn("--draft", self.calls()[0])
         self.assertFalse(self.state()["stages"]["pr"]["draft"])
 
+    def test_a_stacked_mission_is_a_draft_for_both_ways_and_stays_one(self):
+        self.ops("wave-config", "draft_pr=off")
+        self.change(lambda m: m.update(stack={"ref": "stack/m1", "on": {}}))
+        self.run_ops("pr-create", "--draft", "--scope", "core", code=0)
+        self.run_ops("pr-create", code=0)  # the wave is off: the reviewer wrote the text before
+        self.assertEqual([c[-1] for c in self.calls()], ["--draft", "--draft"])
+        self.assertTrue(self.state()["stages"]["pr"]["draft"])
+        self.start()
+        self.all_pass()
+        self.assertIn("not merged", self.ops("pr-ready", "app", "m1").stderr)
+
     def test_the_text_of_the_reviewer_goes_on_the_open_pr(self):
         self.write(os.path.join(self.files, "pr-body.md"), "#ABC-1 fix(core): short\n\nSummary\n")
         self.assertEqual(self.run_ops("pr-text", "--scope", "core", code=0), "#ABC-1 fix(core): short")

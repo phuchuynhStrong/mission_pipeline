@@ -575,10 +575,11 @@ EARLY_BODY = "The checks of this change still run. The full description follows 
 
 
 def open_early(a, m, ops):
-    """Before pr-create --draft: a title and a short body when the reviewer has not written them. Returns the gh flags."""
+    """Before pr-create --draft: a title and a short body when the reviewer has not written them.
+    Returns whether the PR is a draft: by the config, or because the mission is built on others that are not merged."""
     if not a.scope:
         raise ops.Refused("--draft needs --scope")
-    d, draft = ops.files_dir(a), read_config()["draft_pr"]
+    d, draft = ops.files_dir(a), read_config()["draft_pr"] or bool(m.get("stack"))
     if not os.path.exists(os.path.join(d, "pr-title.txt")):
         kind = "fix" if m.get("kind") == "bug" else "feat"
         state.write_text(os.path.join(d, "pr-title.txt"), ops.message(m, kind, a.scope, m.get("title") or "") + "\n")
@@ -586,7 +587,7 @@ def open_early(a, m, ops):
     with locked(a, ops) as fresh:  # stored before the PR exists: Greptile's silence is judged by it
         fresh.setdefault("stages", {}).setdefault("pr", {})["draft"] = draft
         state.save(a.slug, a.id, fresh)
-    return ["--draft"] if draft else []
+    return draft
 
 
 def gh(ops, *args):
@@ -614,6 +615,8 @@ def cmd_pr_ready(a, _, ops):
         word, gates = outcome({**wave, "end": "" if wave.get("end") == "pass" else wave.get("end")}, head)
         if word != "pass":
             raise ops.Refused(f"the wave has not passed on the newest commit ({word} {', '.join(gates)})".replace(" )", ")"))
+        if m.get("stack"):
+            raise ops.Refused("still built on missions that are not merged: the PR stays a draft")
         pr, n = m["stages"]["pr"], ops.pr_number(m)
         if pr.get("draft"):
             gh(ops, "pr", "ready", n, "--repo", m.get("owner_repo") or "")
