@@ -87,6 +87,16 @@ plugin folder; `<shared>` comes from `python3 -I <root>/scripts/state.py run`.
    mission has a live worker (0.6.0 drops `coord.py wait`; an old session still runs it): both files hold `<root>`, and `<root>` holds the
    plugin version, so the old paths point at a folder that is gone.
 
+## What the workers know about a ticket
+
+- `mission_ops.py ticket-pack <repo> <id>` writes the brief of every worker from Linear: the description, the
+  comments, the linked tickets and the images (saved as files). It adds your own words for the mission and your
+  product rules.
+- `state.py rule add '<text>' [--kind product]` keeps a rule until `rule end <id>`. The rules in force lead
+  `note show`, which the coordinator reads again after every `/compact`. Product rules go into every brief.
+- `mission_ops.py lessons <repo> <id>` gives the planner and the builder the defects that the gates found here in
+  the last 30 days.
+
 ## Factory inbox
 
 One local page that lists every stop where a mission waits for you (reviewer or Greptile

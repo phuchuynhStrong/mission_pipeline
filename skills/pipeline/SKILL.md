@@ -46,7 +46,7 @@ still merge on top. The table below shows the Claude default preset as reference
 | advisor (autopilot) | claude-fable-5-2 | medium | `path:<repo>` (`--keep-open`, reused via `--terminal`) | mission/epic, spec, plan, detail page, `advisor-log.md` | body `DECISION: <option or answer>` or `ESCALATE_HUMAN: <reason>`; `--report-path` decision note |
 | discuss (inbox Q&A) | opus | low | worktree or `path:<repo>` (`--keep-open`, reused via `--terminal`) | detail page, spec, diff, inbox thread | body `REPLIED: <summary>`; `--report-path` reply text |
 
-Task-spec templates: `references/roles.md`. Role agent/model/effort config: `references/providers.json` + `references/roles.json` (global provider in `~/.claude/pipeline/provider.json`, per-role overrides in `~/.claude/pipeline/roles.json`; resolve with `python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py role get <role> [--mission <slug> <id>]`). Fill every `{placeholder}`; a worker sees only its spec.
+Task-spec templates: `references/roles.md`. Role agent/model/effort config: `references/providers.json` + `references/roles.json` (global provider in `~/.claude/pipeline/provider.json`, per-role overrides in `~/.claude/pipeline/roles.json`; resolve with `python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py role get <role> [--mission <slug> <id>]`). Fill every `{placeholder}`; a worker sees only its spec. In every role `{plugin_root}` = `${CLAUDE_PLUGIN_ROOT}`, `{slug}` = `<repo-basename>`, `{id}` = the mission id.
 
 **Terminals close when the job is done.** The moment a worker's `worker_done` is recorded in
 the state file, run `worker-release --dispatch <id>`. If the receipt says `retained` (Orca
@@ -81,7 +81,7 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
 | target repo | required for every mission (path or Orca repo selector). At intake, find it in `orca repo list --json` and take its absolute path; below `<repo>` is always that path. Stored as `repo` at `state.py new`; `<repo-basename>` is its basename. Only `orca worktree create --repo <selector>` takes a selector. The coordinator's own folder is never the target |
 | owner/repo | from `mission_ops.py owner-repo <repo>` at intake, stored as `owner_repo`; every `gh` call carries `--repo <owner_repo>` so the cwd never matters |
 | mission files | `~/.claude/pipeline/files/<repo-basename>/<id>/` (`state.py file dir <repo-basename> <id>` prints it; below `<files>`). Every file you write there goes through `state.py file write <repo-basename> <id> <name>` (text on stdin), never the Write or Edit tool |
-| mission text, readings | `<files>/mission.md`, `<files>/readings/<angle>.md` |
+| mission text, readings | `<files>/mission.md` (written by `mission_ops.py ticket-pack` from Linear: description, comments, links, images in `<files>/media/`, the owner's words, the product rules), `<files>/owner-text.md` (the user's own words for this mission, written by you), `<files>/readings/<angle>.md` |
 | validate | `<files>/validate.md` (validator), `<files>/validate.html` (its questions page, UNCLEAR only), `<files>/validate-answers.md` (the user's answers, written by you with `state.py file write`) |
 | review reports | `<files>/review.md`, `<files>/review-2.md`, ... (one per round) |
 | precheck, owner page, QA draft | the report.html path the precheck worker gives; `<files>/ticket-comment.md` (`{comment_path}`) and `<files>/ticket-post.json` (`{post_path}`) of the ticket post; `<files>/owner-page.html` (`{page_path}`); `<files>/qa-handoff.html` (`{qa_path}`) and `<files>/qa-comment.md` (`{qa_comment_path}`), with `{plugin_root}` = `${CLAUDE_PLUGIN_ROOT}`, `{slug}` = `<repo-basename>`, `{id}` = the mission id; `<files>/ui-review-<n>.md` (`{ui_review_path}`); `<files>/fix-request-<n>.md` (step 8c) |
@@ -94,7 +94,8 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
 | handled log | `~/.claude/pipeline/handled.jsonl`: one `started` and one `answered` line per message, written only with `state.py handled start|answer` |
 | scan floor | `~/.claude/pipeline/scan.json`, moved only by `coord.py seed|advance` |
 | notices | `~/.claude/pipeline/notices.jsonl`, written with `state.py notice add`, read with `notice list`, cleared with `notice clear` |
-| notes | `~/.claude/pipeline/coordinator-notes.md`, `state.py note add '<line>'` / `note show`; a `SessionStart` compact hook prints them after `/compact` |
+| notes | `~/.claude/pipeline/coordinator-notes.md`, `state.py note add '<line>'` / `note show` (the rules in force, then the newest notes; `--all` for the full log); a `SessionStart` compact hook prints it after `/compact` |
+| rules of the owner | `~/.claude/pipeline/rules.jsonl`, only with `state.py rule add|list|end`: words of the user that stay valid for every mission. `--kind product` (how the apps must behave) goes into each `mission.md`; `process` (how you work) is for you |
 | heartbeat | `~/.claude/pipeline/heartbeat`: the last wake, written by `coord.py take` and at the end of Binding; the board shows its age, the watchdog uses it only to tell that a launch worked |
 | spec | `<repo>/docs/superpowers/specs/YYYY-MM-DD-<id>-<slug>-design.md`; from step 5 on, the same relative path in the worktree |
 | plan | `<repo>/docs/superpowers/plans/YYYY-MM-DD-<id>-<slug>.md`; from step 5 on, the same relative path in the worktree |
@@ -113,16 +114,27 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
    reply to). With a mission: the mission's repo is required (a path or an Orca repo selector,
    in the arguments or the ask); it must be in `orca repo list --json`, which gives its
    absolute path `<repo>` (and a selector for `orca worktree create`). No repo, or one not in
-   that list → ask for a registered repo and create no mission. Get the ticket text (orca-linear skill if it is a Linear id). Parse `--base
+   that list → ask for a registered repo and create no mission. Look at the ticket once with `orca linear issue <TICKET>
+   --children --depth 1 --json` (title, and child tickets). Parse `--base
    <branch>` from the arguments (default: the repo's default branch).
    `orca status --json`, then `<shared>`: at session start that is **Binding** (below); inside
    a live, bound session it is the saved id (`state.py run`), and Binding steps 5 to 7 (seed,
    `handled open` and Recovery, watcher re-arm) do not run again: they run only at session
    start. Then
    `state.py new <repo-basename> <id> ... --repo <repo> --base-branch <base> --run-id <shared>`, then
-   write `mission.md` with `state.py file write <repo-basename> <id> mission.md <<'MISSION_EOF'`
-   (the text on stdin through a heredoc with that quoted, unique delimiter, so `$`, backticks
-   and quotes in the ticket text stay as they are; close it with a `MISSION_EOF` line), then `mission_ops.py owner-repo <repo>` → `state.py set ... owner_repo=<owner/repo>`.
+   write the brief of the workers, `mission.md`:
+   - **With a ticket:** first, when the user said more than the ticket id (a scope limit, a choice, what to
+     leave out), save those words as they are in `owner-text.md` (`state.py file write <repo-basename> <id>
+     owner-text.md <<'OWNER_EOF'`). Then `mission_ops.py ticket-pack <repo-basename> <id>`: it reads each
+     ticket from Linear with its comments, links and images and writes `mission.md`. Never type or shorten
+     the ticket text yourself: an answer of the product owner is often in a comment. Non-zero exit: tell
+     the user the error and start no reader. The ticket changed later (or the user says "refresh"): the same
+     command with `--refresh`.
+   - **No ticket:** the user's text is the brief: save it as it is in `owner-text.md` with the same command (a
+     heredoc with that quoted, unique delimiter, so `$`, backticks and quotes stay as they are; close it with
+     an `OWNER_EOF` line), then the same `ticket-pack`: it adds his product rules.
+
+   Then `mission_ops.py owner-repo <repo>` → `state.py set ... owner_repo=<owner/repo>`.
    `--plan-only` in the arguments (or `/pipeplan`) → **Plan mode** (below): pick `prep_dir`
    (Plan mode, Folder), then `state.py set ... mode=plan prep_dir=<rel>`.
    A Linear ticket with child tickets is an epic: **Epics**, E1 (below), not one mission.
@@ -153,12 +165,10 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
       that has none yet (cutover, or a Run created in step 4), so questions an old session
       already read are not run again. Exit 3 with "already seeded" for this Run is normal; any
       other failure → `state.py notice add`.
-   6. `state.py note show` (pending decisions, recent answers) and `state.py handled open`:
+   6. `state.py note show` (the owner's rules in force, then the newest notes; follow every rule) and `state.py handled open`:
       every message with `started` and no `answered` goes through Recovery (Waiting).
    7. Re-arm watchers for every open mission (`state.py list`, then `state.py show`): stage
-      `pr` with no greptile reviewer started yet → PR age from `createdAt` in `gh pr view <n>
-      --repo <owner_repo> --json number,url,state,createdAt`; older than 5 min: start the greptile
-      reviewer now; else arm `mission_ops.py greptile-delay` with `--seconds` = the time left.
+      `pr` with no greptile reviewer started yet → arm `mission_ops.py greptile-wait` (step 8).
       Stage `pr` or `ready` → arm `mission_ops.py merge-watch`. Every epic `state.py epic list` shows as
       `chunking` → `worker-show --dispatch <last chunks.dispatches id>`: still running → wait; ended
       with no `chunks.settled` entry → E1b's failure rule; as `building` → Epics E4; as `planning` → E2's `epic status` check; as `ordering` → `worker-show --dispatch <last order.dispatches id>`:
@@ -288,13 +298,19 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
    wrong" error it first looks with `gh pr list --head <branch> --state all` and prints the PR
    it finds; non-zero exit = no PR: tell the user the error and wait for their word, never
    retry blind. Record `stages.pr.number`, `stages.pr.url`,
-   `note="PR #<n> open; Greptile check in 5 min"`. Then, in one response, arm two background
-   commands: the Greptile delay (`mission_ops.py greptile-delay`) and the merge watcher
+   `note="PR #<n> open; waiting for Greptile"`. Then, in one response, arm two background
+   commands: the Greptile wait (`mission_ops.py greptile-wait`) and the merge watcher
    (`mission_ops.py merge-watch`; orca-commands.md Watchers). The pipeline opens the PR itself: the user's request to run
    the mission is the authorisation to push this branch and open this one PR; nothing else is
    ever pushed.
-   - When the delay wakes you: start the greptile reviewer (roles.md), end the turn.
-     `GREPTILE_OK` → release it, `stages.pr.greptile=<score>` (`<score>` as `N/5`; none → leave it empty), `stage=ready
+   - When the Greptile wait wakes you: exit 4 (`GREPTILE none` or `GREPTILE skip`: it wrote nothing) → start
+     no reviewer; `stage=ready stages.pr.status=done note="ready: PR #<n> open, no new Greptile rating; closes
+     on merge"`, then step 8b. In the same `set`, only when `stages.pr.greptile` is empty (the first round):
+     `stages.pr.greptile=none`; with `none` recorded, every later round of this mission skips the wait by
+     itself (Phuc, 2026-12-20). A score of an earlier round stays. Exit 0 (Greptile wrote) → start the greptile
+     reviewer (roles.md), end the turn. Exit 6 or any other (GitHub gave no answer) → a notice, then as exit 4
+     without the `none`.
+     `GREPTILE_OK` → release it, `stages.pr.greptile=<score>` (`<score>` as `N/5`; no number → `none`, only when the field is empty), `stage=ready
      stages.pr.status=done note="ready: PR #<n> open, Greptile <score>; closes on merge"`, then step 8b.
      `NEEDS_USER:` → `stages.pr.greptile=<score> stages.pr.status=waiting_user attention.terminal=<handle>
      attention.reason="Greptile <score>: <line>"`, keep its terminal, tell the user the handle,
@@ -367,7 +383,7 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
         escalate-close <repo-basename> <id> --item <item id> --reason '<their word>'` (an Inbox answer
         skips the `escalate-close`). Then: Continue → 1c. Fix (with or without text) → `state.py count
         <repo-basename> <id> fix_precheck` (A/B metric `fix_rounds_triggered`; no limit), then **Back to build** (step 8c)
-        with gate `precheck`, `--report` the report, `--line 'dev precheck <word>; fixes diff <files>/precheck-fixes.diff'`
+        with gate `precheck`, `--report` the report, `--line 'dev precheck <word>: <line>; fixes diff <files>/precheck-fixes.diff'`
         and `--user-text` their text. Abort → Abort.
    1c. **UI/UX review** (only when the diff changes UI files; Phuc, 2026-12-10). Run `mission_ops.py
       ui-changed <repo-basename> <id>`. `no` → `stages.ui_review.status=skipped`, go to 2. `yes` → start
@@ -416,7 +432,7 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
    On its `succeeded`: release it, `stages.build.status=done`, then step 7 (the reviewer runs again, all
    earlier reports and fix requests listed as previous reports). After the reviewer's `APPROVED`: no PR yet
    → step 8. PR open → `mission_ops.py push` (same PR; skip `pr-split` and `pr-create`), `stage=pr
-   stages.pr.status=active`, arm the Greptile delay again; the flow then runs every gate again: Greptile,
+   stages.pr.status=active`, arm the Greptile wait again; the flow then runs every gate again: Greptile,
    8b (precheck, ticket post, UI/UX review, owner page, risk gate). There is no round limit. An implementer
    `failed` follows step 6's rule. The merge watcher stays armed throughout.
 9. **Close.** A `ready` mission stays on the board until its PR is merged. The merge watcher
@@ -572,9 +588,9 @@ Launch ask):
    the tickets. Branch is `feature/<id>`.
 3. `state.py new <repo-basename> <id> --tickets <T1,T2,...> --title '<title>' --repo <repo>
    --base-branch <base> --run-id <shared>` (plus `--autopilot` if requested).
-4. Write `mission.md` with `state.py file write <repo-basename> <id> mission.md`: a bundle header
-   listing the group name and all active tickets, followed by one `## <TICKET>: <title>` section per
-   ticket with its full description and comments. Then run step 2 (Read) once across the shared area.
+4. Write `mission.md` with `mission_ops.py ticket-pack <repo-basename> <id>` (step 1, With a ticket): a bundle
+   header with all active tickets, then one `## <TICKET>: <title>` section per ticket with its description,
+   comments, links and images. Then run step 2 (Read) once across the shared area.
 
 **B2. Validate & drop.** The validator emits per-ticket verdicts (`CLEAR [tier: fast|full]` or
 `UNCLEAR`) in `validate.md` / `validate.html`. `risk_tier=fast` only when **every** ticket is
@@ -658,8 +674,8 @@ epic ticket lower-case; `<efiles>` = `state.py file dir <repo-basename> <eid>`.
 it, then `state.py epic apply-chunks <repo-basename> <eid> <efiles>/chunks.json`:
 - exit 0 → prints `{"chunks": [{"id", "title", "tickets", "why"}, ...]}`. Post notice
   `epic <eid>: chunked <n> tickets into <m> missions`. For each chunk in the printed JSON:
-  - 1 ticket → normal Intake (`state.py new <repo-basename> <id> --ticket <T> --title '<title>' --epic <eid> ...`) + `mission.md` + step 2.
-  - ≥ 2 tickets → bundle Intake (`state.py new <repo-basename> <id> --tickets <T1,T2,...> --title '<title>' --epic <eid> ...`) + bundle `mission.md` (header + `## <T>: <title>` per ticket) + step 2.
+  - 1 ticket → normal Intake (`state.py new <repo-basename> <id> --ticket <T> --title '<title>' --epic <eid> ...`) + `mission_ops.py ticket-pack` + step 2.
+  - ≥ 2 tickets → bundle Intake (`state.py new <repo-basename> <id> --tickets <T1,T2,...> --title '<title>' --epic <eid> ...`) + `mission_ops.py ticket-pack` (one `## <T>: <title>` section per ticket) + step 2.
   All chunk missions read, validate, spec and plan in parallel.
 - exit 3, or the chunker `failed` / escalated / gone (Binding: `worker-show` of the last
   `chunks.dispatches` id shows it ended with no `worker_done`): first time, retry once
@@ -858,7 +874,7 @@ Rules:
 - If no notice comes (a permission prompt was open, or the session was busy and the notice was
   lost), the mail stays unread; the watchdog writes "coordinator: mail unread" after 5 min and
   the next wake or Binding takes it.
-- Watchers (Greptile delay, merge watcher) are background Bash; the harness wakes you when one
+- Watchers (Greptile wait, merge watcher) are background Bash; the harness wakes you when one
   exits. They do not touch the Orca mailbox. No `timeout` binary exists on this Mac: a
   `timeout gh ...` fails silently and the watcher never fires.
 
@@ -936,7 +952,10 @@ and do what it asks, as if the user typed it, then `orca orchestration reply --i
      mission <slug>/<id>`): this is an explicit user merge command from the dashboard (you still
      never merge autonomously). Reply immediately (`merging PR for <slug>/<id>`) and `handled answer`,
      then merge the PR with `gh pr merge <number> --repo <owner_repo> --<method> --delete-branch`
-     (default `--squash`). On success, run the merged path (QA draft, then step 9 **Finish**). On
+     (default `--merge`). Method `squash` → do not merge yet: his rule is never to squash, so ask once with
+     `state.py escalate <slug> <id> --station question --question 'Squash PR #<n>? Your rule is a merge commit.'
+     --option 'Merge commit' --option 'Squash'`, `attention.reason="squash PR #<n>?"` and `events+="inbox item
+     <item id>"` (Inbox answers needs both), and do what he answers. On success, run the merged path (QA draft, then step 9 **Finish**). On
      failure, record the error with `state.py mission-reply <slug> <id> --role agent --text 'Merge
      failed: <error>'` and leave the mission in `ready`.
   5. **Close / Abort** (subject `Close mission <id>` or `Abort mission <id>`): run step **9 (Close)**
@@ -973,12 +992,22 @@ and do what it asks, as if the user typed it, then `orca orchestration reply --i
   - Status/error notices (`state.py notice add`) are also pushed to paired mobile devices.
 - When an ask leads to a decision or a pending item, `state.py note add '<one line>'` before
   `handled answer`.
+- **Words that stay valid** ("always", "never", "from now on", "on all missions", or the same answer given for a
+  second time) are a rule, not a note: `state.py rule add '<his words, one line>' [--kind product]`, and tell him
+  the rule id. `product` = how the apps must behave (for example "do as the web does"); every later `mission.md`
+  carries it, so no worker asks it again. He takes a rule back → `state.py rule end <id> --reason '<why>'`. Words
+  for one mission or one day stay a note. Never write a rule he did not say.
 - Never answer an outside ask with "Decide yourself…"; that is for mission workers only.
 
 ## Worker questions
 
-A `question` from a reader, planner or implementer: reply `Decide yourself and record the
-assumption in your report.` An `escalation`: set `note` and `attention.terminal=<handle>`, tell
+A `question` from a reader, planner or implementer about code: reply `Decide yourself and record the
+assumption in your report.` A question about what the user sees or how the product must behave goes to the
+inbox (Phuc, 2026-12-20): `state.py escalate <repo-basename> <id> --station question --msg-id <message id>
+--from-handle $ORCA_TERMINAL_HANDLE --question '<the question>' --option '<choice>'...`, then
+`events+="worker question <item id>"` (not `inbox item`: that form is for the stops you act on) and `handled
+answer`. With `--msg-id` the inbox sends his answer straight to the worker, which waits for it; you do nothing
+more and the other workers go on. An `escalation`: set `note` and `attention.terminal=<handle>`, tell
 the user the handle, wait (that mission only; Waiting). In the same step write the inbox item:
 `python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py escalate <repo-basename> <id> --station escalation --question '<the one-line
 reason>'` (no `--option`), then `events+="inbox item <item id>"` (the id it prints). Clear
@@ -1003,6 +1032,7 @@ the paths.
 - "This ask has no owner, I'll skip it." → A `question` with no `dispatchId` is an outside ask; answer it (Outside asks).
 - "I'll read order.json to tell the user the order." → Give the path of `order.html`; the page is for the user.
 - "This child's merge is close, I'll start its build now." → Only `state.py epic ready` releases a child.
+- "The description is enough, I'll write mission.md myself." → `mission_ops.py ticket-pack`: the comments and the images are part of the ticket.
 - "I'll write mission.md with the Write tool." → `state.py file write`; the Write tool prompts under `~/.claude/pipeline` and stalls the session.
 
 ## Board

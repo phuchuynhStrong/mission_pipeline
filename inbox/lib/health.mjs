@@ -351,27 +351,52 @@ export async function recordProposalDispatch(home, id, dispatch) {
   }
 }
 
-/** Read gate-blocks.jsonl in the 30-day window -> {total, by_gate:[{gate,count}], recent:[...]} */
-export async function readGateBlocks(home = pipelineHome(), nowMs = Date.now()) {
+/** Every readable row of gate-blocks.jsonl, oldest first ([] when there is no file). */
+async function gateBlockRows(home) {
   let text;
   try {
     text = await readFile(join(home, 'gate-blocks.jsonl'), 'utf8');
   } catch {
-    return { total: 0, by_gate: [], recent: [] };
+    return [];
   }
   const rows = [];
   for (const raw of text.split('\n')) {
     if (!raw.trim()) continue;
     try {
       const r = JSON.parse(raw);
-      if (!r || typeof r !== 'object' || Array.isArray(r)) continue;
-      const at = t(r.at);
-      if (at !== null && nowMs - at > WINDOW_DAYS * DAY) continue;
-      rows.push(r);
+      if (r && typeof r === 'object' && !Array.isArray(r)) rows.push(r);
     } catch {
       // skip bad row
     }
   }
+  return rows;
+}
+
+/**
+ * Metric lines written before `gate_blocks` existed always say review_fix_rounds 0. Count their rounds
+ * from gate-blocks.jsonl on read, so the health numbers are right without a change to the log.
+ */
+export function withGateBlocks(lines, rows) {
+  const by = new Map();
+  for (const r of rows) {
+    if (typeof r.gate !== 'string' || !r.gate) continue;
+    const k = r.slug + '/' + r.id;
+    const c = by.get(k) || {};
+    c[r.gate] = (c[r.gate] || 0) + 1;
+    by.set(k, c);
+  }
+  return lines.map((l) => {
+    const c = l.gate_blocks ? null : by.get(l.mission?.repo_slug + '/' + l.mission?.id);
+    return c ? { ...l, gate_blocks: c, review_fix_rounds: Math.max(num(l.review_fix_rounds) ?? 0, c.review || 0) } : l;
+  });
+}
+
+/** Read gate-blocks.jsonl in the 30-day window -> {total, by_gate:[{gate,count}], recent:[...]} */
+export async function readGateBlocks(home = pipelineHome(), nowMs = Date.now()) {
+  const rows = (await gateBlockRows(home)).filter((r) => {
+    const at = t(r.at);
+    return at === null || nowMs - at <= WINDOW_DAYS * DAY;
+  });
   const counts = new Map();
   for (const r of rows) {
     const g = typeof r.gate === 'string' && r.gate ? r.gate : 'unknown';
@@ -458,7 +483,7 @@ export function precheckAbSummary(lines) {
 /** health({home, evals, now}) -> {lines (newest first), summary, evals, gate_blocks, precheck_ab} */
 export async function health({ home = pipelineHome(), evals = evalsDir(), now = Date.now } = {}) {
   const nowMs = now();
-  const lines = await readMetrics(home);
+  const lines = withGateBlocks(await readMetrics(home), await gateBlockRows(home));
   const [ev, gate_blocks] = await Promise.all([readEvals(evals), readGateBlocks(home, nowMs)]);
   return { lines: [...lines].reverse(), summary: summarize(lines, nowMs), evals: ev, gate_blocks, precheck_ab: precheckAbSummary(lines) };
 }

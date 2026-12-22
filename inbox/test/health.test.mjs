@@ -27,6 +27,21 @@ function putLog(rows) {
   writeFileSync(join(home, 'metrics.jsonl'), rows.map((r) => (typeof r === 'string' ? r : JSON.stringify(r))).join('\n') + '\n');
 }
 
+test('health counts review rounds of older lines from gate-blocks.jsonl', async () => {
+  const at = '2026-12-08T10:00:00+0700';
+  putLog([line('a'), line('b'), line('c', { gate_blocks: { review: 1 }, review_fix_rounds: 1 })]);
+  writeFileSync(join(home, 'gate-blocks.jsonl'), [
+    { at, slug: 'APP', id: 'm-a', gate: 'review' }, { at, slug: 'APP', id: 'm-a', gate: 'review' }, { at, slug: 'APP', id: 'm-a', gate: 'ui_review' },
+    { at, slug: 'WEB', id: 'm-b', gate: 'review' }, { at, slug: 'APP', id: 'm-c', gate: 'review' }, { at, slug: 'APP', id: 'm-c', gate: 'review' },
+  ].map((r) => JSON.stringify(r)).join('\n') + '\nbroken\n');
+  const h = await health({ home, evals: join(home, 'none'), now: () => NOW });
+  const by = Object.fromEntries(h.lines.map((l) => [l.id, l]));
+  assert.deepEqual([by.a.review_fix_rounds, by.b.review_fix_rounds, by.c.review_fix_rounds], [2, 0, 1]);
+  assert.deepEqual(by.a.gate_blocks, { review: 2, ui_review: 1 });
+  assert.equal(h.summary.strip.find((s) => s.key === 'first_pass').value, 33);
+  assert.equal(h.gate_blocks.total, 6);
+});
+
 test('readMetrics folds set rows and skips bad rows and unknown fields', async () => {
   putLog([line('1'), '{not json', '[1]', { kind: 'set', id: ['1'], field: 'risk.phuc', value: 'Low' },
     { kind: 'set', id: '1', field: ['risk.phuc'], value: 'Low' }, { kind: 'line', id: 7 }, { kind: 'set', id: '1', field: 'risk.phuc', value: 'High' },

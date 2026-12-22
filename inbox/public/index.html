@@ -5620,7 +5620,7 @@ body.chat-open #chat-drawer { display: flex; }
   const POST_PR_STAGES = ["precheck", "ui_review", "handoff", "qa"];
   let cmdStripCollapsed = localStorage.getItem("factory-cmd-collapsed") === "1";
   let cmdConfirmKey = null;
-  let cmdMergeMethod = "squash";
+  let cmdMergeMethod = "merge";
   let cmdBusyKey = null;
 
   function hasActivePostPr(m) {
@@ -6103,7 +6103,7 @@ body.chat-open #chat-drawer { display: flex; }
   let gateDrawerOpen = null;   // null = auto (open if active & has gate blocks), true/false = user override
   let mCtrlPanel = null;       // null | "fix" | "message"
   let mCtrlMode = "ask";       // "ask" | "instruct"
-  let mCtrlMergeMethod = "squash"; // "squash" | "merge" | "rebase"
+  let mCtrlMergeMethod = "merge"; // "squash" | "merge" | "rebase"
   let mCtrlConfirm = null;     // null | "merge" | "close" | "abort"
   let mCtrlBusy = false;
   const mCtrlDrafts = new Map(); // key -> { fix, message, reason }

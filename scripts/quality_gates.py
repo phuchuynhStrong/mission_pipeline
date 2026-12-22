@@ -17,17 +17,20 @@ import re
 import subprocess
 from collections import Counter
 
-REQUIRED_SPEC_SECTIONS = (
-    ("Goal", re.compile(r"^##\s+Goal\b", re.M | re.I)),
-    ("Scope", re.compile(r"^##\s+Scope\b", re.M | re.I)),
-    ("Design", re.compile(r"^##\s+Design\b", re.M | re.I)),
-    ("Edge cases", re.compile(r"^##\s+Edge cases\b", re.M | re.I)),
-    ("Test list", re.compile(r"^##\s+Test list\b", re.M | re.I)),
-    ("Assumptions", re.compile(r"^##\s+Assumptions\b", re.M | re.I)),
+HEADING_NUMBER = r"(?:\d+(?:\.\d+)*[.)]?\s+)?"  # specs often number their headings: "## 10. Assumptions"
+
+
+def _heading_re(name):
+    return re.compile(rf"^##\s+{HEADING_NUMBER}{re.escape(name)}\b", re.M | re.I)
+
+
+REQUIRED_SPEC_SECTIONS = tuple(
+    (name, _heading_re(name)) for name in ("Goal", "Scope", "Design", "Edge cases", "Test list", "Assumptions")
 )
 
-AC_ID_RE = re.compile(r"\b(AC-\d+)\b")
-ASSUMPTION_LINE_RE = re.compile(r"^\s*(?:[-*]\s*)?(A\d+)\.\s*(.+)$")
+# AC-3, and the bundle forms AC-ABC-12-3 and AC-12-3
+AC_ID_RE = re.compile(r"\b(AC-(?:(?:[A-Z]+-)?\d+-)?\d+)\b")
+ASSUMPTION_LINE_RE = re.compile(r"^\s*(?:[-*]\s+)?\**(A\d+)\**[.:]\**\s*(.+)$")
 RISK_TAG_RE = re.compile(r"\[(HIGH|LOW)\]", re.I)
 
 PROD_EXTS = (
@@ -47,6 +50,11 @@ DEBUG_PATTERNS = (
 )
 WORKFLOW_LEAK_RE = re.compile(
     r"\b(?:mission_pipeline|worker_done|pipeline coordinator|~/.claude/pipeline)\b",
+    re.I,
+)
+# Files and folders that exist only on this Mac. A committed spec, plan or code line must not name them.
+LOCAL_REF_RE = re.compile(
+    r"/Users/[^\s/]+/|/private/tmp/|~/\.claude\b|\b(?:mission|validate|validate-answers)\.md\b|\bwbs-\d+[\w-]*/mission\b",
     re.I,
 )
 UI_NONE_RE = re.compile(r"^\s*(?:none|n/?a|no ui changes?\.?)\s*$", re.I)
@@ -101,7 +109,7 @@ def _read_text(path):
 
 def _extract_section(text, heading_name):
     """Return body text of `## <heading_name>...` up to the next `## ` heading."""
-    m = re.search(rf"^##\s+{re.escape(heading_name)}\b[^\n]*\n(.*?)(?=^##\s+|\Z)", text, re.M | re.S | re.I)
+    m = re.search(rf"^##\s+{HEADING_NUMBER}{re.escape(heading_name)}\b[^\n]*\n(.*?)(?=^##\s+|\Z)", text, re.M | re.S | re.I)
     return m.group(1).strip() if m else ""
 
 
@@ -156,6 +164,14 @@ def check_spec(spec_path):
             })
         elif tag.group(1).upper() == "HIGH":
             high_risk.append({"id": aid, "text": rest})
+
+    local_refs = [n for n, line in enumerate(text.splitlines(), 1) if LOCAL_REF_RE.search(line)]
+    if local_refs:
+        warnings.append({
+            "code": "SPEC-LOCAL-REF",
+            "message": f"{len(local_refs)} line(s) name files that exist only on this Mac (first: line {local_refs[0]}); "
+                       "say \"the ticket\", \"ticket check\" or \"code reading\" instead",
+        })
 
     # If UI section is present and non-trivial, check for state/layout specificity
     ui_body = _extract_section(text, "UI")
@@ -238,6 +254,7 @@ def check_diff(worktree, base_branch, spec_path="", plan_path="", tickets=None):
 
     cur_file = ""
     cur_line = 0
+    local_refs = {}
     for raw in diff_r.stdout.splitlines():
         if raw.startswith("+++ b/"):
             cur_file = raw[6:]
@@ -255,6 +272,8 @@ def check_diff(worktree, base_branch, spec_path="", plan_path="", tickets=None):
                     "line": cur_line,
                     "message": f"{cur_file}:{cur_line}: internal workflow term leaked into code",
                 })
+            if LOCAL_REF_RE.search(added_text):
+                local_refs.setdefault(cur_file, []).append(cur_line)
             if _is_prod_code(cur_file):
                 for code, pat in DEBUG_PATTERNS:
                     if pat.search(added_text):
@@ -273,6 +292,14 @@ def check_diff(worktree, base_branch, spec_path="", plan_path="", tickets=None):
                                 "message": f"{cur_file}:{cur_line}: debug artifact added in production code",
                             })
             cur_line += 1
+
+    for path, at in local_refs.items():
+        errors.append({
+            "code": "DIFF-LOCAL-REF",
+            "file": path,
+            "line": at[0],
+            "message": f"{path}:{at[0]}: {len(at)} added line(s) name files that exist only on this Mac",
+        })
 
     # Check commit messages for workflow jargon leaks (and bundle ticket separation)
     active_tickets = [t.strip() for t in (tickets or []) if isinstance(t, str) and t.strip()]
@@ -410,7 +437,8 @@ def _parse_iso(s):
     if not isinstance(s, str) or not s:
         return None
     try:
-        v = s.replace("Z", "+00:00")
+        # gate-blocks.jsonl writes "+0700"; fromisoformat reads only "+07:00" before Python 3.11
+        v = re.sub(r"([+-]\d{2})(\d{2})$", r"\1:\2", s.replace("Z", "+00:00"))
         d = dt.datetime.fromisoformat(v)
         if d.tzinfo is None:
             d = d.replace(tzinfo=dt.timezone.utc)
@@ -419,56 +447,125 @@ def _parse_iso(s):
         return None
 
 
-def build_lessons(home, slug, days=30, limit=8, now=None):
-    """Extract recent repo-specific gate blocks & failure lessons into markdown + metadata."""
+FINDING_KIND_RE = re.compile(r"\b(?:FIX|DECISION)\b")
+FINDING_ID_RE = re.compile(r"^(?:UI-)?(?:F|D|G|FIX|DECISION)-?R?\d+\b")
+# "CLOSED" or "→ closed" or "(accepted" is a status; "the dialog is not closed" is a finding
+FINDING_NOT_OPEN_RE = re.compile(r"\bCLOSED\b|\bACCEPTED\b|[—–→(]\s*(?:[Cc]losed|[Aa]ccepted)\b|\b[Cc]losed (?:in|by)\b")
+
+
+def _finding_text(raw):
+    """One finding line without markdown, its id, its severity word and its code paths."""
+    s = re.sub(r"`[^`]*`", "", raw).replace("*", "")
+    s = re.sub(r"\S+\.(?:dart|tsx?|py|md):[\d,:-]+", "", s)
+    s = re.sub(r"^(?:UI-)?(?:F|D|G|FIX|DECISION)-?R?\d+", "", s.strip())
+    s = re.sub(r"\[?\b(?:FIX|DECISION)\b\]?", "", s)
+    s = re.sub(r"\s+", " ", s)
+    s = re.sub(r"\s+([,.:;])", r"\1", s)
+    s = re.sub(r"^[\s.,:;·—–-]+|[\s,:;·—–-]+$", "", s)
+    return s[:197] + "..." if len(s) > 200 else s
+
+
+def report_findings(text, limit=6):
+    """Open FIX and DECISION findings of a review report, as short plain lines (what was wrong, not who decided)."""
+    out, kind, kind_level = [], False, 0
+    for line in (text or "").splitlines():
+        h = re.match(r"^(#{2,5})\s+(.*)$", line)
+        body = h.group(2) if h else re.sub(r"^\s*[-*]\s+(?=\S)", "", line)
+        plain = body.replace("*", "").strip()
+        if h and re.fullmatch(r"(?:FIX|DECISION)S?(?: findings?)?", plain, re.I):
+            kind, kind_level = True, len(h.group(1))
+            continue
+        if h and len(h.group(1)) <= kind_level:
+            kind = False
+        if line.lstrip().startswith("|") or not FINDING_ID_RE.match(plain):
+            continue
+        if not (kind or FINDING_KIND_RE.search(plain[:40])) or FINDING_NOT_OPEN_RE.search(plain[:200]):
+            continue
+        t = _finding_text(body)
+        if len(t) >= 15 and t not in out:
+            out.append(t)
+        if len(out) >= limit:
+            break
+    return out
+
+
+# Parts of a line that say who decided or what git did. They teach the next build nothing.
+LESSON_LEAD_RE = re.compile(r"^\s*(?:dev precheck (?:RED|BLOCKED|failed)|risk (?:High|Medium|Low)|review(?: r?\d+)? FIX|UI(?:/UX)? review(?: r?\d+)? FIX)\s*(?:[:;]\s*|$)", re.I)
+LESSON_NOISE_RE = re.compile(
+    r"merge conflict|conflicts? with|\bCONFLICTING\b|^\s*(?:advisor|owner)\b|owner chose|owner decisions?\b|fixes diff|"
+    r"^\s*User requested fix\s*$",
+    re.I,
+)
+
+
+def lesson_line(line):
+    """A gate-block line without its lead word and its noise parts; "" when nothing is left to learn."""
+    line = (line or "").strip()
+    if re.match(r"(?:advisor|owner)\b", line, re.I):
+        return ""
+    parts = [p.strip() for p in LESSON_LEAD_RE.sub("", line).split("; ")]
+    text = "; ".join(p for p in parts if p and not LESSON_NOISE_RE.search(p))
+    return text[:200] if len(text) >= 15 else ""
+
+
+def _lessons_of(row, per_block=3):
+    found = row.get("findings")
+    if not isinstance(found, list):  # rows written before findings were logged
+        rp = row.get("report") or ""
+        found = report_findings(_read_text(rp) or "") if rp.endswith(".md") else []
+    if found:
+        return [str(x) for x in found[:per_block]]
+    line = lesson_line(row.get("line"))
+    return [line] if line else []
+
+
+def build_lessons(home, slug, days=30, limit=15, now=None):
+    """What the gates of this repo really found in the last days, newest first, as a checklist for plan and build."""
     now_dt = now or dt.datetime.now(dt.timezone.utc)
     cutoff = now_dt - dt.timedelta(days=days)
 
     gate_blocks = []
-    gb_path = os.path.join(home, "gate-blocks.jsonl")
-    raw_gb = _read_text(gb_path)
-    if raw_gb:
-        for line in raw_gb.splitlines():
-            if not line.strip():
-                continue
-            try:
-                row = json.loads(line)
-            except ValueError:
-                continue
-            if not isinstance(row, dict):
-                continue
-            if row.get("slug") != slug:
-                continue
-            at = _parse_iso(row.get("at"))
-            if at is not None and at < cutoff:
-                continue
-            gate_blocks.append(row)
+    raw_gb = _read_text(os.path.join(home, "gate-blocks.jsonl"))
+    for line in (raw_gb or "").splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(row, dict) or row.get("slug") != slug:
+            continue
+        at = _parse_iso(row.get("at"))
+        if at is not None and at < cutoff:
+            continue
+        gate_blocks.append(row)
 
     by_gate = Counter(r.get("gate") or "unknown" for r in gate_blocks)
-    recent = gate_blocks[-limit:][::-1]
+    items, seen = [], set()
+    for r in reversed(gate_blocks):
+        for text in _lessons_of(r):
+            if text not in seen and len(items) < limit:
+                seen.add(text)
+                items.append((r.get("gate") or "gate", r.get("ticket") or r.get("id") or "mission", text))
 
     md_lines = [
         f"# Factory Lessons for {slug}",
         "",
-        f"Recent gate blocks in the last {days} days ({len(gate_blocks)} total). Verify your plan and implementation do not repeat these:",
+        f"Defects that the gates found here in the last {days} days ({len(gate_blocks)} blocks). "
+        "Check that your plan and your code do not repeat them:",
         "",
     ]
     if not gate_blocks:
         md_lines.append("- No recent gate blocks recorded for this repository.")
     else:
-        summary = ", ".join(f"{g}: {c}" for g, c in by_gate.most_common())
-        md_lines.append(f"**By gate:** {summary}")
-        md_lines.append("")
-        for r in recent:
-            ticket = r.get("ticket") or r.get("id") or "mission"
-            gate = r.get("gate") or "gate"
-            msg = (r.get("line") or "").strip()
-            md_lines.append(f"- **[{gate}]** ({ticket}): {msg}")
+        md_lines += ["**By gate:** " + ", ".join(f"{g}: {c}" for g, c in by_gate.most_common()), ""]
+        md_lines += [f"- **[{gate}]** ({ticket}): {text}" for gate, ticket, text in items]
 
     return {
         "slug": slug,
         "days": days,
         "count": len(gate_blocks),
+        "lessons": len(items),
         "by_gate": dict(by_gate),
         "markdown": "\n".join(md_lines) + "\n",
     }

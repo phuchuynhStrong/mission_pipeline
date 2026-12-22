@@ -1072,7 +1072,7 @@ void main() {
     await tester.tap(find.byKey(const Key('confirm_merge_btn_m-ready')));
     await tester.pumpAndSettle();
     expect(mergePayload?['action'], 'merge');
-    expect(mergePayload?['method'], 'squash');
+    expect(mergePayload?['method'], 'merge');
     expect(mergePayload?['machine_id'], 'mac-1');
 
     // 2. MissionsScreen shows Awaiting filter and Awaiting Command group

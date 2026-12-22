@@ -35,7 +35,7 @@ class _MissionDetailScreenState extends State<MissionDetailScreen> {
   String? _selectedTransferMachineId;
   String _selectedRetryStage = 'current';
   String _messageMode = 'ask';
-  String _mergeMethod = 'squash';
+  String _mergeMethod = 'merge';
   bool _showFixBox = false;
   final TextEditingController _fixController = TextEditingController();
   final TextEditingController _messageController = TextEditingController();

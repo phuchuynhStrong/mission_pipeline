@@ -618,7 +618,7 @@ class HubClient {
     String slug,
     String missionId, {
     required String action,
-    String method = 'squash',
+    String method = 'merge',
     String? reason,
     String? machineId,
   }) async {

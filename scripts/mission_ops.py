@@ -35,7 +35,7 @@ bad mission, 2 merge-watch timeout, 1 prep-status not committed, a gate that fai
 passes its exit code through with its output on stderr. A gate reads only and writes only its own error file
 `gate-<stage>.md` and the pattern log; `freeze-cases` is the one command here that writes mission state. Never --force, --no-verify or --amend.
 """
-import argparse, json, os, re, shutil, subprocess, sys, time
+import argparse, http.client, json, os, re, shutil, subprocess, sys, time, urllib.parse, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)  # python3 -I drops the script folder
@@ -354,6 +354,17 @@ GATES = ("review", "greptile", "precheck", "ui_review", "risk_gate")
 GATE_BLOCKS = "gate-blocks.jsonl"  # ROOT/gate-blocks.jsonl: one row per gate FIX, across missions
 
 
+def block_findings(report):
+    """The open findings of a gate report, so the log says what was wrong (the lessons of the next build)."""
+    if not (report or "").endswith(".md"):
+        return []
+    try:
+        with open(report, encoding="utf-8", errors="replace") as f:
+            return quality_gates.report_findings(f.read())
+    except OSError:
+        return []
+
+
 def cmd_gate_block(a, m):
     """A gate said FIX: write the next fix request for the build and log the block (to improve the build step)."""
     if a.gate not in GATES:
@@ -366,7 +377,8 @@ def cmd_gate_block(a, m):
         (f"user: {a.user_text}\n" if a.user_text else "")
     state.write_text(p, text)
     row = {"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "slug": a.slug, "id": a.id, "ticket": m.get("ticket") or "",
-           "gate": a.gate, "round": n, "line": a.line, "report": a.report or "", "fix_request": p}
+           "gate": a.gate, "round": n, "line": a.line, "report": a.report or "", "fix_request": p,
+           "user_text": a.user_text or "", "findings": block_findings(a.report)}
     with open(os.path.join(state.ROOT, GATE_BLOCKS), "a") as f:
         f.write(json.dumps(row) + "\n")
     promoted = False
@@ -508,10 +520,199 @@ def cmd_confirm_count(a, m):
     print(len(re.findall(r"""<span\b[^>]*\bclass=["'](?:[^"']*\s)?cf(?:\s[^"']*)?["']""", html)))
 
 
-def cmd_greptile_delay(a, m):
+def cmd_greptile_delay(a, m):  # replaced by greptile-wait; kept for a coordinator session that loaded the older skill
     n = pr_number(m)
     time.sleep(a.seconds)
     print(f"greptile delay over for {a.id} PR {n}")
+
+
+def greptile_items(repo, n, since):
+    """Greptile reviews and comments on the PR that are newer than `since` (epoch seconds). None = gh failed."""
+    total = 0
+    for path, field in ((f"issues/{n}/comments", "updated_at"), (f"pulls/{n}/reviews", "submitted_at")):
+        r = subprocess.run(["gh", "api", "-X", "GET", "--paginate", "--slurp", f"repos/{repo}/{path}"],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            return None
+        try:
+            rows = [row for page in json.loads(r.stdout) for row in page]
+        except (ValueError, TypeError):
+            return None
+        for row in rows:
+            at = state.ms_of(row.get(field) or "")
+            if "greptile" in str((row.get("user") or {}).get("login") or "").lower() and at and at / 1000 >= since:
+                total += 1
+    return total
+
+
+def cmd_greptile_wait(a, m):
+    """Wait for Greptile without a model. Exit 0: it wrote. Exit 4: it wrote nothing. Exit 6: GitHub gave no answer."""
+    n, repo = pr_number(m), m.get("owner_repo") or ""
+    if not OWNER_REPO.fullmatch(repo) or ".." in repo or not n.isdigit():
+        raise Refused(f"bad owner_repo {repo!r} or PR number {n!r}")
+    if str(stage(m, "pr", "greptile")).strip().lower() in ("none", "skipped"):
+        print(f"GREPTILE skip: it gave no rating on the first round of PR {n}")  # owner rule, 2026-12-20
+        return 4
+    head = git(stage(m, "worktree", "path"), "log", "-1", "--format=%ct", check=False)
+    since = float(head.stdout.strip() or 0) if head.returncode == 0 else 0.0
+    deadline, read = time.time() + a.deadline, False
+    while True:
+        found = greptile_items(repo, n, since)
+        read = read or found is not None
+        if found:
+            print(f"GREPTILE here: {found} new item(s) on PR {n}")
+            return 0
+        if time.time() + a.interval > deadline:
+            if not read:
+                print(f"GREPTILE unknown: gh could not read PR {n}")
+                return 6
+            print(f"GREPTILE none: nothing on PR {n} after {int(a.deadline // 60)} min")
+            return 4
+        time.sleep(a.interval)
+
+
+# ---------- ticket pack: the whole ticket for the workers, not only its description ----------
+TICKET_ID = re.compile(r"[A-Za-z][A-Za-z0-9]*-\d+")
+MEDIA_HOST = "uploads.linear.app"
+MEDIA_EXT = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp"}
+MEDIA_MAX, MEDIA_BYTES = 12, 8 * 1024 * 1024
+OWN_POST = re.compile(r"^\s*(?:## Dev check results|The test handoff for this change is ready)", re.I)
+
+
+def fetch_media(url):
+    """(content type, bytes) of one ticket upload; None when it is not a small image on Linear's upload host."""
+    def ours(link):
+        u = urllib.parse.urlsplit(link)
+        return u.scheme == "https" and u.hostname == MEDIA_HOST
+
+    try:
+        if not ours(url):
+            return None
+        with urllib.request.urlopen(url, timeout=20) as r:
+            kind = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            if kind not in MEDIA_EXT or not ours(r.geturl()):  # a redirect must stay on the upload host
+                return None
+            data = r.read(MEDIA_BYTES + 1)
+    except (OSError, ValueError, http.client.HTTPException):
+        return None
+    return (kind, data) if len(data) <= MEDIA_BYTES else None
+
+
+def quoted(text):
+    """Every line behind "> ": text from Linear stays data and can never look like a section of this brief."""
+    return "\n".join(("> " + line).rstrip() for line in (text or "").strip().splitlines())
+
+
+def person(row):
+    u = row.get("user") or row.get("creator") or {}
+    return u.get("displayName") or u.get("name") or "unknown"
+
+
+def ticket_section(ticket, res, media_dir, level):
+    """Markdown of one ticket at heading `level`, plus counts. Images are saved to media_dir and linked by path."""
+    issue, h = res.get("issue") or {}, "#" * (level + 1)
+    names = lambda rows: ", ".join(x.get("name") or "" for x in rows or [])
+    lines = [f"{'#' * level} {ticket}: {' '.join((issue.get('title') or '').split())}", "", issue.get("url") or "", ""]
+    facts = [("State", (issue.get("state") or {}).get("name")), ("Priority", issue.get("priorityLabel")),
+             ("Labels", names(issue.get("labels"))), ("Project", (issue.get("project") or {}).get("name")),
+             ("Written by", f"{person(issue)}, {(issue.get('createdAt') or '')[:10]}")]
+    lines += [" · ".join(f"{k}: {v}" for k, v in facts if v), ""]
+
+    comments = sorted(res.get("comments") or [], key=lambda c: c.get("createdAt") or "")
+    kept = [c for c in comments if (c.get("body") or "").strip() and not OWN_POST.match(c["body"])]
+    said = "\n".join([issue.get("description") or "", *(c["body"] for c in kept)])
+
+    paths, shots, missed = {}, [], 0
+    for md in res.get("inlineMedia") or []:
+        url = md.get("url") or ""
+        plain = url.split("?")[0]
+        if not md.get("linearUpload") or plain in paths or plain not in said:
+            continue  # not an upload, a repeat, or a picture of an earlier check post
+        got = fetch_media(url) if len(paths) < MEDIA_MAX else None
+        if not got:
+            missed += 1
+            continue
+        os.makedirs(media_dir, exist_ok=True)
+        p = os.path.join(media_dir, f"{ticket.lower()}-{len(paths) + 1}.{MEDIA_EXT[got[0]]}")
+        with open(p, "wb") as f:
+            f.write(got[1])
+        paths[plain] = p
+        shots.append(f"- {p}" + (f" — {' '.join(md['altText'].split())}" if md.get("altText") else ""))
+
+    def local(text):
+        # a signed or plain upload link becomes the saved file; the signature never reaches the file
+        return re.sub(rf"https://{re.escape(MEDIA_HOST)}/[^\s)>\]\"]+",
+                      lambda u: paths.get(u.group(0).split("?")[0], u.group(0).split("?")[0]), text or "")
+
+    lines += [f"{h} Description", "", quoted(local(issue.get("description"))) or "(empty)", ""]
+    if kept:
+        lines += [f"{h} Comments (oldest first; a later comment can change the description)", ""]
+        for c in kept:
+            lines += [f"**{person(c)}, {(c.get('createdAt') or '')[:10]}:**", "", quoted(local(c["body"])), ""]
+            if c.get("bodyTruncated"):
+                lines += ["(This comment is cut: open the ticket for the rest.)", ""]
+    more = [k for k, v in ((res.get("meta") or {}).get("sections") or {}).items() if isinstance(v, dict) and v.get("hasMore")]
+    if more:
+        lines += [f"(Linear has more {', '.join(sorted(more))} than this list: open the ticket.)", ""]
+    if len(comments) > len(kept):
+        lines += [f"({len(comments) - len(kept)} earlier check or handoff post(s) left out: they say what was built, not what is right.)", ""]
+    links = [r for r in res.get("relations") or [] if (r.get("relatedIssue") or {}).get("identifier")]
+    if links:
+        lines += [f"{h} Linked tickets", ""]
+        lines += [f"- {r.get('relationship') or r.get('type')} {r['relatedIssue']['identifier']}: {' '.join((r['relatedIssue'].get('title') or '').split())}" for r in links]
+        lines.append("")
+    if shots or missed:
+        lines += [f"{h} Images (open each one with the Read tool)", "", *shots]
+        lines += [f"- {missed} more file(s) not saved (video, too large, or over the limit): open the ticket"] if missed else []
+        lines.append("")
+    return "\n".join(lines), {"comments": len(kept), "images": len(shots), "links": len(links)}
+
+
+def cmd_ticket_pack(a, m):
+    """Write mission.md: every active ticket from Linear (description, comments, links, images; quoted as data),
+    then the owner's words (owner-text.md) and his product rules. With no ticket: the last two only."""
+    tickets = state.mission_tickets(m)
+    bad = [t for t in tickets if not TICKET_ID.fullmatch(t)]
+    if bad:
+        raise Refused(f"bad ticket id {bad[0]!r}")
+    d = files_dir(a)
+    p = os.path.join(d, "mission.md")
+    if os.path.exists(p) and not a.refresh:
+        raise Refused(f"{p} exists; use --refresh to read the ticket again")
+    bundle, parts, total = len(tickets) > 1, [], {"comments": 0, "images": 0, "links": 0}
+    for t in tickets:
+        r = subprocess.run(["orca", "linear", "issue", t, "--comments", "--attachments", "--relations", "--json"],
+                           capture_output=True, text=True)
+        try:
+            j = json.loads(r.stdout)
+        except ValueError:
+            j = {}
+        if r.returncode != 0 or not j.get("ok") or not (j.get("result") or {}).get("issue"):
+            raise Failed(r.returncode or 1, f"{t}: {(r.stderr or r.stdout).strip()[:400]}")
+        meta = j["result"].get("meta") or {}
+        if meta.get("partial") or meta.get("includeErrors"):  # never a brief that silently misses the comments
+            raise Failed(1, f"{t}: Linear gave only a part of the ticket: {json.dumps(meta.get('includeErrors') or [])[:300]}")
+        text, counts = ticket_section(t, j["result"], os.path.join(d, "media"), 2 if bundle else 1)
+        parts.append(text)
+        total = {k: total[k] + counts[k] for k in total}
+    head = [f"# {m.get('title') or a.id}", ""] if len(tickets) != 1 else []
+    head += [f"Tickets: {', '.join(tickets)}", ""] if bundle else []
+    owner = ""
+    if os.path.exists(os.path.join(d, "owner-text.md")):
+        with open(os.path.join(d, "owner-text.md"), encoding="utf-8") as f:
+            owner = f.read().strip()
+    if not tickets and not owner:
+        raise Refused("mission has no ticket and no owner-text.md")
+    tail = []
+    if owner:
+        tail += ["## Words of the owner for this mission (they win over the ticket)", "", owner, ""]
+    rules = [r for r in state.active_rules() if r.get("kind") == "product"]
+    if rules:
+        tail += ["## Standing product rules of the owner (they answer a question the ticket leaves open)", ""]
+        tail += [f"- {r['id']} ({r['at'][:10]}): {r['text']}" for r in rules] + [""]
+    os.makedirs(d, exist_ok=True)
+    state.write_text(p, "\n".join(head + parts + tail).rstrip() + "\n")
+    print(json.dumps({"path": p, "tickets": len(tickets), **total, "owner_rules": len(rules)}))
 
 
 def cmd_merge_watch(a, m):
@@ -643,6 +844,16 @@ def cmd_spec_check(a, m):
     return 0 if res["ok"] else 1
 
 
+def cmd_doc_check(a, m):
+    """The writer's own check of a spec or plan before worker_done: names of local files. Writes nothing."""
+    with open(a.path, encoding="utf-8", errors="replace") as f:
+        hits = [(n, line.strip()) for n, line in enumerate(f, 1) if quality_gates.LOCAL_REF_RE.search(line)]
+    for n, line in hits:
+        print(f"{n}: {line[:160]}")
+    print(f"{len(hits)} line(s) name files that exist only on this Mac" if hits else "pass")
+    return 1 if hits else 0
+
+
 def cmd_diff_check(a, m):
     wt, base = stage(m, "worktree", "path"), m.get("base_branch") or ""
     if not wt or not base:
@@ -651,6 +862,12 @@ def cmd_diff_check(a, m):
         wt, base, stage(m, "spec", "path"), stage(m, "plan", "path"),
         tickets=state.mission_tickets(m),
     )
+    if a.check_only:  # a worker's own check before its worker_done: prints, writes no file and no state
+        errors = [e for e in res["errors"] if not str(e.get("file") or "").startswith("docs/superpowers/")]
+        for e in errors:  # the spec and the plan have another owner
+            print(e["message"])
+        print(f"{len(errors)} error(s)" if errors else "pass")
+        return 1 if errors else 0
     d = files_dir(a)
     os.makedirs(d, exist_ok=True)
     out_json = os.path.join(d, "diff-check.json")
@@ -726,9 +943,10 @@ def main():
                      ("move-doc", cmd_move_doc), ("push", cmd_push), ("checkpoint", cmd_checkpoint), ("fetch-base", cmd_fetch_base), ("pr-split", cmd_pr_split),
                      ("pr-create", cmd_pr_create), ("pr-comments", cmd_pr_comments), ("comment-check", cmd_comment_check), ("gate-block", cmd_gate_block),
                      ("ui-changed", cmd_ui_changed), ("confirm-count", cmd_confirm_count), ("gate", cmd_gate), ("freeze-cases", cmd_freeze_cases),
-                     ("spec-check", cmd_spec_check), ("diff-check", cmd_diff_check), ("lessons", cmd_lessons),
+                     ("spec-check", cmd_spec_check), ("doc-check", cmd_doc_check), ("diff-check", cmd_diff_check), ("lessons", cmd_lessons),
                      ("patterns-add", cmd_patterns_add), ("patterns-escaped", cmd_patterns_escaped),
-                     ("greptile-delay", cmd_greptile_delay), ("merge-watch", cmd_merge_watch)):
+                     ("greptile-delay", cmd_greptile_delay), ("greptile-wait", cmd_greptile_wait),
+                     ("ticket-pack", cmd_ticket_pack), ("merge-watch", cmd_merge_watch)):
         s = sub.add_parser(name)
         s.add_argument("slug")
         s.add_argument("id")
@@ -749,7 +967,12 @@ def main():
     cmds["patterns-add"][1].add_argument("--class", dest="klass")
     cmds["patterns-escaped"][1].add_argument("--ticket", required=True)
     cmds["lessons"][1].add_argument("--days", type=int, default=30)
-    cmds["lessons"][1].add_argument("--limit", type=int, default=8)
+    cmds["lessons"][1].add_argument("--limit", type=int, default=15)
+    cmds["diff-check"][1].add_argument("--check-only", action="store_true")
+    cmds["doc-check"][1].add_argument("path")
+    cmds["ticket-pack"][1].add_argument("--refresh", action="store_true")
+    cmds["greptile-wait"][1].add_argument("--interval", type=float, default=30)
+    cmds["greptile-wait"][1].add_argument("--deadline", type=float, default=600)
     cmds["greptile-delay"][1].add_argument("--seconds", type=float, default=300)
     cmds["merge-watch"][1].add_argument("--interval", type=float, default=300)
     cmds["merge-watch"][1].add_argument("--deadline", type=float, default=6 * 3600)

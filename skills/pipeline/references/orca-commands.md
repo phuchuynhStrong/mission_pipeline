@@ -17,7 +17,7 @@ orca orchestration run-use --id <saved_id> --json       # found: bind; any error
 orca orchestration run-create --objective "pipeline coordinator" --json     # only: no saved id or run_not_found
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py run --set <run_id> --terminal $ORCA_TERMINAL_HANDLE   # save it for restarts
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/coord.py seed --run <shared>       # every Binding; exit 3 "already seeded" = normal; other failure: notice
-python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py note show                 # pending decisions, recent answers
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py note show                 # the owner's rules in force, then the newest notes (--all: the full log)
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py handled open              # started, not answered -> Recovery
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py heartbeat --terminal $ORCA_TERMINAL_HANDLE   # Binding step 8, then one wake (below)
 # every worker-start below also carries --run <shared>; record result.dispatchId with dispatches+=
@@ -35,8 +35,12 @@ python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py lane <slug> <id> end --dispatc
 # intake: the mission's repo must be registered; owner/repo from its origin
 orca repo list --json
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py owner-repo <repo>   # <repo> = absolute path from repo list -> owner/repo; exit 3 = no GitHub origin
-python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py file write <slug> <id> mission.md <<'MISSION_EOF'
-# text on stdin through that quoted heredoc, closed by a MISSION_EOF line; never the Write tool
+# mission.md: Linear -> description, comments, links, images (quoted), then owner-text.md and the product rules.
+# No ticket: owner-text.md and the rules only
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py ticket-pack <slug> <id> [--refresh]   # -> {"path","tickets","comments","images","links","owner_rules"}; exit 3 = refused
+# before it: the user's own words, as they are
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py file write <slug> <id> owner-text.md <<'OWNER_EOF'
+# text on stdin through that quoted heredoc, closed by an OWNER_EOF line; never the Write tool
 
 # provider & role config (single source of truth: references/providers.json + ~/.claude/pipeline/provider.json + optional roles.json overrides)
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py provider get               # -> claude | codex | antigravity
@@ -105,6 +109,8 @@ python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py handled answer <message_id> --
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py notice add --kind <kind> --mission <id> --line '<line>'   # every "tell the user"; free text in single quotes, ' written as '\''
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py notice list              # open notices, for every status reply
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py note add '<line>'         # a decision or pending item from an outside ask
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py rule add '<his words>' [--kind process|product]   # valid for every mission -> R<n>
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py rule list [--all] [--json] ; ... rule end <id> --reason '<why>'
 orca orchestration check --run <shared> --peek --json                      # read-only look between wakes
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py owner <dispatchId>         # dispatchId = JSON.parse(message.payload).dispatchId (payload is a JSON string; never from_handle)
                                 # exit 0 "<slug> <id> live|settled"; 3 no owner; 4 two owners; other = failed
@@ -138,8 +144,9 @@ the watcher never fires. Both watchers are plugin scripts; arm them after the PR
 again at every Binding (SKILL.md Binding).
 
 ```text
-# Greptile delay: the PR is open; wake me 5 minutes later (at Binding: --seconds = time left)
-python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py greptile-delay <slug> <id> --seconds 300
+# Greptile wait: polls GitHub every 30 s, for 10 min at most. Exit 0 = Greptile wrote, start its reviewer.
+# Exit 4 = nothing: no reviewer; stages.pr.greptile=none only when it is empty. Exit 6 = gh gave no answer: a notice
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py greptile-wait <slug> <id>
 
 # Merge watcher: poll every 5 min, exit 0 on MERGED or CLOSED (writes <files>/pr-final.json), exit 2 after 6 h (re-arm)
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py merge-watch <slug> <id>
