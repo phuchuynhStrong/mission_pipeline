@@ -84,10 +84,10 @@ After `merged=true merge_sha=<sha>`, in E4, for each id that `epic stacked` prin
 - No PR yet → step 7.
 - PR open → the return path of 8c: `gate-needed --gate review`, after its pass `push`, `stack-pr`, then 8b.
 
-**End of the draft**, each time before 8b.3 (or the note of the fast lane) when `stages.pr.draft=true` and the mission is not stacked, also after a restart
-of the session or a `stack-restart`: `stack-pr --ready`.
-- Exit 0 → `stages.pr.draft=false`. `stages.pr.greptile_draft=true` → `stages.pr.greptile_draft=false stages.pr.passed_head=null`, then the Greptile step of 8 (`gate-needed
-  --gate greptile`, the wait), and after it 8b again. Else 8b.3.
+**End of the draft**, each time before 8b.3 (or the note of the fast lane) when `stages.pr.draft=true` or `stages.pr.greptile_draft=true`, and the mission is not stacked, also after a restart
+of the session or a `stack-restart`: `stack-pr --ready` (it can run again on a PR that is ready).
+- Exit 0 → `stages.pr.draft=false`. `stages.pr.greptile_draft=true` → `stages.pr.passed_head=null`, then the Greptile step of 8 (`gate-needed
+  --gate greptile`, the wait); `stages.pr.greptile_draft=false` only in the step of its `gate-pass`, so a restart does not lose it. Then 8b again. Else 8b.3.
 - Exit 3 → a notice with the line, no risk gate; try again at the next Binding or on the user's word.
 
 The PR of a child shows as `CLOSED` right after the branch of its awaited mission was deleted → do not set `pr_closed`: tell the user that GitHub
@@ -116,5 +116,6 @@ Every command here can run again. For each building epic: E4, then for each id t
 - `stage=queue` with `stack` and no `stages.worktree.path` → `stack-start` again (it prints the same ref), then step 5.
 - `stack-sync` exit 7 and the event `answer: start again` is newer than the last `epic wait` → `stack-restart` again. It repairs a stop in the middle.
 - `stage=ready`, `stages.handoff.status=pending`, stacked → the hold above, not a missing owner page.
-- `stages.pr.draft=true`, not stacked, all gates passed → **End of the draft**.
+- For every open child of the epic with an open PR, also one that `epic stacked` does not print: `stages.pr.draft=true` or
+  `stages.pr.greptile_draft=true`, not stacked, all gates passed → **End of the draft**.
 - `stack.base` set → all awaited missions are merged, and a conflict of the last merge is still open: `stack-sync`.
