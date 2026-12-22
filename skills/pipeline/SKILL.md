@@ -106,6 +106,18 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
 | epic record | `~/.claude/pipeline/epics/<repo-basename>/<eid>.json`, written only with `state.py epic ...` (Epics) |
 | epic files | `~/.claude/pipeline/files/<repo-basename>/<eid>/` (`<efiles>`): `epic.md`, `relations.json`, `children.json` (you, `state.py file write`); `chunks.json` (chunker); `order.json`, `order.html` (orderer) |
 
+## Flow switches
+
+Three parts of the flow each have a switch, off by default: `live_cases`, `wave`, `stack`. A mission holds its own values
+in the state field `flow` (`flow.<name>`: true or false). `state.py new` copies them from the defaults, so a later change of a
+default does not touch a running mission. A mission without `flow` has all switches off.
+
+- `flow.<name>` is true → read the reference file of that switch (listed below when it exists) and follow it where it differs
+  from this skill. All switches off → this skill is the whole flow.
+- The user asks for a part on one mission → `--flow <name>=on` at `state.py new` (`=off` for without; repeat it for more names).
+- The user asks to change the default for new missions → `state.py flow set <name> on|off`. Never change it on your own.
+  `state.py flow list` prints the defaults. Exit 3 = a bad name or value, nothing was written: tell the user.
+
 ## Loop
 
 1. **Intake.** `/pipeline` with no arguments starts no mission: run Binding (below), which

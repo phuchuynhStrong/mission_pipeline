@@ -87,6 +87,15 @@ plugin folder; `<shared>` comes from `python3 -I <root>/scripts/state.py run`.
    mission has a live worker (0.6.0 drops `coord.py wait`; an old session still runs it): both files hold `<root>`, and `<root>` holds the
    plugin version, so the old paths point at a folder that is gone.
 
+## Flow switches
+
+New parts of the flow are off until you switch them on: `live_cases`, `wave` and `stack`.
+
+- `state.py flow list` prints the defaults for new missions; `state.py flow set <name> on|off` changes one
+  (stored in `~/.claude/pipeline/flow.json`).
+- `state.py new ... --flow <name>=on|off` sets one part for one mission only.
+- A mission keeps the values it started with. A mission from before the switches has them all off.
+
 ## What the workers know about a ticket
 
 - `mission_ops.py ticket-pack <repo-basename> <id>` writes the brief of every worker from Linear: the description, the
