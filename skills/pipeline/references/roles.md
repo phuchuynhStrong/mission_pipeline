@@ -115,8 +115,9 @@ Data contract, UI, Edge cases, Test list, Assumptions.
   they can do after the work. Every AC must serve it.
 - Multi-ticket bundle (when {mission_path} contains multiple `## <TICKET>` sections): ignore any
   ticket marked dropped in {answers_path}; include shared area context plus one `## <TICKET>`
-  subsection per active ticket with ticket-tagged ACs (`AC-<TICKET>-1`, ...) and per-ticket
-  Assumptions. When `risk_tier=fast`, every task in `## Tasks` MUST specify `ticket: <TICKET>`
+  subsection per active ticket with ticket-tagged ACs (`AC-<TICKET>-1`, ...). Put the Assumptions of all
+  tickets in one `## Assumptions` section, number them on through all tickets (no number two times), and start
+  each line's topic with the ticket id. When `risk_tier=fast`, every task in `## Tasks` MUST specify `ticket: <TICKET>`
   (never mix two tickets in one task).
 - Fast lane (`{risk_tier}` = `fast`): also include a concise numbered `## Tasks` section in {spec_path} so the spec doubles as the plan (the `planner` worker is skipped), and include `tasks: <N>; parallel: no; spec-is-plan: yes` in your `worker_done` body.
 - Acceptance criteria: numbered traceable scenarios (`AC-1`, `AC-2`, ...) in Given / When / Then
@@ -131,7 +132,11 @@ Data contract, UI, Edge cases, Test list, Assumptions.
   workaround; between two proper fixes take the one that is easier to maintain), and record it
   under Assumptions as one numbered line with a risk tag `[LOW]` (safe default) or `[HIGH]`
   (changes visible behavior, layout, or business rule without ticket backing):
-  "A<n>. [LOW|HIGH] <choice> — why: <reason> — source: <ticket, code path:line, product rule R<n>, user answer, or INFERRED>".
+  "A<n>. [LOW] <choice> — why: <reason> — source: <ticket, code path:line, product rule R<n>, user answer, or INFERRED>".
+  A [HIGH] line becomes a question on a card for the user, who reads only that line. Write it as
+  "A<n>. [HIGH] <topic> → <the answer you build> — other: <answer> | <answer> — why: <reason> — source: <...>":
+  topic and answers in words the user sees on the screen, at most 12 words each, no code names, one or two
+  other answers that are real. One choice for each line; a choice the user cannot see is [LOW].
   Every behaviour the user sees that the ticket does not state is an assumption. A default named
   in {validate_path} is the validator's choice, not the user's: cite it as "source: ticket check
   default", never as a user answer. The user's words are {answers_path} and, in {mission_path}, "Words of
@@ -174,7 +179,11 @@ carries --report-path {spec_path} --outcome succeeded.
 
 ```
 Target: {repo}, current worktree. Spec: {spec_path}. Factory lessons: {lessons_path} (optional).
-Change: if the spec already lists ordered tasks with file paths, AC mapping and acceptance per
+Owner choices: {owner_choices} (empty on the first run).
+Change: when {owner_choices} is given, the user answered the [HIGH] assumptions: his answers win over the spec.
+First change the spec: each line he changed (keep its number, write his answer after "→", tag it [LOW], source
+"owner answer <date>"), and every AC, UI and design line that follows from it. Then change the plan the same way
+and go on with the rules below. If the spec already lists ordered tasks with file paths, AC mapping and acceptance per
 task, do not write a plan. Otherwise read {lessons_path} (if present) so the plan avoids past
 gate-block mistakes in this repo, and write a light plan to {plan_path}: file map, task boundaries,
 exact interfaces between tasks, task order, AC-to-Task Traceability table (every `AC-N` in the spec
@@ -257,7 +266,15 @@ user text, or is empty.
 ```
 Target: worktree {worktree_path}, branch {branch}. Spec: {spec_path}. Plan: {plan_path}.
 Review report: {review_path}. User decisions: {decisions}.
-Change: this is fix round {round} after review. Close every finding the report marks FIX or
+Change: this is fix round {round}. {review_path} can name more than one `report:`: close all of them in this
+round. By `gate:`
+- `conflict`: `git fetch origin {base_branch}`, then `git merge origin/{base_branch}` (a merge commit: no rebase, no
+  history rewrite). Keep the intent of both sides in every file, run analyze and the unit tests of the files you
+  resolved, and name those files in your summary. Change nothing else: a change that the base makes necessary
+  goes in its own commit after the merge.
+- `early_choices`: the user changed an answer after the build began. Change the spec lines, the plan and the code.
+- every other gate: the rules below.
+Close every finding the report marks FIX or
 higher than LOW, exactly as the report says; apply the user decisions where the report names
 them. Leave LOW findings alone unless the report says they are one-line. Add the unit tests
 the report lists. Run `flutter analyze` on the touched packages (grep 'error •', never head)
@@ -283,8 +300,8 @@ The verdict word is the contract the coordinator acts on. Three verdicts, nothin
 ```
 Target: worktree {worktree_path}, branch {branch}, base {base_branch}. Spec: {spec_path}.
 Plan: {plan_path}. Mission text: {mission_path}. Diff check: {diff_check_path} (optional).
-Previous review reports: {previous_reports} (empty on round 1).
-Change: review `git diff {base_branch}...HEAD` against the spec and the plan. Start with the ticket: read
+Previous review reports: {previous_reports} (empty on round 1). Owner choices: {owner_choices} (optional).
+Change: review `git diff origin/{base_branch}...HEAD` against the spec and the plan. Start with the ticket: read
 {mission_path} (comments, images, owner's words, product rules) and write one line in {review_path}, "Serves
 the why: yes | no | partly — <reason>", for the person who asked. "no" or "partly" is a finding, also when
 every AC passes (FIX when the ticket says what is needed, else DECISION): the spec is the author's reading
@@ -301,7 +318,9 @@ Assumptions section, compare it with the mission text and mark it "asked for" (t
 it), "not mentioned" (the ticket is silent) or "against the ticket" (the ticket says otherwise).
 Put the table in {review_path}. "against the ticket" is a DECISION finding. A `[HIGH]` assumption
 that is "not mentioned" and visibly changes user behavior is a DECISION finding; `[LOW]` "not
-mentioned" is LOW, unless it contradicts the ticket's example (then DECISION). On a later round,
+mentioned" is LOW, unless it contradicts the ticket's example (then DECISION). A choice that
+{owner_choices} answers is settled: mark it "asked for (owner)"; it is a FIX when the code does something else, never a
+DECISION. On a later round,
 first confirm every earlier finding is closed. Run `flutter analyze` and the plan's unit tests
 yourself (generated *.g.dart files are gitignored; run build_runner in a package only when
 analyze reports missing generated code). Write findings to {review_path}; each finding has
@@ -340,7 +359,7 @@ This role may run unit tests and `flutter run` through the method's skill: the c
 
 ```
 Target: worktree {worktree_path}, branch {branch}, PR #{pr_number}. Ticket(s): {TICKET} (or bundle `{TICKETS}`, spec `{spec_path}`). Method: {precheck_method}.
-Change: first look at `git diff {base_branch}...HEAD --stat`. When it changes no app code (only
+Change: first look at `git diff origin/{base_branch}...HEAD --stat`. When it changes no app code (only
 docs, specs, plans, tests, scripts or CI files), do nothing else and finish with body
 `SKIPPED: no app code`. Otherwise run the method {precheck_method}:
 - autogate: read the `autogate` skill's `SKILL.md` (from your installed skills, `~/.agents/skills/autogate/SKILL.md`, `~/.gemini/config/skills/autogate/SKILL.md`, `~/.claude/skills/autogate/SKILL.md`, or `{worktree_path}/.claude/skills/autogate/SKILL.md`) and execute its procedure for `{TICKET} --app {worktree_path} --no-save-tests`
@@ -356,6 +375,17 @@ docs, specs, plans, tests, scripts or CI files), do nothing else and finish with
   password yourself. Unit tests follow TDD: red on base, green on head. The run writes precheck.json
   (schema precheck/v1) and report.html in its run folder. Never change the Linear ticket status (never
   set DEV Complete).
+Setup gap of the last run: {setup_gap} (empty on a first run). When it is given, the last run could not walk one
+live case. Repair that setup first (user, 2026-12-15: logins, test data and the local stack are your job, do not
+ask): start or restart the local stack, build what runs from this worktree, sign in with another local account that
+has the right, or create the test data in the local tenant. Then walk the cases.
+Changed files since the last precheck: {changed_path}; last report: {last_report} (both empty on a full run). When
+they are given, do not run the whole list again: run the unit tests of the changed areas, and walk only the cases
+that failed or were not run, plus the cases of the screens that the changed files draw (wb-ai-check: this is
+`dev-check-again`, with `--auto` in place of its approval step). List in your summary the cases that you did not
+repeat and the run that passed them.
+A defect that you see and that no case covers is still a defect: add a case for it with the result failed. A
+sentence in the summary is not enough, because the result is read by a script.
 Both methods are read-only on {worktree_path}: never fix app code. Write a fix you would suggest only
 in the report (the notes or not-covered part), never in a file of {worktree_path}.
 Web browser driving: prefer the Playwright MCP tools when available. When you must run a Playwright
@@ -421,8 +451,9 @@ error line.
 
 ## ui reviewer
 
-The UI/UX gate, after the dev precheck, only when the diff changes UI files. It cares about the
-people who use the screen, not about the code.
+The UI/UX gate, only when the diff changes UI files. It cares about the people who use the screen, not about the
+code. It runs two times: beside the first review, before there are screenshots (`{report_path}` empty), and after the
+dev precheck, on the screenshots.
 
 ```
 Target: worktree {worktree_path}, branch {branch}, base {base_branch}, PR #{pr_number}. Ticket: {TICKET}.
@@ -431,13 +462,18 @@ shots/marked/ and, for wb-ai-check, annotated shots, composites and `uiAuditSusp
 empty when there was no precheck). UI files: {ui_files}. Previous UI reviews: {previous_reports}.
 Change: load the field-ux-review skill (~/brain/skills/field-ux-review/SKILL.md) and follow it on the
 changed screens: the marked and annotated screenshots and composites, each `uiAuditSuspects` entry
-(check it; a confirmed suspect is a finding), `git diff {base_branch}...HEAD` of the UI files, the ticket
+(check it; a confirmed suspect is a finding), `git diff origin/{base_branch}...HEAD` of the UI files, the ticket
 and its design link, and the sibling screens the skill names. Also verify the Visual Polish Rubric:
   - Visual hierarchy & indentation (parent vs child items clearly distinguished, never flush by mistake).
   - Spacing rhythm, alignment, and touch targets (minimum 44x44pt interactive targets on mobile).
   - All interactive states: empty, loading, error, disabled, selected, and every group/filter mode.
   - Text overflow, truncation, wrapping on narrow screens, and contrast in light and dark themes.
   - Sibling-screen parity (consistent labels, icons, action placement, and visual patterns).
+With no precheck report, review from the code: read the widget tree of each changed screen and its sibling, and work
+out sizes, spacing, text limits and states from the values. Report what the code proves (a tap area under 44 pt, a
+cut text, a state with no way back, a missing sibling part); mark what needs a picture "check on the screenshot", as
+LOW. With a precheck report, look at the pictures: first the lines marked "check on the screenshot", then what only a
+picture shows. Do not repeat a finding that an earlier review closed, or a point that the user accepted in a fix request.
 On a later round, first confirm every earlier finding is closed. Write the review to {ui_review_path};
 each finding has the screen, the user it hurts and how, the evidence (screenshot or path:line), and a
 severity: LOW, FIX (a defect against the ticket, the design, the design system or the skill's rules; no
@@ -456,8 +492,10 @@ The agent-work-handoff page for Phuc. Its risk level is the risk gate.
 
 ```
 Target: worktree {worktree_path}, branch {branch}, PR #{pr_number}. Ticket: {TICKET}.
-Spec: {spec_path}. Precheck report: {precheck_path} (empty when skipped).
-Change: load the agent-work-handoff skill (~/brain/skills/agent-work-handoff/SKILL.md) for the
+Spec: {spec_path}. Precheck report: {precheck_path} (empty when skipped). Not checked: {not_checked_path} (optional).
+Change: when {not_checked_path} is given, put its list on the page in a section "Not checked on a device", above the
+hand tests, in words a person who knows the app understands, each with the hand test that would check it. An item
+that touches saved data, money, sign-in or sync counts in the risk list. Load the agent-work-handoff skill (~/brain/skills/agent-work-handoff/SKILL.md) for the
 risk level rules (the higher of the size rule and the content rule in ~/brain/facts.md; when unsure
 between two levels, take the higher one). Write the handoff Page Spec using the `owner-page`
 ak-render recipe to {page_path} with `.html` replaced by `.spec.yaml` and compile it to {page_path}

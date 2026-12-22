@@ -198,6 +198,72 @@ class EscalationOptionsList extends StatelessWidget {
   }
 }
 
+/// The open choices of a spec: one group of answers for each choice, with the
+/// answer the build uses marked and selected.
+class EarlyChoicesList extends StatelessWidget {
+  const EarlyChoicesList({
+    super.key,
+    required this.choices,
+    required this.picked,
+    required this.onPick,
+    this.enabled = true,
+  });
+
+  final List<EscalationChoice> choices;
+  final Map<String, String> picked;
+  final void Function(String id, String answer) onPick;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = FleetPalette.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final (i, c) in choices.indexed) ...[
+          if (i > 0) const SizedBox(height: 14),
+          Text(
+            c.topic,
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+              color: p.textPrimary,
+            ),
+          ),
+          if (c.why.isNotEmpty) ...[
+            const SizedBox(height: 2),
+            Text(
+              c.why,
+              style: TextStyle(
+                fontSize: 11.5,
+                height: 1.35,
+                color: p.textTertiary,
+              ),
+            ),
+          ],
+          const SizedBox(height: 6),
+          LinearGroup(
+            children: [
+              for (final answer in c.answers)
+                _TextOptionRow(
+                  option: EscalationOption(label: answer),
+                  selected: (picked[c.id] ?? c.marked) == answer,
+                  recommended: answer == c.marked,
+                  enabled: enabled,
+                  palette: p,
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    onPick(c.id, answer);
+                  },
+                ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}
+
 class _TextOptionRow extends StatelessWidget {
   const _TextOptionRow({
     required this.option,

@@ -42,6 +42,7 @@ sys.path.insert(0, HERE)  # python3 -I drops the script folder
 import state  # noqa: E402
 import gates  # noqa: E402
 import quality_gates  # noqa: E402
+import flow_rules  # noqa: E402
 
 GIT_STATE = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
 
@@ -350,7 +351,8 @@ def cmd_comment_check(a, m):
     return 1 if hits else 0
 
 
-GATES = ("review", "greptile", "precheck", "ui_review", "risk_gate")
+# user_review: "Request fix" on the mission page; conflict: base-check; early_choices: a changed answer after the build began
+GATES = ("review", "greptile", "precheck", "ui_review", "risk_gate", "user_review", "conflict", "early_choices")
 GATE_BLOCKS = "gate-blocks.jsonl"  # ROOT/gate-blocks.jsonl: one row per gate FIX, across missions
 
 
@@ -373,16 +375,17 @@ def cmd_gate_block(a, m):
     os.makedirs(d, exist_ok=True)
     n = 1 + sum(1 for f in os.listdir(d) if re.fullmatch(r"fix-request-\d+\.md", f))
     p = os.path.join(d, f"fix-request-{n}.md")
-    text = f"FIX: {a.line}\ngate: {a.gate}\n" + (f"report: {a.report}\n" if a.report else "") + \
+    reports = a.report or []
+    text = f"FIX: {a.line}\ngate: {a.gate}\n" + "".join(f"report: {r}\n" for r in reports) + \
         (f"user: {a.user_text}\n" if a.user_text else "")
     state.write_text(p, text)
     row = {"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "slug": a.slug, "id": a.id, "ticket": m.get("ticket") or "",
-           "gate": a.gate, "round": n, "line": a.line, "report": a.report or "", "fix_request": p,
-           "user_text": a.user_text or "", "findings": block_findings(a.report)}
+           "gate": a.gate, "round": n, "line": a.line, "report": reports[0] if reports else "", "fix_request": p,
+           "user_text": a.user_text or "", "findings": [f for r in reports for f in block_findings(r)]}
     with open(os.path.join(state.ROOT, GATE_BLOCKS), "a") as f:
         f.write(json.dumps(row) + "\n")
     promoted = False
-    if m.get("risk_tier") == "fast":
+    if m.get("risk_tier") == "fast" and a.gate != "conflict":  # a merge of the base says nothing about the change
         m["risk_tier"] = "full"
         m.setdefault("events", []).append({"at": state.now(), "text": f"promoted to full lane: {a.gate} gate block"})
         state.save(a.slug, a.id, m)
@@ -402,7 +405,7 @@ def cmd_ui_changed(a, m):
     wt = stage(m, "worktree", "path")
     if not wt or not m.get("base_branch"):
         raise Refused("mission has no worktree path or base_branch")
-    names = git(wt, "diff", "--name-only", f"{m['base_branch']}...HEAD").stdout.split()
+    names = git(wt, "diff", "--name-only", f"{quality_gates.base_ref(wt, m['base_branch'])}...HEAD").stdout.split()
     hits = []
     for p in names:
         if p.endswith(WEB_UI) or (p.endswith(".dart") and UI_DIR.search(p)):
@@ -715,6 +718,159 @@ def cmd_ticket_pack(a, m):
     print(json.dumps({"path": p, "tickets": len(tickets), **total, "owner_rules": len(rules)}))
 
 
+# ---------- ask early, check early (design 2026-12-22) ----------
+CHOICES, ANSWERS, NOT_CHECKED = "early-choices.json", "owner-choices.md", "not-checked.md"
+
+
+def cmd_choices(a, m):
+    """The [HIGH] assumptions of the spec as questions for the owner -> <files>/early-choices.json."""
+    sp = stage(m, "spec", "path")
+    if not sp:
+        raise Refused("mission has no spec path")
+    with open(sp, encoding="utf-8", errors="replace") as f:
+        found = flow_rules.spec_choices(f.read())
+    p = os.path.join(files_dir(a), CHOICES)
+    state.write_json(p, found)
+    print(json.dumps({"count": len(found), "path": p}))
+
+
+def cmd_choices_answer(a, m):
+    """Compare owner-choices.md with the marked answers. Exit 0 = as marked, 5 = the owner changed something."""
+    d = files_dir(a)
+    with open(os.path.join(d, CHOICES), encoding="utf-8") as f:
+        choices = json.load(f)
+    with open(os.path.join(d, ANSWERS), encoding="utf-8") as f:
+        got = flow_rules.compare_answer(choices, f.read())
+    if not got["changed"] and not got["text"]:
+        print("same")
+        return 0
+    parts = [f"{c['id']} {c['topic']}: {c['now']} (not: {c['was']})" for c in got["changed"]]
+    print("changed: " + "; ".join(parts + ([" ".join(got["text"].split())] if got["text"] else [])))
+    return 5
+
+
+def cmd_base_check(a, m):
+    """Does the branch merge with the newest base? Touches no file of the worktree. Exit 0 = clean, 5 = conflict."""
+    wt, base = stage(m, "worktree", "path"), m.get("base_branch") or ""
+    if not wt or not base:
+        raise Refused("mission has no worktree path or base_branch")
+    git(wt, "fetch", "-q", "origin", base)
+    r = git(wt, "merge-tree", "--write-tree", "--name-only", "--no-messages", "HEAD", "FETCH_HEAD", check=False)
+    if r.returncode == 0:
+        print("clean")
+        return 0
+    if r.returncode != 1:
+        raise Failed(r.returncode, (r.stderr + r.stdout).strip())
+    files = [x for x in r.stdout.splitlines()[1:] if x.strip()]
+    print(f"conflict with {base} in {len(files)} file(s): {', '.join(files[:8])}" + (", ..." if len(files) > 8 else ""))
+    return 5
+
+
+def cmd_precheck_verdict(a, m):
+    """go (0), retry (6) or stop (5) from the JSON of a dev precheck; writes <files>/not-checked.md."""
+    try:
+        with open(a.src, encoding="utf-8") as f:
+            doc = json.load(f)
+    except (OSError, ValueError) as e:
+        print(f"stop: the precheck left no readable result ({e.__class__.__name__})")
+        return 5
+    v = flow_rules.precheck_verdict(doc)
+    p, items = os.path.join(files_dir(a), NOT_CHECKED), v["not_checked"]
+    if stage(m, "precheck", "walk") == "changed" and os.path.exists(p):  # this run walked only the changed screens
+        with open(p, encoding="utf-8") as f:
+            items = flow_rules.still_not_checked([x[2:].rstrip("\n") for x in f if x.startswith("- ")], doc, items)
+    lines = [f"# Not checked by the dev precheck ({len(items)})", "", f"Result: {v['why']}", ""]
+    lines += [f"- {x}" for x in items] or ["Everything planned was checked."]
+    state.write_text(p, "\n".join(lines) + "\n")
+    print(f"{v['next']}: {v['why']}")
+    return {"go": 0, "stop": 5, "retry": 6}[v["next"]]
+
+
+def gate_fields(m, gate):
+    stage_name, prefix = flow_rules.GATE_STAGES[gate]
+    st = m.setdefault("stages", {}).setdefault(stage_name, {})
+    return st, prefix + "started_head", prefix + "passed_head"
+
+
+def store_gate(a, change):
+    """Load the mission again right before the save and change only this gate's fields: gate-needed runs git for a
+    while, and another command can save the mission in that time."""
+    m = state.load(a.slug, a.id)
+    change(*gate_fields(m, a.gate))
+    state.save(a.slug, a.id, m)
+
+
+def mission_changes(wt, base, seen, head):
+    """(files of the mission's own commits, files a merge resolved by hand, merges of the base) from seen to head."""
+    files, by_hand, merges = set(), set(), 0
+    names = lambda *args: set(git(wt, *args).stdout.split("\n")) - {""}
+    ref = quality_gates.base_ref(wt, base)
+    # --first-parent: the commits that a merge brings in are not commits of this branch
+    for line in git(wt, "rev-list", "--first-parent", "--parents", f"{seen}..{head}").stdout.splitlines():
+        sha, first, *others = line.split() + [""]
+        others = [p for p in others if p]
+        if not others:
+            files |= names("diff-tree", "-r", "--no-commit-id", "--name-only", sha)
+        elif all(git(wt, "merge-base", "--is-ancestor", p, ref, check=False).returncode == 0 for p in others):
+            merges += 1
+            by_hand |= names("show", "--remerge-diff", "--format=", "--name-only", sha)
+        else:  # another branch came in: all its files are new to the gates
+            files |= names("diff", "--name-only", first, sha)
+    return files, by_hand, merges
+
+
+def cmd_gate_needed(a, m):
+    """Must this gate run (again)? Exit 0 = yes ("run all" or "run changed"), 4 = "skip". In doubt it runs.
+    On "run" it stores the head that the gate starts on; gate-pass uses it."""
+    wt = stage(m, "worktree", "path")
+    if not wt:
+        raise Refused("mission has no worktree path")
+    head = git(wt, "rev-parse", "HEAD").stdout.strip()
+    st, _, passed = gate_fields(m, a.gate)
+    seen, files, by_hand = st.get(passed) or "", set(), set()
+    if not seen:
+        rule, said = "all", "it has not passed yet"
+    elif git(wt, "merge-base", "--is-ancestor", seen, head, check=False).returncode != 0:
+        rule, said = "all", "the head it saw is not on this branch any more"
+    else:
+        files, by_hand, merges = mission_changes(wt, m.get("base_branch") or "", seen, head)
+        kind = flow_rules.change_kind(sorted(files), merges)
+        rule = flow_rules.gate_rule(a.gate, kind)
+        said = {"nothing": "nothing changed since it passed", "docs": "only docs changed since it passed",
+                "tests": "only tests changed since it passed",
+                "merge": f"only {merges} merge(s) of the base since it passed"}.get(kind, f"{kind} files changed since it passed")
+    if rule == "skip":
+        print(f"skip: {said}")
+        return 4
+
+    def begin(fresh, started_at, _):
+        fresh[started_at] = head
+        if a.gate == "precheck":
+            fresh["walk"] = rule  # precheck-verdict: a run of all cases starts a new list of what was not checked
+
+    store_gate(a, begin)
+    if files or by_hand:
+        p = os.path.join(files_dir(a), f"changed-since-{a.gate}.md")
+        state.write_text(p, f"# Changed since {a.gate} passed at {seen[:10]}\n\n{said}\n\n" + "".join(
+            f"- {f}{' (merge conflict, resolved by hand)' if f in by_hand else ''}\n" for f in sorted(files | by_hand)))
+        said += f"; {p}"
+    print(f"run {rule}: {said}")
+    return 0
+
+
+def cmd_gate_pass(a, m):
+    """The gate passed: what it saw is the head at its start, not a commit that came while it ran."""
+    st, started, passed = gate_fields(m, a.gate)
+    if not st.get(started):
+        raise Refused(f"{a.gate} has no start: run gate-needed before the gate (nothing stored, so it runs again)")
+
+    def end(fresh, started_at, passed_at):
+        fresh[passed_at] = fresh.pop(started_at, st[started])
+
+    store_gate(a, end)
+    print(st[started])
+
+
 def cmd_merge_watch(a, m):
     n, deadline = pr_number(m), time.time() + a.deadline
     while time.time() < deadline:
@@ -845,13 +1001,20 @@ def cmd_spec_check(a, m):
 
 
 def cmd_doc_check(a, m):
-    """The writer's own check of a spec or plan before worker_done: names of local files. Writes nothing."""
+    """The writer's own check of a spec or plan before worker_done: names of local files, and [HIGH] assumptions
+    that the owner cannot answer on a card. Writes nothing."""
     with open(a.path, encoding="utf-8", errors="replace") as f:
-        hits = [(n, line.strip()) for n, line in enumerate(f, 1) if quality_gates.LOCAL_REF_RE.search(line)]
+        text = f.read()
+    hits = [(n, line.strip()) for n, line in enumerate(text.splitlines(), 1) if quality_gates.LOCAL_REF_RE.search(line)]
+    forms = flow_rules.choice_form_errors(text)
     for n, line in hits:
         print(f"{n}: {line[:160]}")
-    print(f"{len(hits)} line(s) name files that exist only on this Mac" if hits else "pass")
-    return 1 if hits else 0
+    for line in forms:
+        print(line)
+    said = ([f"{len(hits)} line(s) name files that exist only on this Mac"] if hits else []) + \
+        ([f"{len(forms)} [HIGH] line(s) have no answers to choose from"] if forms else [])
+    print("; ".join(said) or "pass")
+    return 1 if said else 0
 
 
 def cmd_diff_check(a, m):
@@ -946,7 +1109,9 @@ def main():
                      ("spec-check", cmd_spec_check), ("doc-check", cmd_doc_check), ("diff-check", cmd_diff_check), ("lessons", cmd_lessons),
                      ("patterns-add", cmd_patterns_add), ("patterns-escaped", cmd_patterns_escaped),
                      ("greptile-delay", cmd_greptile_delay), ("greptile-wait", cmd_greptile_wait),
-                     ("ticket-pack", cmd_ticket_pack), ("merge-watch", cmd_merge_watch)):
+                     ("ticket-pack", cmd_ticket_pack), ("choices", cmd_choices), ("choices-answer", cmd_choices_answer),
+                     ("base-check", cmd_base_check), ("precheck-verdict", cmd_precheck_verdict),
+                     ("gate-pass", cmd_gate_pass), ("gate-needed", cmd_gate_needed), ("merge-watch", cmd_merge_watch)):
         s = sub.add_parser(name)
         s.add_argument("slug")
         s.add_argument("id")
@@ -958,8 +1123,9 @@ def main():
     cmds["checkpoint"][1].add_argument("--message", default="")
     cmds["comment-check"][1].add_argument("--name", default="ticket-comment.md")
     cmds["confirm-count"][1].add_argument("--name", default="qa-handoff.html")
-    for flag, req in (("--gate", True), ("--line", True), ("--report", False), ("--user-text", False)):
+    for flag, req in (("--gate", True), ("--line", True), ("--user-text", False)):
         cmds["gate-block"][1].add_argument(flag, required=req)
+    cmds["gate-block"][1].add_argument("--report", action="append")  # one fix round can close two reports
     cmds["gate"][1].add_argument("stage")
     cmds["gate"][1].add_argument("--repo", action="append")
     cmds["patterns-add"][1].add_argument("--stage", required=True)
@@ -970,6 +1136,9 @@ def main():
     cmds["lessons"][1].add_argument("--limit", type=int, default=15)
     cmds["diff-check"][1].add_argument("--check-only", action="store_true")
     cmds["doc-check"][1].add_argument("path")
+    cmds["precheck-verdict"][1].add_argument("--from", dest="src", required=True)
+    for name in ("gate-pass", "gate-needed"):
+        cmds[name][1].add_argument("--gate", choices=list(flow_rules.GATE_STAGES), required=True)
     cmds["ticket-pack"][1].add_argument("--refresh", action="store_true")
     cmds["greptile-wait"][1].add_argument("--interval", type=float, default=30)
     cmds["greptile-wait"][1].add_argument("--deadline", type=float, default=600)

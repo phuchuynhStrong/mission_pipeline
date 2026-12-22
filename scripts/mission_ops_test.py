@@ -342,6 +342,18 @@ class GateBlockTest(OpsCase):
         self.assertFalse(os.path.exists(os.path.join(self.root, "gate-blocks.jsonl")))
 
 
+    def test_one_round_can_close_two_reports_and_request_fix_is_a_gate(self):
+        self.mission()
+        a, b = os.path.join(self.files, "review.md"), os.path.join(self.files, "ui-review-1.md")
+        self.write(a, "### F1 [FIX] the sheet loses the note when it closes\n")
+        self.write(b, "### F1 [FIX] the button is smaller than a finger\n")
+        r = self.ops("gate-block", "app", "m1", "--gate", "review", "--line", "2 findings", "--report", a, "--report", b)
+        self.assertEqual(self.read(json.loads(r.stdout)["path"]), f"FIX: 2 findings\ngate: review\nreport: {a}\nreport: {b}\n")
+        row = json.loads(self.read(os.path.join(self.root, "gate-blocks.jsonl")))
+        self.assertEqual((row["report"], len(row["findings"])), (a, 2))
+        for gate in ("user_review", "conflict", "early_choices"):
+            self.assertEqual(self.ops("gate-block", "app", "m1", "--gate", gate, "--line", "x").returncode, 0, gate)
+
     def test_logs_what_the_gate_found_and_the_owner_words(self):
         self.mission()
         rp = os.path.join(self.files, "review.md")
@@ -386,6 +398,196 @@ class DocCheckTest(OpsCase):
         r = self.ops("doc-check", "app", "m1", p)
         self.assertEqual((r.returncode, r.stdout), (0, "pass\n"))
         self.assertEqual(self.ops("doc-check", "app", "m1", p + ".no").returncode, 3)
+
+
+class EarlyChoicesTest(OpsCase):
+    SPEC = ("## 10. Assumptions\nA1. [LOW] x — why: y\n"
+            "A2. [HIGH] Buttons on the page → Add to a More menu — other: Leave out — why: the panel has them\n")
+
+    def test_choices_then_the_answer(self):
+        sp = os.path.join(self.repo, "docs/spec.md")
+        self.write(sp, self.SPEC)
+        self.mission(spec=sp)
+        out = json.loads(self.ops("choices", "app", "m1").stdout)
+        self.assertEqual(out, {"count": 1, "path": os.path.join(self.files, "early-choices.json")})
+        self.assertEqual(json.loads(self.read(out["path"]))[0]["marked"], "Add to a More menu")
+        self.assertEqual(self.ops("choices-answer", "app", "m1").returncode, 3)  # no answer yet
+        self.write(os.path.join(self.files, "owner-choices.md"), "Keep the marked answers\n")
+        r = self.ops("choices-answer", "app", "m1")
+        self.assertEqual((r.returncode, r.stdout), (0, "same\n"))
+        self.write(os.path.join(self.files, "owner-choices.md"), "A2: Leave out\nas the web does\n")
+        r = self.ops("choices-answer", "app", "m1")
+        self.assertEqual((r.returncode, r.stdout),
+                         (5, "changed: A2 Buttons on the page: Leave out (not: Add to a More menu); as the web does\n"))
+
+    def test_doc_check_asks_for_answers_to_choose_from(self):
+        self.mission()
+        sp = os.path.join(self.repo, "docs/spec.md")
+        self.write(sp, "## Assumptions\nA1. [HIGH] A total of 0 shows no number — why: web\n")
+        r = self.ops("doc-check", "app", "m1", sp)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('A1: write "<topic> → <marked answer>', r.stdout)
+        self.assertIn("1 [HIGH] line(s) have no answers to choose from", r.stdout)
+        self.write(sp, self.SPEC)
+        self.assertEqual(self.ops("doc-check", "app", "m1", sp).stdout, "pass\n")
+
+
+class PrecheckVerdictTest(OpsCase):
+    def verdict(self, doc):
+        p = os.path.join(self.home, "run", "precheck.json")
+        self.write(p, doc if isinstance(doc, str) else json.dumps(doc))
+        return self.ops("precheck-verdict", "app", "m1", "--from", p)
+
+    def test_exit_codes_and_the_list(self):
+        self.mission()
+        ok, skipped = {"id": "C1", "result": "pass"}, {"id": "C2", "title": "Tablet", "result": "blocked", "reason": "no tablet"}
+        r = self.verdict({"cases": [ok, skipped]})
+        self.assertEqual((r.returncode, r.stdout), (0, "go: 1 passed, 0 failed, 1 not checked\n"))
+        md = self.read(os.path.join(self.files, "not-checked.md"))
+        self.assertTrue(md.startswith("# Not checked by the dev precheck (1)\n"))
+        self.assertIn("- Tablet — no tablet\n", md)
+        self.assertEqual(self.verdict({"cases": [skipped]}).returncode, 6)
+        self.assertEqual(self.verdict({"cases": [ok, {"id": "C3", "result": "fail"}]}).returncode, 5)
+        self.assertEqual(self.verdict("not json").returncode, 5)
+
+    def test_a_run_of_the_changed_screens_keeps_the_open_items(self):
+        self.mission()
+        case = lambda title, result: {"id": title, "title": title, "result": result, "reason": "no login"}
+        first = {"cases": [case("Row", "pass"), case("Tablet", "blocked"), case("Offline", "not-run")]}
+        self.verdict(first)
+        p = os.path.join(self.root, "app", "m1.json")
+        m = json.loads(self.read(p))
+        m["stages"]["precheck"] = {"walk": "changed"}
+        self.write(p, json.dumps(m))
+        self.verdict({"cases": [case("Tablet", "pass"), case("Dark mode", "not-run")]})
+        md = self.read(os.path.join(self.files, "not-checked.md"))
+        self.assertTrue(md.startswith("# Not checked by the dev precheck (2)\n"))
+        self.assertIn("- Offline — no login\n- Dark mode — no login\n", md)
+        m["stages"]["precheck"] = {"walk": "all"}
+        self.write(p, json.dumps(m))
+        self.verdict({"cases": [case("Row", "pass")]})
+        self.assertIn("(0)", self.read(os.path.join(self.files, "not-checked.md")).splitlines()[0])
+
+
+class FlowGitTest(OpsCase):
+    """base-check, gate-pass and gate-needed on a real repo: a mission branch and a base that moves."""
+
+    def setUp(self):
+        super().setUp()
+        self.mission()
+        git("-C", self.wt, "checkout", "-q", "-b", "feature/m1-x")
+        self.commit(self.wt, "app/lib/a.dart", "one\ntwo\nthree\n", "feat: a")
+
+    def commit(self, where, path, text, msg):
+        self.write(os.path.join(where, path), text)
+        git("-C", where, "add", "-A")
+        git("-C", where, "commit", "-q", "-m", msg)
+
+    def base_moves(self, path, text):
+        self.commit(self.repo, path, text, "base")
+        git("-C", self.repo, "push", "-q", "origin", "main")
+
+    def needed(self, gate):
+        r = self.ops("gate-needed", "app", "m1", "--gate", gate)
+        return r.returncode, r.stdout.split(":")[0]
+
+    def all_gates(self):
+        return [self.needed(g)[1] for g in ("review", "greptile", "precheck", "ui_review", "owner_page")]
+
+    def pass_gate(self, *gates):
+        for g in gates:
+            self.needed(g)
+            self.assertEqual(self.ops("gate-pass", "app", "m1", "--gate", g).returncode, 0, g)
+
+    def pass_all(self):
+        self.pass_gate("review", "greptile", "precheck", "ui_review", "owner_page")
+
+    def test_a_commit_during_the_gate_is_not_passed(self):
+        self.assertEqual(self.ops("gate-pass", "app", "m1", "--gate", "precheck").returncode, 3)  # it never started
+        self.needed("precheck")
+        self.commit(self.wt, "app/lib/pay_service.dart", "x\n", "fix: while the precheck runs")
+        self.assertEqual(self.ops("gate-pass", "app", "m1", "--gate", "precheck").returncode, 0)
+        self.assertEqual(self.needed("precheck"), (0, "run all"))
+
+    def test_two_gates_at_the_same_time_keep_both_starts(self):
+        env = {**os.environ, "HOME": self.home}
+        for _ in range(4):
+            jobs = [subprocess.Popen([sys.executable, "-I", OPS, "gate-needed", "app", "m1", "--gate", g], env=env,
+                                     stdout=subprocess.DEVNULL) for g in ("review", "ui_code")]
+            self.assertEqual([j.wait() for j in jobs], [0, 0])
+        stages = json.loads(self.read(os.path.join(self.root, "app", "m1.json")))["stages"]
+        self.assertTrue(stages["review"]["started_head"] and stages["ui_review"]["code_started_head"])
+
+    def test_the_two_ui_checks_pass_on_their_own(self):
+        self.pass_gate("ui_code")
+        self.assertEqual((self.needed("ui_code")[1], self.needed("ui_review")[1]), ("skip", "run all"))
+
+    def test_another_branch_that_comes_in_runs_every_gate(self):
+        self.pass_all()
+        git("-C", self.wt, "checkout", "-q", "-b", "side")
+        self.commit(self.wt, "app/lib/task2_service.dart", "x\n", "feat: task 2")
+        git("-C", self.wt, "checkout", "-q", "feature/m1-x")
+        git("-C", self.wt, "merge", "-q", "--no-ff", "-m", "merge side", "side")
+        self.assertEqual(self.all_gates(), ["run all"] * 5)
+
+    def test_after_a_merge_the_files_of_the_base_are_not_the_mission(self):
+        self.base_moves("app/lib/widgets/other.dart", "w\n")
+        git("-C", self.repo, "reset", "-q", "--hard", "HEAD~1")  # the local base stays old, as on a real Mac
+        self.assertEqual(self.ops("ui-changed", "app", "m1").stdout, "no\n")
+        git("-C", self.wt, "fetch", "-q", "origin", "main")
+        git("-C", self.wt, "merge", "-q", "--no-edit", "origin/main")
+        self.assertEqual(self.ops("ui-changed", "app", "m1").stdout, "no\n")
+        self.ops("diff-check", "app", "m1")
+        self.assertEqual(json.loads(self.read(os.path.join(self.files, "diff-check.json")))["stats"]["files_changed"], 1)
+
+    def test_base_check_finds_a_conflict_and_changes_nothing(self):
+        self.base_moves("other.txt", "x\n")
+        r = self.ops("base-check", "app", "m1")
+        self.assertEqual((r.returncode, r.stdout), (0, "clean\n"), r.stderr)
+        self.base_moves("app/lib/a.dart", "other\n")
+        head = git("-C", self.wt, "rev-parse", "HEAD").stdout
+        r = self.ops("base-check", "app", "m1")
+        self.assertEqual((r.returncode, r.stdout), (5, "conflict with main in 1 file(s): app/lib/a.dart\n"))
+        self.assertEqual(git("-C", self.wt, "rev-parse", "HEAD").stdout, head)
+        self.assertEqual(git("-C", self.wt, "status", "--porcelain").stdout, "")
+
+    def test_a_gate_that_never_passed_runs(self):
+        self.assertEqual(self.all_gates(), ["run all"] * 5)
+
+    def test_after_docs_ui_and_logic_changes(self):
+        self.pass_all()
+        self.assertEqual(self.all_gates(), ["skip"] * 5)
+        self.commit(self.wt, "docs/x.md", "d\n", "docs: x")
+        self.assertEqual(self.all_gates(), ["skip"] * 5)
+        self.commit(self.wt, "app/lib/widgets/row.dart", "w\n", "fix: row")
+        self.assertEqual(self.all_gates(), ["run all", "run all", "run changed", "run all", "run all"])
+        self.assertIn("- app/lib/widgets/row.dart", self.read(os.path.join(self.files, "changed-since-precheck.md")))
+        self.commit(self.wt, "app/lib/a.dart", "logic\n", "fix: a")
+        self.assertEqual(self.all_gates(), ["run all"] * 5)
+
+    def test_a_gate_is_measured_from_its_own_pass(self):
+        self.pass_all()
+        self.commit(self.wt, "app/lib/a.dart", "logic\n", "fix: a")
+        self.pass_gate("review")
+        self.commit(self.wt, "docs/x.md", "d\n", "docs: x")
+        self.assertEqual(self.all_gates(), ["skip", "run all", "run all", "run all", "run all"])  # the logic fix was never walked
+
+    def test_only_a_merge_of_the_base_needs_the_review_alone(self):
+        self.pass_all()
+        self.base_moves("app/lib/a.dart", "other\n")
+        git("-C", self.wt, "fetch", "-q", "origin", "main")
+        self.assertNotEqual(git("-C", self.wt, "merge", "-q", "origin/main", check=False).returncode, 0)
+        self.commit(self.wt, "app/lib/a.dart", "both\n", "merge main")
+        self.assertEqual(self.all_gates(), ["run all", "skip", "skip", "skip", "skip"])
+        self.assertIn("app/lib/a.dart (merge conflict, resolved by hand)",
+                      self.read(os.path.join(self.files, "changed-since-review.md")))
+        self.commit(self.wt, "app/lib/a.dart", "more\n", "fix: what the base needs")
+        self.assertEqual(self.all_gates(), ["run all"] * 5)
+
+    def test_a_rewritten_branch_runs_every_gate(self):
+        self.pass_all()
+        git("-C", self.wt, "commit", "-q", "--amend", "-m", "other")
+        self.assertEqual(self.all_gates(), ["run all"] * 5)
 
 
 class UiChangedTest(OpsCase):

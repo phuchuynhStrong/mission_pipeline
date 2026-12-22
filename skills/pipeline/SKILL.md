@@ -226,6 +226,29 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
      path, set `attention=null`, and close the senior's terminal (release, then `terminal close`
      on `retained`).
    Either way: `mode=plan` and the spec is outside `<prep_dir>` → Plan mode, Switch.
+3b. **Early choices** (auto spec only, not in `mode=plan`; never a stop; design 2026-12-22). In the same step as the
+   spec's `worker_done`, before step 4: `mission_ops.py choices <repo-basename> <id>` prints
+   `{"count": n, "path": ...}`. n = 0 → step 4. Else write one card and go to step 4 at once:
+   `state.py escalate <repo-basename> <id> --station early_choices --question '<n> choices the ticket does not
+   state. The build goes on with the marked answers.' --option 'Keep the marked answers' --choices <path> --detail
+   <spec path>`, then `events+="early choices <item id>"` (not `inbox item`). No `attention`, no wait, also
+   with autopilot (the card is not a stop, so the advisor does not get it).
+   **His answer** (an `Inbox …` ask with `station early_choices`). Guard for this station: act when the mission is
+   open and has the event `early choices <item id>` and no event `choices saved <item id>`. Save the decision text (all
+   after `station early_choices: `, up to the line `Question was:`) in `owner-choices.md` (`state.py file write`), run
+   `mission_ops.py choices-answer <repo-basename> <id>`, then one `set`: `events+="choices saved <item id>"`, and on
+   exit 5 (`changed: <line>`) also `choices_pending='<line>'`. Reply. Exit 0 (`same`) → nothing more.
+   **`choices_pending` is work that waits.** Do it at the first of these points where no worker of the mission runs:
+   - No build task has started (after a running planner's `worker_done`, else at once) → the planner runs once more with
+     `{owner_choices}` = `<files>/owner-choices.md` and the spec and plan paths of the state; it changes the spec first,
+     then the plan. The `set` that records its receipt also says `choices_pending=null choices_planner=<dispatchId>` (so no
+     third planner starts, also after a restart); it fails → `choices_pending` back to the line. On its `worker_done`: the
+     end of step 4. In `queue` the stage stays `queue`; `epic ready` leaves the child out until that planner is settled.
+   - The build has started → when `done == tasks` (never between two tasks), before the review, before step 8 and before
+     each gate of 8b: **Back to build** (step 8c) with gate `early_choices`, `--line` that line, `--user-text` his text,
+     and `choices_pending=null` in that step.
+   - The PR is merged → tell him the line, `choices_pending=null`; nothing is built.
+
 4. **Plan.** Before starting the planner, run `mission_ops.py spec-check <repo-basename> <id>`
    (records Intent Contract status; if `high_risk_assumptions > 0`, add `events+="spec has <n> high-risk assumptions"`
    so the reviewer and owner see it) and `mission_ops.py lessons <repo-basename> <id>` →
@@ -234,10 +257,12 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
    skip spawning the `planner` worker and go straight to step 5. Otherwise start the planner with the spec path, `{lessons_path}`, and plan destination (`mode=plan`: roles.md
    "planner (plan only)", destination `<repo>/<prep_dir>/plan.html`, and `stages.plan.plan_only_ran=true` in the `set` that records the receipt), and end the turn. On `worker_done` parse
    the body line into `stages.plan.tasks`, `stages.plan.parallel`; if `spec-is-plan: yes`, the plan
-   path is the spec path. Release the planner. Then `state.py show` the mission: `mode=plan` →
+   path is the spec path. Release the planner. Then `state.py show` the mission: `choices_pending` set → the
+   planner once more (3b), and back to this point after it. `mode=plan` →
    **Plan mode**: spec and plan both inside `<prep_dir>` → Cleanup (Plan mode, Switch), then P1;
    otherwise Switch. Never step 5. The mission has `epic` → **Epics**: `stages.queue.status` is `pending` → E2;
-   any other (the spec ran again in E5) → back to E5. Never step 5 here.
+   the stage is `queue` (a planner run of 3b) → stay in `queue` and run E4; stage `recheck` (the spec ran again in E5) →
+   back to E5. Never step 5 here.
 5. **Worktree.** Ticket first (skip with no ticket; for a multi-ticket bundle, loop over every active
    ticket in `tickets`): `orca linear issue <TICKET> --json`; if the
    state `type` is `triage`, `backlog` or `unstarted`, `orca linear status set <TICKET> --to
@@ -268,11 +293,33 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
    id>"` (the id it prints). Parallel implementers share this one item (one station): a second
    failure while it is still open prints the same id. When the user's word clears `attention`, run `state.py
    escalate-close <repo-basename> <id> --item <item id> --reason '<why>'` (Waiting: `--item`).
-7. **Review.** When `done == tasks`, run `mission_ops.py diff-check <repo-basename> <id>` →
-   `<files>/diff-check.md` (`{diff_check_path}`; static audit of debug artifacts, workflow leaks, test coverage, AC traceability, and Fast Lane auto-promotion: if `risk_tier=fast` and the diff exceeds 150 lines, 4 files, or touches protected paths, `diff-check` automatically promotes `risk_tier=full` in state — non-zero exit does not block review, pass `{diff_check_path}` so the reviewer sees every finding). Then start the reviewer in the worktree (round 1; report
-   `review.md`, `{diff_check_path}`), `stages.review.rounds=1`, end the turn. Act on the first word of its body:
-   - `APPROVED` → release the reviewer, `stages.review.status=done`, go to step 8 (a PR that is already
-     open: the return path of step 8c). The reviewer
+7. **Review.** When `done == tasks`:
+   1. `choices_pending` set → step 3b. The early choices card is still open → `state.py escalate-close <repo-basename>
+      <id> --item <item id> --reason 'the review asks again'`. `{owner_choices}` = `<files>/owner-choices.md` when he
+      answered, else empty.
+   2. `mission_ops.py diff-check <repo-basename> <id>` → `<files>/diff-check.md` (`{diff_check_path}`; static audit of debug
+      artifacts, workflow leaks, test coverage, AC traceability, and Fast Lane auto-promotion: if `risk_tier=fast` and the
+      diff exceeds 150 lines, 4 files, or touches protected paths, `diff-check` automatically promotes `risk_tier=full` in
+      state — non-zero exit does not block review, pass `{diff_check_path}` so the reviewer sees every finding).
+   3. Two checks in one wave (run the two `gate-needed` commands one after the other). **Reviewer:** `gate-needed --gate review` (8b) says run → start it in the worktree (round 1:
+      report `review.md`, `stages.review.rounds=1`; later rounds in 8c). **UI check from the code**, only while no PR is open
+      and `mission_ops.py ui-changed <repo-basename> <id>` says `yes`: `gate-needed --gate ui_code` says run → start
+      roles.md "ui reviewer" with an empty `{report_path}` and `{ui_review_path}` = `<files>/ui-review-<n>.md` (lane `ui
+      code r<n>`) and `{previous_reports}` = the earlier UI reviews and fix requests (his words are in them). A check
+      that is skipped counts as `APPROVED`. No check started → go on at once as after `APPROVED`; else end the turn.
+   4. On each `worker_done` store its verdict at once (`stages.review.verdict`; `stages.ui_review.code_verdict` and
+      `stages.ui_review.code_path`), so a restart does not lose it. Act only when no check runs any more:
+      - Both `APPROVED` → `gate-pass --gate review` and `--gate ui_code` (each one that ran), step 8.
+      - One or both `NEEDS_USER` → **one stop for both**, never two: station `review` when the reviewer needs him, else
+        `ui_review`; the question names both lines, `--detail` the page of the first. His answer covers both reports.
+      - Else (`FIX`, or his answer to the stop) → **one Back to build** for both: gate `review` when the reviewer asks for a
+        change, else `ui_review`; one `--report` for each report that asks for a change; `--user-text` his text.
+        Only the UI check stopped, the reviewer said `APPROVED` and he says "Accept as is" → no build: `gate-pass` for
+        both, step 8.
+
+   The reviewer's words in detail:
+   - `APPROVED` → release the reviewer, `stages.review.status=done`, go to step 8 (a PR that is already open: the
+     return path of step 8c). The reviewer
      has written `pr-body.md`; you pass its path on, you do not read it.
    - `FIX:` → release the reviewer; **Back to build** (step 8c) with gate `review`, `--report` the
      review report. After that build the reviewer runs again (round N+1, report `review-N+1.md`,
@@ -288,7 +335,11 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
      release and close the reviewer, set `attention=null` and run `state.py escalate-close
      <repo-basename> <id> --item <item id> --reason '<why>'`, then **Back to build** (step 8c) with gate
      `review`, `--report` the review report and `--user-text` their decisions.
-8. **PR.** `stage=pr stages.pr.status=active note="opening PR"`.
+8. **PR.** `choices_pending` set → step 3b first. `stage=pr stages.pr.status=active note="opening PR"`.
+   **Conflict check** (here, before the precheck in 8b.1 and before the owner page in 8b.2): `mission_ops.py base-check
+   <repo-basename> <id>`. Exit 0 → go on. Exit 5 (`conflict with <base> in <n> file(s): …`) → **Back to build** (step 8c)
+   with gate `conflict` and `--line` that line; no stop, he does not have to say it. Any other exit (no network) → a
+   notice, go on.
    `mission_ops.py push <repo-basename> <id>` (mission branch only); split the body without
    reading it: `mission_ops.py pr-split <repo-basename> <id> --scope <scope>` prints the title
    (it already falls back to `#<TICKET> feat(<scope>): <mission title>` when the first line is
@@ -298,8 +349,8 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
    wrong" error it first looks with `gh pr list --head <branch> --state all` and prints the PR
    it finds; non-zero exit = no PR: tell the user the error and wait for their word, never
    retry blind. Record `stages.pr.number`, `stages.pr.url`,
-   `note="PR #<n> open; waiting for Greptile"`. Then, in one response, arm two background
-   commands: the Greptile wait (`mission_ops.py greptile-wait`) and the merge watcher
+   `note="PR #<n> open; waiting for Greptile"`. Then `gate-needed --gate greptile` (8b; it stores the
+   head) and, in one response, arm two background commands: the Greptile wait (`mission_ops.py greptile-wait`) and the merge watcher
    (`mission_ops.py merge-watch`; orca-commands.md Watchers). The pipeline opens the PR itself: the user's request to run
    the mission is the authorisation to push this branch and open this one PR; nothing else is
    ever pushed.
@@ -310,6 +361,7 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
      itself (Phuc, 2026-12-20). A score of an earlier round stays. Exit 0 (Greptile wrote) → start the greptile
      reviewer (roles.md), end the turn. Exit 6 or any other (GitHub gave no answer) → a notice, then as exit 4
      without the `none`.
+     `GREPTILE_OK` and exit 4 both → `mission_ops.py gate-pass <repo-basename> <id> --gate greptile`.
      `GREPTILE_OK` → release it, `stages.pr.greptile=<score>` (`<score>` as `N/5`; no number → `none`, only when the field is empty), `stage=ready
      stages.pr.status=done note="ready: PR #<n> open, Greptile <score>; closes on merge"`, then step 8b.
      `NEEDS_USER:` → `stages.pr.greptile=<score> stages.pr.status=waiting_user attention.terminal=<handle>
@@ -353,11 +405,21 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
      result): re-arm the watcher.
 8b. **Precheck, UI/UX review, owner page, risk gate** (stage `ready`, one after the other; the merge
    watcher keeps running). A mission with no ticket skips 1 (both precheck methods need a ticket) and starts at 1c.
+   **Does this gate run?** Before each start of a check (review, ui_code, greptile, precheck, ui_review, owner_page; also a
+   retry): `mission_ops.py gate-needed <repo-basename> <id> --gate <gate>`.
+   - Exit 0 → start it. `run changed: …` (precheck only) → pass the printed file as `{changed_path}` and the last report
+     as `{last_report}`.
+   - Exit 4 (`skip: <why>`) → do not start it. **A skip counts as a pass:** its last result stays valid,
+     `events+="<gate> not run again: <why>"`, and you go on as after its pass, with the same stage and note.
+   - Any other exit → start it in full.
+   After a pass (or his "Continue" or "Accept as is"): `mission_ops.py gate-pass <repo-basename> <id> --gate <gate>`. It stores
+   the head that the gate started on, so a commit that came during the gate runs it again. In doubt a gate runs.
    1. Pick the method first: `state.py precheck-pick <repo-basename> <id>` prints `autogate` or
       `wb-ai-check` (round-robin over missions through `precheck_rr` in coordinator.json; a mission that
       already has a method keeps it, so a restart or a second precheck round prints the same word). Start
       the precheck worker (roles.md "precheck", `--worktree name:<id>`, `{precheck_method}` = that word,
-      `{fixes_path}` = `<files>/precheck-fixes.diff`), `stages.precheck.status=active note="ready: dev
+      `{fixes_path}` = `<files>/precheck-fixes.diff`, `{changed_path}` and `{last_report}` from `gate-needed` or empty,
+      `{setup_gap}` empty), `stages.precheck.status=active note="ready: dev
       precheck running (<method>)"`, end the turn. On its `worker_done`, release it, then:
       - **A/B metrics (1a)**, first, for every gate word except `SKIPPED` and only when a report path came
         back: `state.py precheck-metrics <repo-basename> <id> --from <json> --duration-sec <sec>`, where
@@ -371,27 +433,39 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
         the gate branch goes on at once. On its `worker_done`: release it; `POSTED: <url>` →
         `stages.precheck.post=<url>` `events+="results posted to the ticket"`; `failed` →
         `stages.precheck.post=failed`, a notice with its line; never retry on your own.
-      - `SKIPPED` or `GATE: GREEN` → `stages.precheck.status=done stages.precheck.gate=<GREEN or skipped>
-        stages.precheck.path=<report path>`, go to 1c.
-      - any other gate word, `failed`, or no gate word (use `failed` as the word) →
+      - `SKIPPED` → `stages.precheck.status=done stages.precheck.gate=skipped`, `gate-pass --gate precheck`, go to 1c.
+      - any other gate word, also `GREEN`, with a JSON file: `mission_ops.py precheck-verdict <repo-basename> <id> --from <json>` prints
+        `go|retry|stop: <counts>` and writes `<files>/not-checked.md`:
+        - exit 0 (`go`: no defect; the list can be empty) → no stop. `stages.precheck.status=done
+          stages.precheck.gate=<word> stages.precheck.path=<report path>`, `events+="precheck: <counts>"`,
+          `gate-pass --gate precheck`, go to 1c. He reads the list at the risk gate.
+        - exit 6 (`retry`: not one live case ran, so the setup is broken) and `stages.precheck.retried` is not set →
+          `stages.precheck.retried=true stages.precheck.method=""`, `state.py precheck-pick <repo-basename> <id> --method
+          <the other method>`, and start the precheck once more with `{setup_gap}` = the printed line.
+        - exit 5 (`stop`: a defect, or nothing was checked), or `retry` for the second time → the stop below.
+      - **The stop** (`stop`, a second `retry`, `failed`, no JSON file, or no gate word: use `failed` as the word):
+        `<line>` = the printed line when there is one →
         `stages.precheck.status=waiting_user stages.precheck.gate=<word> stages.precheck.path=<report path>
         attention.reason="precheck <word>: <line>"` (no `attention.terminal`), tell the user the line,
         the report and `<files>/precheck-fixes.diff`, and write the inbox item `state.py escalate
         <repo-basename> <id> --station precheck --question 'Dev precheck <word>: <line>' --option 'Continue'
-        --option 'Fix' --option 'Abort mission' --detail <report path>`, then `events+="inbox item <item id>"`.
+        --option 'Fix' --option 'Check again' --option 'Abort mission' --detail <report path>`, then `events+="inbox item <item id>"`.
       - The user's word, in one step: `stages.precheck.status=done attention=null` and `state.py
         escalate-close <repo-basename> <id> --item <item id> --reason '<their word>'` (an Inbox answer
-        skips the `escalate-close`). Then: Continue → 1c. Fix (with or without text) → `state.py count
+        skips the `escalate-close`). Then: Continue → `gate-pass --gate precheck`, 1c. Check again (with or without text) → start
+        the precheck again with `{setup_gap}` = his text or the line, and `{last_report}` = this report. Fix (with or without text) → `state.py count
         <repo-basename> <id> fix_precheck` (A/B metric `fix_rounds_triggered`; no limit), then **Back to build** (step 8c)
         with gate `precheck`, `--report` the report, `--line 'dev precheck <word>: <line>; fixes diff <files>/precheck-fixes.diff'`
         and `--user-text` their text. Abort → Abort.
-   1c. **UI/UX review** (only when the diff changes UI files; Phuc, 2026-12-10). Run `mission_ops.py
+   1c. **UI/UX review on the screenshots** (only when the diff changes UI files; Phuc, 2026-12-10). The precheck left no
+      screenshot (skipped, or no live case) and `gate-needed --gate ui_code` says skip → there is nothing new to see:
+      `stages.ui_review.status=done`, go to 2. Run `mission_ops.py
       ui-changed <repo-basename> <id>`. `no` → `stages.ui_review.status=skipped`, go to 2. `yes` → start
       roles.md "ui reviewer" (`--worktree name:<id>`, `{report_path}` = the precheck report or empty,
       `{ui_files}` = the files it printed, `{ui_review_path}` = `<files>/ui-review-<n>.md`, n = 1 + the
       ui-review files that exist), `stages.ui_review.status=active note="ready: UI/UX review"`, end the turn.
       On its `worker_done`, release it, record `stages.ui_review.path` and `stages.ui_review.verdict`, then:
-      - `APPROVED` → `stages.ui_review.status=done`, go to 2.
+      - `APPROVED` → `stages.ui_review.status=done`, `gate-pass --gate ui_review`, go to 2.
       - `FIX:` → **Back to build** (step 8c) with gate `ui_review`, `--report` the review.
       - `NEEDS_USER:` (a taste or product call) → `stages.ui_review.status=waiting_user
         attention.reason="UI/UX: <line>"`, tell the user the line and the review, and write the inbox item
@@ -401,26 +475,29 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
         answer); "Accept as is" → 2; "Fix" or other text → **Back to build** with gate `ui_review` and
         `--user-text` their text.
    2. If `risk_tier=fast` (never promoted by `diff-check` or any gate block), skip the owner page
-      worker: `stages.handoff.status=skipped stages.handoff.risk=Low note="ready: fast lane (Low); merge when you like"` and skip step 3.
+      worker: `stages.handoff.status=skipped stages.handoff.risk=Low note="ready: fast lane (Low); merge when you like"` and skip step 3
+      (cases not checked: add the count to the note and write the notice, as in step 3).
       Otherwise start the owner page worker (roles.md "owner page", `{page_path}` = `<files>/owner-page.html`,
-      `{precheck_path}` = the report or empty), `stages.handoff.status=active note="ready: owner page"`, end
+      `{precheck_path}` = the report or empty, `{not_checked_path}` = `<files>/not-checked.md` or empty), `stages.handoff.decision=null` (his word was for the old page) `stages.handoff.status=active note="ready: owner page"`, end
       the turn. On its `worker_done` release it, record `stages.handoff.path=<page>
-      stages.handoff.risk=<Low|Medium|High>`; no `RISK:` word or `failed` → `stages.handoff.risk=High`
+      stages.handoff.risk=<Low|Medium|High>`, `gate-pass --gate owner_page`; no `RISK:` word or `failed` → `stages.handoff.risk=High`
       and tell the user the page failed. Score the page (a script, no model): `node
       ~/brain/evals/agent-work-handoff/grade.mjs <page> - -` prints JSON; record
       `stages.handoff.score=<its score>` (no `score` key or a failure: leave it empty).
-   3. **Risk gate.** Low → `stages.handoff.status=done note="ready: risk Low; merge when you like"`.
+   3. **Risk gate.** `<k>` = the number in the first line of `<files>/not-checked.md` (0 when there is no file). Low →
+      `stages.handoff.status=done note="ready: risk Low; merge when you like"`; k > 0 → add `; <k> not checked` to the
+      note, and a notice with the path of the list.
       Medium or High → `stages.handoff.status=waiting_user attention.reason="risk <level>: <line>"` (no
       `attention.terminal`), tell the user the level, the line and the page, and write the inbox item
-      `state.py escalate <repo-basename> <id> --station risk_gate --question 'Risk <level>: <line>. Read the
-      owner page, then merge or ask for a fix.' --option 'I will merge' --option 'Fix first' --detail <page>`,
+      `state.py escalate <repo-basename> <id> --station risk_gate --question 'Risk <level>: <line>. Not checked by
+      the precheck: <k> (list on the page). Read the owner page, then merge or ask for a fix.' --option 'I will merge' --option 'Fix first' --detail <page>`,
       then `events+="inbox item <item id>"`. The user's word, in one step: `stages.handoff.status=done
-      attention=null` and `escalate-close --item` (skipped for an Inbox answer); then "I will merge" →
+      attention=null stages.handoff.decision=<merge|fix>` and `escalate-close --item` (skipped for an Inbox answer); then "I will merge" →
       `note="ready: risk <level> reviewed; merge when you like"`; "Fix first" or other text → **Back to build**
       (step 8c) with gate `risk_gate`, `--report` the owner page and `--user-text` their text. You never merge.
-8c. **Back to build** (any gate's FIX: reviewer, Greptile, precheck, UI/UX reviewer, risk gate; Phuc,
-   2026-12-10). In one step:
-   1. `mission_ops.py gate-block <repo-basename> <id> --gate <gate> --line '<the one line>' [--report <path>]
+8c. **Back to build** (any gate's FIX: reviewer, Greptile, precheck, UI/UX reviewer, risk gate, a merge conflict,
+   a changed early choice, or "Request fix"; Phuc, 2026-12-10). In one step:
+   1. `mission_ops.py gate-block <repo-basename> <id> --gate <gate> --line '<the one line>' [--report <path>]...
       [--user-text '<their text>']` writes `<files>/fix-request-<n>.md` and logs the block to
       `gate-blocks.jsonl` (it prints `{"round": n, "path": ...}`). The log shows which gate stops the build
       most, so the build step can be improved (`/factory-weekly`).
@@ -429,11 +506,14 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
    3. Start a fix-round implementer (roles.md "implementer (fix round)", `--worktree name:<id>` plus the
       flags from `state.py role get implementer_fix --mission <repo-basename> <id>`, `{review_path}` = the fix request, `{decisions}` = their text or empty,
       `{round}` = n). End the turn.
-   On its `succeeded`: release it, `stages.build.status=done`, then step 7 (the reviewer runs again, all
-   earlier reports and fix requests listed as previous reports). After the reviewer's `APPROVED`: no PR yet
-   → step 8. PR open → `mission_ops.py push` (same PR; skip `pr-split` and `pr-create`), `stage=pr
-   stages.pr.status=active`, arm the Greptile wait again; the flow then runs every gate again: Greptile,
-   8b (precheck, ticket post, UI/UX review, owner page, risk gate). There is no round limit. An implementer
+   On its `succeeded`: release it, `stages.build.status=done`, then step 7 (when the reviewer runs again: round N+1,
+   report `review-N+1.md`, all earlier reports and fix requests listed as previous reports). After its `APPROVED` or a
+   skip: no PR yet → step 8. PR open → `mission_ops.py push` (same PR; skip `pr-split` and `pr-create`; also when
+   every gate is skipped), then Greptile: run → `stage=pr stages.pr.status=active` and arm its wait; skip → `stage=ready
+   stages.pr.status=done`. Then 8b. Each gate runs only when `gate-needed` says so (Phuc, 2026-12-22: a fix sends the
+   mission back only through the gates that it can change). No precheck → no ticket post. **Risk gate after a fix:** the
+   owner page was skipped and `stages.handoff.decision=merge` → his word stays valid, `note="ready: risk <level>
+   reviewed; merge when you like"`; any other case → the stop of step 3 again. There is no round limit. An implementer
    `failed` follows step 6's rule. The merge watcher stays armed throughout.
 9. **Close.** A `ready` mission stays on the board until its PR is merged. The merge watcher
    normally closes it; whenever the user says a mission is done or asks where missions stand,
@@ -961,7 +1041,7 @@ and do what it asks, as if the user typed it, then `orca orchestration reply --i
   5. **Close / Abort** (subject `Close mission <id>` or `Abort mission <id>`): run step **9 (Close)**
      or step **10 (Abort)** with the given reason and reply with the outcome.
 - **Inbox answers.** An ask whose subject starts with `Inbox ` comes from the factory inbox
-  page. Its body starts with the line `Inbox item: <item id>`, then names the mission, the
+  page. `station early_choices` in its body → step 3b, not the guard below. Its body starts with the line `Inbox item: <item id>`, then names the mission, the
   station and the user's decision (plus any `Discussion thread before final decision:` block —
   pass that thread context into `--user-text` when dispatching a fix round so the implementer
   follows what was agreed). **Already decided guard**, before any action: `state.py show`

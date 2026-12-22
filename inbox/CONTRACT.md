@@ -12,7 +12,7 @@ Read inbox/PLAN.md first. This file fixes the exact interfaces. Do not change th
 {
   "id": "<YYYYMMDDTHHMMSS>-<mission_id>-<station>-<4 hex>",
   "created": "<ISO 8601 with offset>", "updated": "<ISO>",
-  "station": "review" | "greptile" | "implementer_failed" | "escalation" | "validate" | "risk_gate" | "question" | "precheck",
+  "station": one of STATIONS in inbox/lib/items.mjs (the same list as scripts/state.py),
   "mission": { "repo_slug": "...", "id": "...", "ticket": "..." | null, "title": "..." },
   "question": "...", "options": ["..."], "recommendation": "..." | null, "detail_path": "<abs path>" | null,
   "route": { "kind": "outside_ask", "run_id": "run_..." }
@@ -20,9 +20,12 @@ Read inbox/PLAN.md first. This file fixes the exact interfaces. Do not change th
   "status": "open" | "sending" | "answered" | "delivery_failed" | "closed",
   "answer": { "text": "...", "at": "<ISO>" } | null,
   "delivery": { "ok": true|false, "message_id": "..." | null, "error": "..." | null, "at": "<ISO>" } | null,
-  "closed_reason": "..." | null
+  "closed_reason": "..." | null,
+  "choices": [{ "id": "A3", "topic": "...", "marked": "...", "others": ["..."], "why": "..." }]   // station early_choices only
 }
 ```
+Answer text of an `early_choices` item: one line `A3: <answer>` for each choice that differs from `marked`, then free
+words; `Keep the marked answers` when nothing differs. `scripts/flow_rules.py compare_answer` reads it.
 Writes are atomic: write `<file>.tmp-<pid>-<rand>` in the same folder, then rename.
 
 ## inbox/lib/items.mjs (ES module, Node 24 built-ins only)

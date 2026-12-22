@@ -137,6 +137,18 @@ orca terminal rename --terminal <handle> --title "<role> <id>"
 # give the user: orca terminal switch --terminal <handle>
 ```
 
+## Ask early, check early (design 2026-12-22; no model)
+
+```text
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py choices <slug> <id>                    # [HIGH] assumptions -> {"count","path"}
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py escalate <slug> <id> --station early_choices --question '<q>' --option 'Keep the marked answers' --choices <path> --detail <spec>
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py choices-answer <slug> <id>             # owner-choices.md: exit 0 same, 5 "changed: ..."
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py base-check <slug> <id>                 # exit 0 clean, 5 "conflict with <base> in <n> file(s): ..."
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py precheck-verdict <slug> <id> --from <precheck.json|autogate.json>   # exit 0 go, 6 retry, 5 stop; writes not-checked.md
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py gate-needed <slug> <id> --gate <review|ui_code|greptile|precheck|ui_review|owner_page>   # before each start: exit 0 "run all|run changed" (stores the head), 4 "skip"
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py gate-pass <slug> <id> --gate <gate>      # after each pass: remember the head it started on; exit 3 = no gate-needed before it
+```
+
 ## Watchers (background Bash, `run_in_background: true`)
 
 This Mac has no `timeout` binary: never wrap `gh` in `timeout`, the call fails silently and
