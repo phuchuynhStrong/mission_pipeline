@@ -453,6 +453,63 @@ class WaveGreptileTest(WaveCase):
         self.assertEqual((pr["passed_head"], pr["greptile"]), (self.head, "none"))
 
 
+class PartsTest(WaveCase):
+    def setUp(self):
+        super().setUp()
+        self.write(os.path.join(self.files, "cases.md"), "".join(f"### VC-0{i} case {i}\nfamily: main\n" for i in range(1, 6)))
+
+    def split(self):
+        return json.loads(self.run_ops("precheck-split", code=0))["parts"]
+
+    def part(self, k, ids, code, result="passed"):
+        p = os.path.join(self.home, f"run{k}", "precheck.json")
+        self.write(p, json.dumps({"gate": "GREEN", "cases": [{"id": i, "title": i, "result": result} for i in ids]}))
+        return self.run_ops("precheck-part", "--part", str(k), "--json", p, "--dispatch", self.worker(f"ctx_{k}"), code=code)
+
+    def test_one_device_is_one_worker_as_today(self):
+        self.start()
+        self.assertEqual(self.split(), [])
+        self.ops("wave-config", "live_devices=3")
+        self.change(lambda m: m["wave"]["gates"]["precheck"].update(at="2026-01-01T00:00:00+00:00"))  # a new start
+        self.change(lambda m: m["stages"]["precheck"].update(walk="changed"))
+        self.assertEqual(self.split(), [])  # only the changed screens: the worker picks the cases
+
+    def test_the_last_part_joins_them(self):
+        self.ops("wave-config", "live_devices=2")
+        self.start()
+        self.assertEqual([p["cases"] for p in self.split()], ["VC-01 VC-03 VC-05", "VC-02 VC-04"])
+        self.assertEqual(self.part(1, ["VC-01", "VC-03", "VC-05"], 4), "wait: part 2")
+        self.assertEqual([p["done"] for p in self.split()], [True, False])  # after a restart the first part is not lost
+        out = self.part(2, ["VC-02", "VC-04"], 0)
+        joined = json.loads(self.read(out[len("joined: "):]))
+        self.assertEqual((joined["gate"], len(joined["cases"])), ("GREEN", 5))
+        self.assertEqual(self.run_ops("precheck-verdict", "--from", out[len("joined: "):], code=0), "go: 5 passed, 0 failed, 0 not checked")
+
+    def test_a_part_that_never_comes_and_a_broken_part(self):
+        self.ops("wave-config", "live_devices=3")
+        self.start()
+        self.split()
+        self.part(1, ["VC-01", "VC-04"], 4)
+        broken = os.path.join(self.home, "broken.json")
+        self.write(broken, "{")
+        self.run_ops("precheck-part", "--part", "2", "--json", broken, "--dispatch", self.worker("ctx_b"), code=4)
+        out = self.run_ops("precheck-part", "--part", "3", "--missing", "the worker stopped", code=0)
+        rows = {c["id"]: c.get("reason", "") for c in json.loads(self.read(out[len("joined: "):]))["cases"]}
+        self.assertEqual(rows, {"VC-01": "", "VC-04": "", "VC-02": "part 2 left no readable result", "VC-05": "part 2 left no readable result",
+                                "VC-03": "the worker stopped"})
+
+    def test_a_part_of_an_earlier_precheck_is_refused(self):
+        self.ops("wave-config", "live_devices=2")
+        self.start()
+        self.split()
+        p = os.path.join(self.home, "p.json")
+        self.write(p, json.dumps({"cases": []}))
+        self.run_ops("precheck-part", "--part", "1", "--json", p, "--dispatch", self.worker("ctx_old", "2026-01-01T00:00:00+00:00"), code=7)
+        self.run_ops("precheck-part", "--part", "9", "--missing", "x", code=3)
+        self.run_ops("wave-end", "--reason", "merged")
+        self.run_ops("precheck-part", "--part", "1", "--missing", "x", code=3)
+
+
 class PrTest(WaveCase):
     def setUp(self):
         super().setUp()

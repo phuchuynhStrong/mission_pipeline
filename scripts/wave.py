@@ -332,10 +332,7 @@ def cmd_store(a, _, ops):
         verdict = verdict_of(a.gate, a.verdict)
     except ValueError as e:
         raise ops.Refused(str(e))
-    doc = None
-    if a.json:
-        with contextlib.suppress(OSError, ValueError), open(a.json, encoding="utf-8") as f:
-            doc = json.load(f)
+    doc = read_json(a.json) if a.json else None
     with locked(a, ops) as m:
         wave = wave_of(m, ops)
         if a.gate in ASKS:
@@ -486,6 +483,84 @@ def cmd_greptile(a, m, ops):
     return code
 
 
+# ---------- one precheck on several devices: the files ----------
+CASE_HEAD = re.compile(r"^### (VC-\d+)\b[ \t]*(.*)$", re.M)
+
+
+def parts_file(a, ops):
+    return os.path.join(ops.files_dir(a), "precheck-parts.json")
+
+
+def read_json(p):
+    try:
+        with open(p, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def open_precheck(m, ops):
+    """The start time of the precheck that runs now: a part of an earlier start never joins it."""
+    w = wave_of(m, ops)
+    if w.get("end") or "precheck" not in w["open"]:
+        raise ops.Refused("no precheck runs in this wave")
+    return w["gates"]["precheck"]["at"]
+
+
+def cmd_split(a, _, ops):
+    """{"parts": [{"part", "cases"}]}; an empty list = one worker for the whole precheck, as without this command."""
+    with locked(a, ops) as m:
+        at, p = open_precheck(m, ops), parts_file(a, ops)
+        saved = read_json(p)
+        if not isinstance(saved, dict) or saved.get("at") != at:
+            text = ""
+            with contextlib.suppress(OSError), open(os.path.join(ops.files_dir(a), "cases.md"), encoding="utf-8") as f:
+                text = f.read()
+            titles = {}
+            for vc, title in CASE_HEAD.findall(text):
+                titles.setdefault(vc, title.strip())
+            n = 1 if ops.stage(m, "precheck", "walk") == "changed" else read_config()["live_devices"]
+            parts = split(list(titles), n) if n > 1 else []
+            parts = parts if len(parts) > 1 else []
+            saved = {"at": at, "parts": [{"part": k, "cases": [{"id": i, "title": titles[i]} for i in ids], "done": False}
+                                         for k, ids in enumerate(parts, 1)]}
+            state.write_json(p, saved)
+        print(json.dumps({"parts": [{"part": x["part"], "cases": " ".join(c["id"] for c in x["cases"]), "done": x["done"]}
+                                    for x in saved["parts"]]}))
+
+
+def cmd_part(a, _, ops):
+    """Store the result of one part, or why it has none. The last part joins them all. Exit 0 joined, 4 wait, 7 old."""
+    if bool(a.json) == bool(a.missing):
+        raise ops.Refused("give --json <file> or --missing '<why>'")
+    if a.json and not a.dispatch:
+        raise ops.Refused("--json needs --dispatch <id> of its worker")
+    with locked(a, ops) as m:
+        at, d, saved = open_precheck(m, ops), ops.files_dir(a), read_json(parts_file(a, ops))
+        part = next((x for x in (saved or {}).get("parts") or [] if x["part"] == a.part), None)
+        if not part or saved["at"] != at:
+            raise ops.Refused(f"the precheck that runs now has no part {a.part}")
+        if a.dispatch and not belongs(m, {"at": at}, a.dispatch):
+            print(f"old: part {a.part} not stored: its worker started before this precheck")
+            return EXIT["old"]
+        doc = read_json(a.json) if a.json else None
+        good = isinstance(doc, dict) and isinstance(doc.get("cases"), list)
+        if good:
+            state.write_json(os.path.join(d, f"precheck-part-{a.part}.json"), doc)
+        if good or not part.get("good"):  # a result that is there is never replaced by "missing"
+            part.update(done=True, good=good, folder=os.path.dirname(os.path.abspath(a.json)) if good else "",
+                        why=a.missing or ("" if good else f"part {a.part} left no readable result"))
+        state.write_json(parts_file(a, ops), saved)
+        left = [str(x["part"]) for x in saved["parts"] if not x["done"]]
+        if left:
+            print(f"wait: part {', '.join(left)}")
+            return EXIT["wait"]
+        out = os.path.join(d, "precheck-joined.json")
+        state.write_json(out, join([{**x, "doc": read_json(os.path.join(d, f"precheck-part-{x['part']}.json")) if x["good"] else None}
+                                    for x in saved["parts"]]))
+        print(f"joined: {out}")
+
+
 # ---------- the PR of a wave ----------
 EARLY_BODY = "The checks of this change still run. The full description follows when they have passed.\n"
 
@@ -565,6 +640,8 @@ def add_commands(sub, ops):
     add("wave-end", cmd_end, ("--reason", need))
     add("wave-watch", cmd_watch, ("--interval", {"type": float, "default": 60}))
     add("wave-greptile", cmd_greptile, ("--interval", {"type": float, "default": 30}), ("--deadline", {"type": float, "default": 600}))
+    add("precheck-split", cmd_split)
+    add("precheck-part", cmd_part, ("--part", {**need, "type": int}), ("--json", free), ("--missing", free), ("--dispatch", free))
     add("pr-text", cmd_pr_text, ("--scope", need))
     add("pr-ready", cmd_pr_ready)
     return out
