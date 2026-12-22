@@ -105,6 +105,8 @@ class StackCase(unittest.TestCase):
         m = self.load(mid)
         m["stages"]["worktree"] = {"path": self.wt(mid), "branch": f"feature/{mid}"}
         self.change(mid, stage="build", stages=m["stages"])
+        if m.get("stack"):
+            self.ops("stack-sync", mid)  # each command writes the mark; in the factory docs-commit is the first one
 
     def prove(self, mid):
         head, m = git(self.wt(mid), "rev-parse", "HEAD"), self.load(mid)
@@ -318,6 +320,151 @@ class ReleaseTest(StackCase):
         self.child("d", "a")
         self.worktree("d")
         self.ops("stack-start", "d", code=3)
+
+
+class SyncTest(StackCase):
+    """stack-sync: new commits of awaited missions, and the way back to the base after their merges."""
+
+    def built(self, mid, *waits):
+        """A released child with one commit of its own."""
+        self.child(mid, *waits)
+        self.worktree(mid, self.ops("stack-start", mid))
+        self.commit(self.wt(mid), f"lib/{mid}.dart", f"{mid}\n")
+        self.ops("stack-sync", mid)
+        self.assertEqual(self.own(mid), [f"lib/{mid}.dart"])
+
+    def text(self, mid, path):
+        with open(os.path.join(self.wt(mid), path)) as f:
+            return f.read()
+
+    def test_a_fix_of_the_parent_comes_in_when_it_has_passed(self):
+        self.proved("a")
+        self.built("c", "a")
+        self.prove("c")
+        self.commit(self.wt("a"), "lib/a.dart", "a 1 fixed\na 2\na 3\n", "fix: a")
+        self.change("a", stage="build")
+        head = git(self.wt("c"), "rev-parse", "HEAD")
+        self.ops("stack-sync", "c")  # not proved: nothing moves
+        self.assertEqual(git(self.wt("c"), "rev-parse", "HEAD"), head)
+        new = self.prove("a")
+        self.ops("stack-sync", "c")
+        self.assertIn("fixed", self.text("c", "lib/a.dart"))
+        self.assertEqual(self.own("c"), ["lib/c.dart"])
+        self.assertEqual(self.load("c")["stack"]["on"], {"a": new})
+        self.assertEqual(self.needed("c"), ["review"])
+
+    def test_after_a_squash_merge_and_a_deleted_branch(self):
+        self.proved("a")
+        self.built("c", "a")
+        self.commit(self.wt("c"), "lib/a.dart", "a 1\na 2 changed by c\na 3\n", "feat: c uses a")
+        self.prove("c")
+        self.merge("a", squash=True)
+        git(self.repo, "worktree", "remove", "--force", self.wt("a"))
+        git(self.repo, "branch", "-D", "feature/a")
+        git(self.repo, "push", "-q", "origin", "--delete", "feature/a")
+        self.assertIn("origin/main", self.ops("stack-sync", "c"))
+        self.assertNotIn("stack", self.load("c"))
+        self.assertEqual(self.ref("stack/c"), "")
+        self.assertEqual(quality_gates.base_ref(self.wt("c"), "main"), "origin/main")
+        self.assertEqual(git(self.wt("c"), "diff", "--numstat", "origin/main...HEAD").split("\n"), ["1\t1\tlib/a.dart", "1\t0\tlib/c.dart"])
+        self.assertEqual(self.ops("base-check", "c"), "clean")
+        self.assertEqual(self.needed("c"), ["review"])  # also now that the stack is gone
+        self.assertEqual(self.ops("stack-sync", "c"), "no stack")
+
+    def test_two_awaited_missions_that_merge_one_after_the_other(self):
+        self.proved("a")
+        self.proved("b")
+        self.built("c", "a", "b")
+        self.merge("a")
+        self.ops("stack-sync", "c")
+        self.assertEqual(self.own("c"), ["lib/c.dart"])
+        self.assertIn("stack", self.load("c"))
+        self.merge("b", squash=True)
+        self.ops("stack-sync", "c")
+        self.assertNotIn("stack", self.load("c"))
+        self.assertEqual(self.own("c"), ["lib/c.dart"])
+
+    def test_a_chain_of_three(self):
+        self.proved("a")
+        self.proved("b", "a")
+        self.assertEqual(self.own("b"), ["lib/b.dart"])
+        self.built("c", "b")
+        self.merge("a", squash=True)
+        self.ops("stack-sync", "b")
+        self.assertEqual(self.own("b"), ["lib/b.dart"])
+        b = self.load("b")
+        b["stages"]["review"]["passed_head"] = git(self.wt("b"), "rev-parse", "HEAD")  # only the review ran again
+        self.change("b", stages=b["stages"])
+        self.ops("stack-sync", "c")
+        self.assertEqual(self.load("c")["stack"]["on"]["b"], git(self.wt("b"), "rev-parse", "HEAD"))
+        self.assertEqual(self.own("c"), ["lib/c.dart"])
+        self.merge("b", squash=True)
+        self.ops("stack-sync", "c")
+        self.assertNotIn("stack", self.load("c"))
+        self.assertEqual(self.own("c"), ["lib/c.dart"])
+
+    def test_a_conflict_in_the_child_changes_nothing_and_a_plain_merge_solves_it(self):
+        self.proved("a")
+        self.built("c", "a")
+        self.commit(self.wt("c"), "lib/a.dart", "a 1\na 2 of c\na 3\n")
+        self.commit(self.wt("a"), "lib/a.dart", "a 1\na 2 of a\na 3\n")
+        self.prove("a")
+        self.merge("a", squash=True)
+        head = git(self.wt("c"), "rev-parse", "HEAD")
+        self.assertEqual(self.ops("stack-sync", "c", code=5), "conflict with stack/c in 1 file(s): lib/a.dart")
+        self.assertEqual((git(self.wt("c"), "rev-parse", "HEAD"), git(self.wt("c"), "status", "--porcelain")), (head, ""))
+        self.assertEqual(self.own("c"), ["lib/a.dart", "lib/c.dart"])
+        self.commit(self.repo, "lib/later.dart", "x\n")  # the base moves while the builder works
+        git(self.repo, "pull", "-q", "--no-rebase", "--no-edit", "origin", "main")
+        git(self.repo, "push", "-q", "origin", "main")
+        self.assertNotEqual(git(self.wt("c"), "merge", "-q", "stack/c", check=False).returncode, 0)
+        self.commit(self.wt("c"), "lib/a.dart", "a 1\na 2 of both\na 3\n", "merge stack/c")
+        self.ops("stack-sync", "c")
+        self.assertNotIn("stack", self.load("c"))
+        self.assertEqual(self.own("c"), ["lib/a.dart", "lib/c.dart"])
+
+    def test_awaited_missions_that_conflict_later(self):
+        self.proved("a")
+        self.proved("b")
+        self.built("c", "a", "b")
+        self.commit(self.wt("b"), "lib/a.dart", "of b\n")
+        self.prove("b")
+        self.commit(self.wt("a"), "lib/a2.dart", "new\n")
+        self.prove("a")
+        self.assertIn("b", self.ops("stack-sync", "c", code=6))
+        self.assertTrue(os.path.exists(os.path.join(self.wt("c"), "lib/a2.dart")))  # the other one came in
+        self.assertEqual(self.own("c"), ["lib/c.dart"])
+
+    def test_refusals(self):
+        self.proved("a")
+        self.built("c", "a")
+        self.change("c", dispatches=["ctx_1", "ctx_2"], settled=["ctx_1"])
+        self.assertIn("ctx_2", self.ops("stack-sync", "c", code=4))
+        self.change("c", settled=["ctx_1", "ctx_2"])
+        self.write(os.path.join(self.wt("c"), "left.txt"), "x")
+        self.ops("stack-sync", "c", code=3)
+        os.remove(os.path.join(self.wt("c"), "left.txt"))
+        git(self.wt("c"), "checkout", "-q", "--detach")
+        self.ops("stack-sync", "c", code=3)
+        git(self.wt("c"), "checkout", "-q", "feature/c")
+        self.change("a", merged=True, merge_sha=git(self.wt("a"), "rev-parse", "HEAD"))
+        self.ops("stack-sync", "c", code=3)  # not in the base: the bridge would throw its work away
+        self.assertEqual(self.own("c"), ["lib/c.dart"])
+        for change, word in (({"merged": False, "stage": "aborted"}, "aborted"), ({"stage": "ready", "pr_closed": True}, "pr-closed")):
+            self.change("a", **change)
+            self.assertEqual(self.ops("stack-sync", "c", code=7), f"closed: a {word}")
+
+    def test_a_lost_branch_comes_back_and_stacked_lists_the_children(self):
+        self.proved("a")
+        self.built("c", "a")
+        self.child("d", "a")
+        self.write(os.path.join(self.root, "epics", "app", "e1.json"), json.dumps(
+            {"id": "e1", "repo_slug": "app", "status": "building", "children": ["a", "c", "d"], "events": []}))
+        self.assertEqual(self.run_script("state.py", "epic", "stacked", "app", "e1").stdout, "c\n")
+        head = self.ref("stack/c")
+        git(self.repo, "branch", "-D", "stack/c")
+        self.ops("base-check", "c")
+        self.assertEqual(self.ref("stack/c"), head)
 
 
 if __name__ == "__main__":

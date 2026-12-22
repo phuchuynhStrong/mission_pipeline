@@ -2608,6 +2608,11 @@ def cmd_epic(a):
                 continue
             if all(wait_is_met(m, kid_of(a.slug, w)) for w in m.get("waits_for") or []):
                 print(c)
+    elif act == "stacked":
+        for c in load_epic(a.slug, a.eid)["children"]:
+            m = kid_of(a.slug, c)
+            if m and m.get("stack") and m.get("stage") not in TERMINAL:
+                print(c)
     elif act == "blocked":
         epic = load_epic(a.slug, a.eid)
         for c in epic["children"]:
@@ -2750,7 +2755,7 @@ def main():
     en.add_argument("--ticket"); en.add_argument("--title"); en.add_argument("--repo"); en.add_argument("--base-branch")
     en.add_argument("--children"); en.add_argument("--kept-tickets"); en.add_argument("--joined"); en.add_argument("--autopilot", action="store_true")
     es_ = eps.add_parser("set"); es_.add_argument("slug"); es_.add_argument("eid"); es_.add_argument("pairs", nargs="+")
-    for name in ("show", "path", "status", "ready", "blocked", "regroup"):
+    for name in ("show", "path", "status", "ready", "stacked", "blocked", "regroup"):
         x = eps.add_parser(name); x.add_argument("slug"); x.add_argument("eid")
     eps.add_parser("list").add_argument("--all", action="store_true")
     ec = eps.add_parser("apply-chunks"); ec.add_argument("slug"); ec.add_argument("eid"); ec.add_argument("chunks", nargs="?")

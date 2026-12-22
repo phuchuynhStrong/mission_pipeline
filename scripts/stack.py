@@ -16,7 +16,8 @@ import flow_rules  # noqa: E402
 import quality_gates  # noqa: E402
 import state  # noqa: E402
 
-REFUSED, WAIT, CONFLICT = 3, 4, 5
+REFUSED, WAIT, CONFLICT, AWAITED_CONFLICT, CLOSED = 3, 4, 5, 6, 7
+IN_PROGRESS = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
 
 
 class Stop(Exception):
@@ -157,6 +158,54 @@ def live_workers(m):
     return [d for d in m.get("dispatches") or [] if d not in settled]
 
 
+def closed_waits(slug, m):
+    """["<id> <why>"] for each awaited mission that can never merge."""
+    out = []
+    for w in m.get("waits_for") or []:
+        k = state.kid_of(slug, w)
+        if k is None:
+            out.append(f"{w} missing")
+        elif not state.is_merged(k) and k.get("stage") in state.TERMINAL:
+            out.append(f"{w} {k['stage']}")
+        elif not state.is_merged(k) and k.get("pr_closed") is True:
+            out.append(f"{w} pr-closed")
+    return out
+
+
+def idle_worktree(m):
+    """The worktree, when a script may commit in it: no worker, nothing uncommitted, the right branch."""
+    live = live_workers(m)
+    if live:
+        raise Stop(WAIT, f"a worker runs: {', '.join(live)}")
+    wt, branch = worktree_of(m), part(m, "worktree", "branch")
+    if not wt or not branch:
+        raise Stop(REFUSED, "the mission has no worktree or branch")
+    cur = git(wt, "symbolic-ref", "-q", "--short", "HEAD", check=False).stdout.strip()
+    if cur != branch:
+        raise Stop(REFUSED, f"current branch is {cur or '(detached)'}, not {branch}")
+    for name in IN_PROGRESS:
+        if os.path.exists(git(wt, "rev-parse", "--path-format=absolute", "--git-path", name).stdout.strip()):
+            raise Stop(REFUSED, f"{name} exists: merge, cherry-pick, revert or rebase in progress")
+    dirty = git(wt, "status", "--porcelain").stdout.splitlines()
+    if dirty:
+        raise Stop(REFUSED, f"{len(dirty)} uncommitted file(s) in the worktree: {dirty[0][3:]}")
+    return wt
+
+
+def merge_into_child(wt, ref):
+    """Merge the stack into the branch of the child. A conflict is found before the worktree is touched."""
+    if holds(wt, "HEAD", ref):
+        return
+    try:
+        merge_tree(wt, "HEAD", ref)
+    except Conflict as e:
+        raise Stop(CONFLICT, f"conflict with {ref} in {e}")
+    r = git(wt, "merge", "--no-ff", "--no-edit", ref, check=False)
+    if r.returncode != 0:
+        git(wt, "merge", "--abort", check=False)
+        raise Stop(REFUSED, f"git merge: {(r.stderr + r.stdout).strip()}")
+
+
 # ---------- commands ----------
 def start(slug, mid, m):
     """Before the worktree: make stack/<id>. Prints the ref that the worktree starts from."""
@@ -177,7 +226,55 @@ def start(slug, mid, m):
     return 0, ref
 
 
-COMMANDS = {"stack-start": start}
+def sync(slug, mid, m):
+    """Bring in what is new: a passed commit of an awaited mission, or the base after all of them are merged."""
+    st = m.get("stack") or {}
+    if not st.get("ref"):
+        return 0, "no stack"
+    closed = closed_waits(slug, m)
+    if closed:
+        return CLOSED, f"closed: {', '.join(closed)}"
+    wt, ref, late = idle_worktree(m), st["ref"], []
+    head = sha_of(wt, f"refs/heads/{ref}")
+    if not head:
+        raise Stop(REFUSED, f"{ref} is lost")
+    kids = {w: state.kid_of(slug, w) for w in m.get("waits_for") or []}
+    merged = {w: k for w, k in kids.items() if state.is_merged(k)}
+    new, on, base = head, dict(st.get("on") or {}), st.get("base") or ""
+    if len(merged) < len(kids):
+        for w, k in kids.items():
+            passed = "" if w in merged else proved(k)
+            if not passed or holds(wt, new, passed):
+                continue
+            try:
+                new, on[w] = join(wt, new, passed, f"Merge {part(k, 'worktree', 'branch') or w}"), passed
+            except Conflict as e:
+                late.append(f"{w} in {e}")
+    elif not base:
+        # The bridge: the files of the base, on top of the stack. After a squash merge both sides added the lines of the
+        # awaited mission; with the old stack as the merge base only the work of the child is left to merge.
+        base = fetch_base(m, merged)
+        new = commit_tree(wt, f"{base}^{{tree}}", (head, base), f"Merge origin/{m['base_branch']} into {ref}")
+    if new != head:
+        git(wt, "branch", "-f", "--no-track", ref, new)
+        store(slug, mid, lambda x: x["stack"].update(on=on, head=new, base=base), f"{ref} moved to {new[:10]}")
+    merge_into_child(wt, ref)
+    if base:
+        leave(slug, mid, wt, ref, new)
+        return 0, f"all awaited missions are merged: built on origin/{m['base_branch']} now"
+    if late:
+        return AWAITED_CONFLICT, f"the awaited missions conflict with each other: {'; '.join(late)}"
+    return 0, f"built on {ref} at {new[:10]}"
+
+
+def leave(slug, mid, wt, ref, head):
+    """The state goes last: after a crash before it, the same command does the rest."""
+    quality_gates.write_stack_mark(wt, "", quality_gates.stack_mark(wt)[1] + [head])
+    git(wt, "branch", "-D", ref)
+    store(slug, mid, lambda x: x.pop("stack", None), f"{ref} is gone")
+
+
+COMMANDS = {"stack-start": start, "stack-sync": sync}
 
 
 def run(name, slug, mid, m, *args):
