@@ -12,6 +12,9 @@
   mission_ops.py fetch-base <slug> <id>              # git fetch origin <base_branch> in <repo>; prints origin/<base>
   mission_ops.py pr-split <slug> <id> --scope S      # pr-body.md -> pr-title.txt + pr-body-rest.md
   mission_ops.py pr-create <slug> <id>               # gh pr create from those files -> {"number":N,"url":...}
+  mission_ops.py pr-create <slug> <id> --draft --scope S  # a wave: before the PR text exists; a normal PR with wave-config draft_pr=off
+  mission_ops.py wave-start|wave-store|wave-result|wave-fix|... <slug> <id>, pr-text, pr-ready, precheck-split, precheck-part
+                                                     # one wave of checks: scripts/wave.py, references/wave.md
   mission_ops.py pr-comments <slug> <id>             # read only: PR reviews + comments -> <files>/pr-comments.json
   mission_ops.py comment-check <slug> <id> [--name F] # <files>/<F> (default ticket-comment.md): `pass`, or exit 1 with `banned <line>: <word>`
   mission_ops.py gate-block <slug> <id> --gate G --line L [--report P] [--user-text T]  # log the block, write fix-request-<n>.md
@@ -275,10 +278,13 @@ def cmd_pr_create(a, m):
     d, branch, repo = files_dir(a), stage(m, "worktree", "branch"), m.get("owner_repo") or ""
     if not branch or not repo or not m.get("base_branch"):
         raise Refused("mission has no worktree branch, owner_repo or base_branch")
+    draft = []
+    if a.draft:  # a wave of checks: the PR opens before the reviewer has written its text
+        draft = wave.open_early(a, m, sys.modules[__name__])
     with open(os.path.join(d, "pr-title.txt")) as f:
         title = f.read().strip("\n")
     r = subprocess.run(["gh", "pr", "create", "--repo", repo, "--base", m["base_branch"], "--head", branch,
-                        "--title", title, "--body-file", os.path.join(d, "pr-body-rest.md")],
+                        "--title", title, "--body-file", os.path.join(d, "pr-body-rest.md"), *draft],
                        capture_output=True, text=True)
     if r.returncode == 0:
         url = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
@@ -1120,6 +1126,8 @@ def main():
         cmds[name] = (fn, s)
     for name in ("docs-commit", "prep-commit", "pr-split"):
         cmds[name][1].add_argument("--scope", required=True)
+    cmds["pr-create"][1].add_argument("--draft", action="store_true")
+    cmds["pr-create"][1].add_argument("--scope", default="")
     cmds["move-doc"][1].add_argument("--to", required=True)
     cmds["checkpoint"][1].add_argument("--stage", default="")
     cmds["checkpoint"][1].add_argument("--message", default="")

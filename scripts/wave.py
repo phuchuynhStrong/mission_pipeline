@@ -486,6 +486,61 @@ def cmd_greptile(a, m, ops):
     return code
 
 
+# ---------- the PR of a wave ----------
+EARLY_BODY = "The checks of this change still run. The full description follows when they have passed.\n"
+
+
+def open_early(a, m, ops):
+    """Before pr-create --draft: a title and a short body when the reviewer has not written them. Returns the gh flags."""
+    if not a.scope:
+        raise ops.Refused("--draft needs --scope")
+    d, draft = ops.files_dir(a), read_config()["draft_pr"]
+    if not os.path.exists(os.path.join(d, "pr-title.txt")):
+        kind = "fix" if m.get("kind") == "bug" else "feat"
+        state.write_text(os.path.join(d, "pr-title.txt"), ops.message(m, kind, a.scope, m.get("title") or "") + "\n")
+        state.write_text(os.path.join(d, "pr-body-rest.md"), EARLY_BODY)
+    with locked(a, ops) as fresh:  # stored before the PR exists: Greptile's silence is judged by it
+        fresh.setdefault("stages", {}).setdefault("pr", {})["draft"] = draft
+        state.save(a.slug, a.id, fresh)
+    return ["--draft"] if draft else []
+
+
+def gh(ops, *args):
+    r = ops.subprocess.run(["gh", *args], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise ops.Failed(r.returncode, (r.stderr + r.stdout).strip())
+    return r.stdout.strip()
+
+
+def cmd_pr_text(a, m, ops):
+    """The reviewer's pr-body.md on the PR that is open already: title and body, nothing else."""
+    n, repo, d = ops.pr_number(m), m.get("owner_repo") or "", ops.files_dir(a)
+    if not ops.OWNER_REPO.fullmatch(repo) or ".." in repo or not n.isdigit():
+        raise ops.Refused(f"bad owner_repo {repo!r} or PR number {n!r}")
+    _, title = ask(ops, ops.cmd_pr_split, a, m, scope=a.scope)
+    # not `gh pr edit`: it also reads the projects of the PR, and fails without that right
+    gh(ops, "api", "-X", "PATCH", f"repos/{repo}/pulls/{n}", "-f", f"title={title}", "-F", f"body=@{os.path.join(d, 'pr-body-rest.md')}", "--silent")
+    print(title)
+
+
+def cmd_pr_ready(a, _, ops):
+    """Only after the wave has passed on the newest commit. `greptile` = it was silent on the draft: ask it once more."""
+    with locked(a, ops) as m:
+        wave, head = wave_of(m, ops), head_of(m, ops)
+        word, gates = outcome({**wave, "end": "" if wave.get("end") == "pass" else wave.get("end")}, head)
+        if word != "pass":
+            raise ops.Refused(f"the wave has not passed on the newest commit ({word} {', '.join(gates)})".replace(" )", ")"))
+        pr, n = m["stages"]["pr"], ops.pr_number(m)
+        ask_again = False
+        if pr.get("draft"):
+            gh(ops, "pr", "ready", n, "--repo", m.get("owner_repo") or "")
+            pr["draft"] = False
+            ask_again = (wave["results"].get("greptile") or {}).get("verdict") in ("none", "unknown")
+        wave["end"] = "pass"
+        state.save(a.slug, a.id, m)
+        print("greptile: the PR is ready; Greptile wrote nothing on the draft: run wave-start" if ask_again else "ready")
+
+
 def add_commands(sub, ops):
     """The parsers of this file; returns {name: function(a, m)} for the missions, and the config command apart."""
     sub.add_parser("wave-config").add_argument("pairs", nargs="*", metavar="name=value")
@@ -510,4 +565,6 @@ def add_commands(sub, ops):
     add("wave-end", cmd_end, ("--reason", need))
     add("wave-watch", cmd_watch, ("--interval", {"type": float, "default": 60}))
     add("wave-greptile", cmd_greptile, ("--interval", {"type": float, "default": 30}), ("--deadline", {"type": float, "default": 600}))
+    add("pr-text", cmd_pr_text, ("--scope", need))
+    add("pr-ready", cmd_pr_ready)
     return out

@@ -453,6 +453,75 @@ class WaveGreptileTest(WaveCase):
         self.assertEqual((pr["passed_head"], pr["greptile"]), (self.head, "none"))
 
 
+class PrTest(WaveCase):
+    def setUp(self):
+        super().setUp()
+        self.log = os.path.join(self.home, "gh.log")
+        self.fake_gh(f"""for a in "$@"; do printf '%s\\n' "$a"; done >> '{self.log}'; echo --- >> '{self.log}'
+[ "$2" = create ] && echo https://github.com/o/r/pull/9
+exit 0
+""")
+
+    def calls(self):
+        return [c.strip("\n").split("\n") for c in self.read(self.log).split("---\n") if c.strip()]
+
+    def test_a_draft_opens_before_the_text_exists(self):
+        out = json.loads(self.run_ops("pr-create", "--draft", "--scope", "core", code=0))
+        self.assertEqual(out["number"], 9)
+        self.assertEqual(self.calls()[0][-1], "--draft")
+        self.assertIn("#WBS-1 feat(core): Add thing", self.calls()[0])
+        self.assertEqual(self.run_ops("comment-check", "--name", "pr-body-rest.md", code=0), "pass")  # no word of this workflow
+        self.assertTrue(self.state()["stages"]["pr"]["draft"])
+
+    def test_one_value_makes_it_a_normal_pr(self):
+        self.ops("wave-config", "draft_pr=off")
+        self.run_ops("pr-create", "--draft", "--scope", "core", code=0)
+        self.assertNotIn("--draft", self.calls()[0])
+        self.assertFalse(self.state()["stages"]["pr"]["draft"])
+
+    def test_the_text_of_the_reviewer_goes_on_the_open_pr(self):
+        self.write(os.path.join(self.files, "pr-body.md"), "#WBS-1 fix(core): short\n\nSummary\n")
+        self.assertEqual(self.run_ops("pr-text", "--scope", "core", code=0), "#WBS-1 fix(core): short")
+        body = os.path.join(self.files, "pr-body-rest.md")
+        self.assertEqual(self.calls(), [["api", "-X", "PATCH", "repos/o/r/pulls/7", "-f", "title=#WBS-1 fix(core): short",
+                                         "-F", f"body=@{body}", "--silent"]])
+        self.assertEqual(self.read(body), "\nSummary\n")
+
+    def test_ready_only_after_a_pass_on_the_newest_commit(self):
+        self.change(lambda m: m["stages"]["pr"].update(draft=True))
+        self.start()
+        self.run_ops("pr-ready", code=3)
+        self.all_pass()
+        self.commit("app/lib/screens/a.dart", "two\n")
+        self.run_ops("pr-ready", code=3)
+        self.assertFalse(os.path.exists(self.log))
+        self.start()
+        self.all_pass()
+        self.assertEqual(self.run_ops("pr-ready", code=0), "ready")
+        self.assertEqual(self.calls(), [["pr", "ready", "7", "--repo", "o/r"]])
+        self.assertEqual(self.run_ops("pr-ready", code=0), "ready")  # after a restart: no second call
+        self.assertEqual((len(self.calls()), self.state()["stages"]["pr"]["draft"]), (1, False))
+
+    def test_a_silent_greptile_is_asked_again_on_the_ready_pr_and_nothing_else_runs(self):
+        self.change(lambda m: m["stages"]["pr"].update(draft=True))
+        self.start()
+        self.all_pass(but=("greptile",))
+        self.store("greptile", "none", code=0)
+        self.assertTrue(self.run_ops("pr-ready", code=0).startswith("greptile"))
+        self.assertEqual(self.start()["open"], ["greptile"])
+        self.store("greptile", "none", code=0)
+        self.assertEqual(self.run_ops("pr-ready", code=0), "ready")
+        self.assertEqual(self.state()["stages"]["pr"]["greptile"], "none")
+
+    def test_a_ready_that_fails_can_run_again(self):
+        self.change(lambda m: m["stages"]["pr"].update(draft=True))
+        self.start()
+        self.all_pass()
+        self.fake_gh("echo no network >&2; exit 1\n")
+        self.run_ops("pr-ready", code=1)
+        self.assertEqual((self.state()["stages"]["pr"]["draft"], self.state()["wave"]["end"]), (True, ""))
+
+
 class WaveConfigTest(WaveCase):
     def test_defaults_set_and_bad_values(self):
         run = lambda *a: self.ops("wave-config", *a)
