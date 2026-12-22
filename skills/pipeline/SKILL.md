@@ -559,6 +559,8 @@ default does not touch a running mission. A mission without `flow` has all switc
       blocks Finish: tell the user the error. Validate, risk and revert fields stay empty; Phuc fills
       them on the Health screen of the factory inbox.
    6. `state.py done <repo-basename> <id> --reason "<reason>"`. `done` hides the row.
+   7. Only when step 5 wrote or printed a line: `mission_ops.py later-fixes` in background Bash. It counts for all merged missions the
+      later fixes on their lines (Health page). Do not wait for it. Its end needs no action; a non-zero exit → a notice with the error.
 10. **Abort** (only when the user says stop). Release every worker of the mission: for each
    id in its `dispatches`, `worker-show --dispatch <id>`, then `worker-release`, or
    `worker-stop` then `worker-abandon` when stop fails (active workers too), stop its
