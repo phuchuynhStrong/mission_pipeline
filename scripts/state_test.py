@@ -139,6 +139,102 @@ class NewListTest(StateCase):
         self.assertEqual((m["dispatches"], m["settled"]), (["123"], ["456"]))
 
 
+class FlowTest(StateCase):
+    OFF = {"live_cases": False, "wave": False, "stack": False}
+
+    def setUp(self):
+        super().setUp()
+        self.flow = os.path.join(self.root, "flow.json")
+
+    def defaults(self):
+        r = self.state("flow", "list")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def new(self, mid, *args):
+        return self.state("new", "repo", mid, "--run-id", "run_a", *args)
+
+    def mission_path(self, mid):
+        return os.path.join(self.root, "repo", f"{mid}.json")
+
+    def mission_flow(self, mid):
+        return json.loads(self.read(self.mission_path(mid)))["flow"]
+
+    def flow_on(self, mission, name):
+        """flow_on() as the other scripts call it: imported, not through the CLI."""
+        code = ("import json, sys; sys.path.insert(0, sys.argv[1]); import state; "
+                "print(state.flow_on(json.loads(sys.argv[2]), sys.argv[3]))")
+        r = subprocess.run([sys.executable, "-I", "-c", code, os.path.dirname(STATE), json.dumps(mission), name],
+                           env={**os.environ, "HOME": self.home}, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip() == "True"
+
+    def assertRefused(self, r):
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertEqual(len(r.stderr.strip().splitlines()), 1, r.stderr)
+
+    def test_no_file_is_all_off(self):
+        self.assertEqual(self.defaults(), self.OFF)
+        self.assertFalse(os.path.exists(self.flow))
+
+    def test_broken_file_is_all_off(self):
+        os.makedirs(self.root, exist_ok=True)
+        for raw in (b"{not json", b"[]", b"null", b'"wave"', bytes([255, 254])):
+            with self.subTest(raw=raw):
+                with open(self.flow, "wb") as f:
+                    f.write(raw)
+                self.assertEqual(self.defaults(), self.OFF)
+
+    def test_only_true_counts_and_unknown_names_are_dropped(self):
+        self.write(self.flow, json.dumps({"live_cases": "on", "wave": 1, "stack": True, "other": True}))
+        self.assertEqual(self.defaults(), {**self.OFF, "stack": True})
+
+    def test_set_on_then_off_keeps_the_others(self):
+        self.assertEqual(self.state("flow", "set", "wave", "on").returncode, 0)
+        self.assertEqual(self.state("flow", "set", "stack", "on").returncode, 0)
+        self.assertEqual(self.defaults(), {"live_cases": False, "wave": True, "stack": True})
+        self.assertEqual(self.state("flow", "set", "wave", "off").returncode, 0)
+        self.assertEqual(json.loads(self.read(self.flow)), {**self.OFF, "stack": True})
+
+    def test_set_bad_name_or_value_writes_nothing(self):
+        for args in (("nope", "on"), ("wave", "true"), ("wave", "")):
+            with self.subTest(args=args):
+                self.assertRefused(self.state("flow", "set", *args))
+                self.assertFalse(os.path.exists(self.flow))
+
+    def test_new_with_all_off(self):
+        self.assertEqual(self.new("m1").returncode, 0)
+        self.assertEqual(self.mission_flow("m1"), self.OFF)
+
+    def test_mission_keeps_its_values_after_flow_set(self):
+        self.state("flow", "set", "wave", "on")
+        self.new("m1")
+        self.state("flow", "set", "wave", "off")
+        self.state("flow", "set", "stack", "on")
+        self.assertEqual(self.mission_flow("m1"), {**self.OFF, "wave": True})
+
+    def test_new_flow_option_wins_over_the_default(self):
+        self.state("flow", "set", "wave", "on")
+        r = self.new("m1", "--flow", "wave=off", "--flow", "live_cases=on")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.mission_flow("m1"), {**self.OFF, "live_cases": True})
+        self.assertEqual(self.defaults(), {**self.OFF, "wave": True})
+
+    def test_new_bad_flow_option_writes_no_mission(self):
+        for pair in ("nope=on", "wave=yes", "wave", "=on", "wave=on=off"):
+            with self.subTest(pair=pair):
+                self.assertRefused(self.new("m1", "--flow", pair))
+                self.assertFalse(os.path.exists(self.mission_path("m1")))
+
+    def test_flow_on_reads_the_missions_own_copy(self):
+        self.state("flow", "set", "wave", "on")
+        self.assertTrue(self.flow_on({"flow": {"wave": True}}, "wave"))
+        self.assertFalse(self.flow_on({"flow": {"wave": False}}, "wave"))
+        for old in ({}, {"flow": None}, {"flow": {}}, {"flow": {"wave": "on"}}):
+            with self.subTest(old=old):
+                self.assertFalse(self.flow_on(old, "wave"))
+
+
 class OwnerTest(StateCase):
     def test_owner_live_then_settled(self):
         self.mission("repo", "m1", dispatches=["ctx_a"], settled=[])

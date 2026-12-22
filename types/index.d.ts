@@ -12,6 +12,9 @@ export type MissionAttention = { terminal: string; reason: string }
 
 export type DroppedTicket = { ticket: string; at: string; reason: string }
 
+/** Flow switches (design 2026-12-23), copied from `flow.json` and `--flow` when the mission starts. */
+export type MissionFlow = { live_cases: boolean; wave: boolean; stack: boolean }
+
 export type Mission = {
   id: string
   ticket: string
@@ -29,6 +32,8 @@ export type Mission = {
   epic?: string
   waits_for?: string[]
   merged?: boolean
+  /** Absent on missions from before the switches: every switch is off. */
+  flow?: MissionFlow
 }
 
 /** One epic record from `epics/<repo>/<id>.json`. `status`: chunking | planning | ordering | building | done | aborted. */
