@@ -117,6 +117,7 @@ default does not touch a running mission. A mission without `flow` has all switc
 - The user asks for a part on one mission → `--flow <name>=on` at `state.py new` (`=off` for without; repeat it for more names).
 - The user asks to change the default for new missions → `state.py flow set <name> on|off`. Never change it on your own.
   `state.py flow list` prints the defaults. Exit 3 = a bad name or value, nothing was written: tell the user.
+- `flow.wave` → `references/wave.md`, from the moment the build is done: all checks at once, then one card or one fix round (steps 7, 8 and 8b).
 
 ## Loop
 

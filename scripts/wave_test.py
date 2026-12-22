@@ -77,7 +77,7 @@ class LateTest(unittest.TestCase):
 class BelongsTest(unittest.TestCase):
     def test_only_a_worker_that_started_in_this_wave(self):
         m = {"events": [lane("old", "2026-01-01T09:59:59+00:00"), lane("new", "2026-01-01T12:00:01+02:00"), {"text": "x"}]}
-        self.assertEqual([wave.belongs(m, a_wave(), d) for d in ("old", "new", "unknown", "")], [False, True, False, False])
+        self.assertEqual([wave.belongs(m, T0, d) for d in ("old", "new", "unknown", "")], [False, True, False, False])
 
     def test_a_gate_with_no_open_lane_must_be_started(self):
         w = a_wave(["review", "ui_code", "precheck", "greptile", "ui_review"])
@@ -105,6 +105,15 @@ class SplitJoinTest(unittest.TestCase):
         parts = wave.split(self.IDS, 2)
         self.assertEqual(parts, [["VC-01", "VC-03", "VC-05"], ["VC-02", "VC-04"]])
         self.assertEqual((wave.split(self.IDS, 1), len(wave.split(self.IDS, 9)), wave.split([], 3)), ([self.IDS], 5, []))
+
+    def test_a_lost_first_part_says_that_the_unit_tests_did_not_run(self):
+        parts = [{**self.part(["VC-01"], None, "it stopped"), "part": 1}, {**self.part(["VC-02"], {"gate": "GREEN", "cases": [self.row("VC-02")]}), "part": 2}]
+        doc = wave.join(parts)
+        self.assertEqual((doc["gate"], doc["notVerified"]), ("BLOCKED", ["The unit tests, and defects that no case covers — it stopped"]))
+
+    def test_red_and_a_failed_unit_test_count_without_a_case_list(self):
+        doc = wave.join([self.part(["VC-01"], {"gate": "RED", "unit": [{"head": "failed"}]}), self.part(["VC-02"], {"cases": [self.row("VC-02")]})])
+        self.assertEqual((doc["gate"], wave.flow_rules.precheck_verdict(doc)["next"]), ("RED", "stop"))
 
     def part(self, ids, doc=None, why=""):
         return {"cases": [{"id": i, "title": f"case {i}"} for i in ids], "doc": doc, "why": why, "folder": "/run"}
@@ -154,7 +163,7 @@ class WaveCase(OpsCase):
 
     def setUp(self):
         super().setUp()
-        self.mission()
+        self.mission(ticket="ABC-1")
         os.makedirs(self.files, exist_ok=True)
         git("-C", self.wt, "checkout", "-q", "-b", "feature/m1-x")
         self.commit("app/lib/screens/a.dart", "one\n")
@@ -275,9 +284,9 @@ class WaveStoreTest(WaveCase):
         self.run_ops("wave-end", "--reason", "user_review")
         self.commit("app/lib/screens/a.dart", "two\n")
         self.start()
-        r = self.run_ops("wave-store", "--gate", "review", "--verdict", "APPROVED", "--dispatch", old, code=7)
-        self.assertTrue(r.startswith("old: "), r)
-        self.run_ops("wave-store", "--gate", "greptile", "--verdict", "none", "--head", old_head, code=7)
+        r = self.run_ops("wave-store", "--gate", "review", "--verdict", "APPROVED", "--dispatch", old, code=10)
+        self.assertTrue(r.startswith("not stored: "), r)
+        self.run_ops("wave-store", "--gate", "greptile", "--verdict", "none", "--head", old_head, code=10)
         self.assertEqual(self.state()["wave"]["results"], {})
         self.run_ops("wave-store", "--gate", "review", "--verdict", "APPROVED", "--dispatch", self.worker("ctx_new"), code=4)
 
@@ -291,7 +300,7 @@ class WaveStoreTest(WaveCase):
     def test_the_first_verdict_of_a_gate_stays(self):
         self.start()
         self.store("review", "FIX:")
-        self.assertIn("has a verdict", self.store("review", "APPROVED", code=7))
+        self.assertIn("has a verdict", self.store("review", "APPROVED", code=10))
         self.assertEqual(self.state()["wave"]["results"]["review"]["verdict"], "fix")
 
     def test_two_verdicts_at_the_same_time_are_both_kept(self):
@@ -313,6 +322,14 @@ class WaveStoreTest(WaveCase):
         for g, w in (("ui_code", "APPROVED"), ("greptile", "none"), ("precheck", "go"), ("ui_review", "APPROVED")):
             self.store(g, w)
         self.assertTrue(self.store("review", "failed", code=5).startswith("card: review | "))
+
+    def test_a_replaced_worker_has_no_word_any_more(self):
+        self.start()
+        self.change(lambda m: (m["wave"].update(at="2026-01-01T00:00:00+00:00"), m["wave"]["gates"]["review"].update(at="2026-01-01T00:00:00+00:00")))
+        first = self.worker("ctx_first", "2026-01-01T00:00:01+00:00")
+        self.store("review", "failed", code=9)
+        self.run_ops("wave-store", "--gate", "review", "--verdict", "APPROVED", "--dispatch", first, code=10)
+        self.assertIn("review", self.state()["wave"]["open"])
 
     def test_the_precheck_repairs_its_setup_once(self):
         self.start()
@@ -373,6 +390,15 @@ class WaveOwnerTest(WaveCase):
         self.assertTrue(self.run_ops("wave-accept", code=0).startswith("pass"))
         self.assertEqual(self.state()["stages"]["precheck"]["passed_head"], self.head)
 
+    def test_accept_of_a_precheck_with_no_pictures_closes_the_picture_review(self):
+        self.start()
+        for g, w in (("review", "APPROVED"), ("ui_code", "APPROVED"), ("greptile", "none"), ("precheck", "failed")):
+            self.store(g, w, "--report", "/r/x.md")
+        self.assertNotIn("passed_head", self.state()["stages"].get("ui_review", {}))
+        self.run_ops("wave-accept", code=0)
+        self.run_ops("wave-end", "--reason", "test")
+        self.assertEqual(self.start()["open"], [])
+
     def test_accept_of_the_review_goes_to_the_build_with_his_words(self):
         self.ended(review="NEEDS_USER:")
         self.run_ops("wave-accept", code=6)  # as today: the reviewer writes the PR text only after its own yes
@@ -408,7 +434,7 @@ class WaveOwnerTest(WaveCase):
     def test_a_merge_ends_the_wave(self):
         self.start()
         self.run_ops("wave-end", "--reason", "merged", code=0)
-        self.store("review", "FIX:", code=7)
+        self.store("review", "FIX:", code=10)
         self.run_ops("wave-result", code=8)
 
 
@@ -484,6 +510,7 @@ class PartsTest(WaveCase):
         joined = json.loads(self.read(out[len("joined: "):]))
         self.assertEqual((joined["gate"], len(joined["cases"])), ("GREEN", 5))
         self.assertEqual(self.run_ops("precheck-verdict", "--from", out[len("joined: "):], code=0), "go: 5 passed, 0 failed, 0 not checked")
+        self.store("precheck", "go", "--json", out[len("joined: "):], "--report", out[len("joined: "):], code=4)  # no one worker: --head
 
     def test_a_part_that_never_comes_and_a_broken_part(self):
         self.ops("wave-config", "live_devices=3")
@@ -504,7 +531,7 @@ class PartsTest(WaveCase):
         self.split()
         p = os.path.join(self.home, "p.json")
         self.write(p, json.dumps({"cases": []}))
-        self.run_ops("precheck-part", "--part", "1", "--json", p, "--dispatch", self.worker("ctx_old", "2026-01-01T00:00:00+00:00"), code=7)
+        self.run_ops("precheck-part", "--part", "1", "--json", p, "--dispatch", self.worker("ctx_old", "2026-01-01T00:00:00+00:00"), code=10)
         self.run_ops("precheck-part", "--part", "9", "--missing", "x", code=3)
         self.run_ops("wave-end", "--reason", "merged")
         self.run_ops("precheck-part", "--part", "1", "--missing", "x", code=3)
@@ -526,7 +553,7 @@ exit 0
         out = json.loads(self.run_ops("pr-create", "--draft", "--scope", "core", code=0))
         self.assertEqual(out["number"], 9)
         self.assertEqual(self.calls()[0][-1], "--draft")
-        self.assertIn("#WBS-1 feat(core): Add thing", self.calls()[0])
+        self.assertIn("#ABC-1 feat(core): Add thing", self.calls()[0])
         self.assertEqual(self.run_ops("comment-check", "--name", "pr-body-rest.md", code=0), "pass")  # no word of this workflow
         self.assertTrue(self.state()["stages"]["pr"]["draft"])
 
@@ -537,10 +564,10 @@ exit 0
         self.assertFalse(self.state()["stages"]["pr"]["draft"])
 
     def test_the_text_of_the_reviewer_goes_on_the_open_pr(self):
-        self.write(os.path.join(self.files, "pr-body.md"), "#WBS-1 fix(core): short\n\nSummary\n")
-        self.assertEqual(self.run_ops("pr-text", "--scope", "core", code=0), "#WBS-1 fix(core): short")
+        self.write(os.path.join(self.files, "pr-body.md"), "#ABC-1 fix(core): short\n\nSummary\n")
+        self.assertEqual(self.run_ops("pr-text", "--scope", "core", code=0), "#ABC-1 fix(core): short")
         body = os.path.join(self.files, "pr-body-rest.md")
-        self.assertEqual(self.calls(), [["api", "-X", "PATCH", "repos/o/r/pulls/7", "-f", "title=#WBS-1 fix(core): short",
+        self.assertEqual(self.calls(), [["api", "-X", "PATCH", "repos/o/r/pulls/7", "-f", "title=#ABC-1 fix(core): short",
                                          "-F", f"body=@{body}", "--silent"]])
         self.assertEqual(self.read(body), "\nSummary\n")
 
@@ -565,6 +592,7 @@ exit 0
         self.all_pass(but=("greptile",))
         self.store("greptile", "none", code=0)
         self.assertTrue(self.run_ops("pr-ready", code=0).startswith("greptile"))
+        self.assertTrue(self.run_ops("pr-ready", code=0).startswith("greptile"))  # after a restart: the same word
         self.assertEqual(self.start()["open"], ["greptile"])
         self.store("greptile", "none", code=0)
         self.assertEqual(self.run_ops("pr-ready", code=0), "ready")

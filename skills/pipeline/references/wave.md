@@ -1,0 +1,190 @@
+# One wave of checks (`flow.wave`)
+
+Read this file when `flow.wave` of the mission is true. It replaces step 7, the opening of the PR and the Greptile wait of
+step 8, and points 1 and 1c of step 8b. All other text of `SKILL.md` stays valid: roles, lanes, `dispatches+=` and
+`settled+=`, notices, the conflict check, the merge watcher, the owner page, the risk gate, step 8c, Finish.
+
+The idea: review, UI check from the code, Greptile and precheck start together on one commit, and the UI/UX review on the
+pictures follows the precheck. You store each verdict and **act only when all have ended**: one card, or one fix round, or go on.
+
+```text
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py wave-start <slug> <id>        # -> {"head","open","run","skipped","running"}; exit 3 = refused
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py wave-store <slug> <id> --gate <gate> --verdict <word> --dispatch <dispatchId> [--report <path>] [--line '<line>'] [--json <json>]
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py wave-store <slug> <id> --gate greptile --verdict <none|unknown> --head <sha>
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py wave-store <slug> <id> --gate <user_review|early_choices> --verdict fix --line '<line>' --user-text '<his words>'
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py wave-result <slug> <id>       # the same line again; changes nothing
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py wave-fix <slug> <id> [--user-text '<his words>']   # one fix request for all reports -> {"round","path","gates"}
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py wave-accept <slug> <id>
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py wave-again <slug> <id> --gate <gate>
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py wave-end <slug> <id> --reason <merged|closed|aborted>
+# background (`run_in_background: true`)
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py wave-greptile <slug> <id>     # last line: wrote|none|unknown <sha>; exit 0, 4, 6
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py wave-watch <slug> <id>        # exit 0 = no check is open, 5 = "late: <gate>"
+# the PR
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py pr-create <slug> <id> --draft --scope <scope>
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py pr-text <slug> <id> --scope <scope>
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py pr-ready <slug> <id>
+# one precheck on several devices
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py precheck-split <slug> <id>
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py precheck-part <slug> <id> --part <k> --json <json> --dispatch <dispatchId>
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py precheck-part <slug> <id> --part <k> --missing '<why>'
+# defaults for all missions; change them only on the user's word
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py wave-config [draft_pr=on|off] [live_devices=<n>]
+```
+
+The gates are `review`, `ui_code`, `greptile`, `precheck` and `ui_review`. The state is the field `wave`; only these commands write it.
+**Run commands that write the state of one mission one after the other, never two in one response:** `state.py set` takes no lock.
+
+## The result line
+
+`wave-store`, `wave-result`, `wave-accept` and `wave-again` print one word and one line. Act on the word, never on a verdict alone:
+
+| Word | Exit | Do |
+|---|---|---|
+| `wait: <gates>` | 4 | `(no worker: start it)` → start that check now (W2). `(late)` → W5. Else end the turn |
+| `again: <gate>: <line>` | 9 | the same check runs once more, now: W4 |
+| `card: <station> \| <page> \| <question>` | 5 | W6 |
+| `fix: <lines>` | 6 | W7. No stop, no card |
+| `pass: ...` | 0 | W8 |
+| `old: ...` | 7 | all passed, but the branch has a newer commit → W1 |
+| `not stored: ...` | 10 | the verdict is for an older commit or a wave that is over: release that worker, nothing more |
+| `ended: <why>` | 8 | this wave was handled already. Do nothing |
+
+Exit 3 = refused, with the reason: nothing was written. A notice, then `wave-result`.
+
+## W1. Start
+
+When: `stages.build.status=done` and all tasks are done, and with `flow.live_cases` also `stages.build.live` = `done` or `skipped`. Also after
+each fix round (W7) and on `old`.
+
+1. `choices_pending` set → step 3b (Back to build, gate `early_choices`). `base-check`: exit 5 → Back to build with gate `conflict`.
+   The early choices card is still open → close it, as in step 7.
+2. `mission_ops.py diff-check <slug> <id>`: `{diff_check_path}` for the reviewer.
+3. `mission_ops.py push <slug> <id>`.
+4. No `stages.pr.number` yet → `pr-create --draft --scope <scope>`. The reviewer has not written the PR text, so the PR opens with a
+   title and one line. Then `state.py set <slug> <id> stage=pr stages.pr.status=active stages.pr.number=<n> stages.pr.url=<url>
+   events+="PR #<n> open"`, and arm the merge watcher (`merge-watch`). Non-zero exit = no PR: tell the user the error, wait for their word.
+   The command writes `stages.pr.draft` itself: do not set it.
+5. `wave-start`. It runs `gate-needed` for each check: do not run it yourself. For each check in `skipped`: `events+="<gate> not run again:
+   <why>"`. `open` is empty → `wave-result` prints `pass`: W8.
+6. `running` is true (you were here before) → `wave-result`, and start only what it marks `(no worker: start it)`. Else start every check in
+   `open` in one step (W2), except `ui_review` while `precheck` is in `open`. Arm `wave-watch` in the background.
+   `state.py set <slug> <id> stage=pr stages.pr.status=active note="checks: <open gates>" events+="wave on <first 10 of head>: <open gates>"`. End the turn.
+
+## W2. Start one check
+
+The lane tells which wave a worker belongs to. **No lane → its verdict is not stored.** So `lane start` always comes right after the receipt.
+
+| Gate | Role in `roles.md` | Lane (`--role`, `--name`) | Also |
+|---|---|---|---|
+| `review` | reviewer | `review`, `r<n>` | n = `stages.review.rounds` + 1; `stages.review.status=active stages.review.rounds=<n>`; report `review.md`, then `review-<n>.md`; `{previous_reports}` = all earlier reports and fix requests |
+| `ui_code` | ui reviewer | `ui`, `code r<n>` | `{report_path}` empty; `{ui_review_path}` = `<files>/ui-review-<n>.md`, a new n for each run |
+| `greptile` | none at first | none | `wave-greptile` in the background. Exit 0 → greptile reviewer, lane `greptile`, `PR <n>` |
+| `precheck` | precheck | `precheck`, `gate` | `precheck-pick` first, then W3; `{changed_path}` = the file in the `run changed` line and `{last_report}` = `stages.precheck.path`, else both empty; `stages.precheck.status=active` |
+| `ui_review` | ui reviewer | `ui`, `review r<n>` | `{report_path}` = `stages.precheck.path`; `stages.ui_review.status=active` |
+
+`{ui_files}` = the files of `mission_ops.py ui-changed`. The two UI checks never share a report file.
+
+## W3. One precheck on several devices
+
+After `precheck-pick`, run `precheck-split`. `{"parts": []}` → one precheck worker, as in step 8b. Else start one precheck worker for each part, lane
+`precheck`, `part <k>`, and add to its spec:
+
+> Part <k> of <n>. Other workers walk the other cases now, on other devices. Take your own simulator, and never stop, erase or
+> release one that you did not start. Walk only these frozen cases: <cases>. They are in <files>/cases.md. Keep the `VC` id of each case in the result JSON.
+> Only part 1 runs the unit tests and looks for defects that no case covers.
+
+On the `worker_done` of a part: release it, then `precheck-part --part <k> --json <json> --dispatch <dispatchId>` (`<json>` = `precheck.json`, else
+`autogate.json`, in the folder of its report). No JSON, `failed`, or a worker that stopped → `precheck-part --part <k> --missing '<why>'`.
+Its cases then count as not run, with this reason. A part says `SKIPPED` → it is the same diff for all: `wave-store ... --verdict skipped` at once.
+
+- `wait: part <k>, ...` (exit 4) → end the turn.
+- `joined: <path>` → `<path>` is the JSON **and** the report path of this precheck: go on with W4, "precheck", one time for all parts. No one worker
+  made it, so store it with `--head <head of the wave>` in place of `--dispatch`.
+  For the ticket post, add to its spec: "Each case names in `runFolder` the folder that its image paths start from."
+
+## W4. On each worker_done
+
+Release the worker (a `NEEDS_USER` of the reviewer or the Greptile reviewer keeps its terminal), `settled+=`, then store:
+
+- **review, ui_code, ui_review:** `--verdict` = the first word of the body (`APPROVED`, `FIX:`, `NEEDS_USER:`), `--line` = the rest of its first
+  line, `--report` = the report path.
+- **Greptile reviewer:** `GREPTILE_OK:` or `NEEDS_USER:`, `--line` = the whole first line (the score is read from it), `--report <files>/greptile-review.md`.
+- **`wave-greptile` ended:** last line `wrote <sha>` → start the Greptile reviewer. `none <sha>` or `unknown <sha>` → store that word with `--head <sha>`;
+  `unknown` also gets a notice. It asks GitHub a second time by itself: do not arm it again.
+- **precheck:** first the A/B metrics and the ticket post of step 8b (1a and 1b). Then `SKIPPED` → `--verdict skipped`. Any other gate
+  word with a JSON → `precheck-verdict --from <json>`, and store its word: `--verdict <go|retry|stop> --line '<its line>' --report <report path>
+  --json <json>`. No JSON, no gate word, or `failed` → `--verdict failed`. In the same step `state.py set ... stages.precheck.gate=<word>`.
+- **A worker that stopped without a verdict** (an `escalation` with `stopReason`, or `failed` with no verdict word): end its lane with
+  `--outcome failed`, then `--verdict failed` with its `--dispatch`. The wave replaces the `escalation` card for these workers.
+
+Then do what the result line says. On `again`:
+
+- `again: precheck` (not one live case ran) → `state.py set <slug> <id> stages.precheck.method=""`, `state.py precheck-pick <slug> <id> --method <the
+  other method>`, then W2 with `{setup_gap}` = the line. The second `retry` is a card.
+- `again: <other gate>` → W2 for this gate (Greptile: only its reviewer). The second `failed` is a card.
+
+## W5. A gate is late
+
+`wave-watch` exit 5, or `(late)` in a `wait` line. A worker that died sends no mail, so without this step the wave waits for ever.
+Release its worker (`worker-release`; `worker-stop` then `worker-abandon` when it still runs), end its lane with `--outcome failed`, and store `--verdict
+failed --dispatch <dispatchId> --line 'no result after <n> min'`. No worker is there (Greptile, or one that never started) → `--head <head of the
+wave>` (`wave.head`) in place of `--dispatch`. With parts: `precheck-part --missing` for each part that is not done. A stopped precheck can leave a simulator
+running: a notice. Then the result line, and arm `wave-watch` again while a check is open.
+
+## W6. One card
+
+`card: <station> | <page> | <question>`. One card for all reports, never two.
+
+1. `state.py set <slug> <id> stages.<stage of the station>.status=waiting_user attention.reason="<question, one line>"`, and
+   `attention.terminal=<handle>` when a reviewer waits in its terminal. (`greptile` → stage `pr`; the others have the name of their station.)
+2. `state.py escalate <slug> <id> --station <station> --question '<question>' --option 'Fix' --option 'Accept as is' [--option 'Check again']
+   --option 'Abort mission' --detail <page>`. `Check again` only when the question names `precheck`, or a check that failed two times. Then
+   `events+="inbox item <item id>"`, tell the user the line and the page, end the turn.
+3. His word, in one step: `attention=null`, `stages.<stage>.status=done`, `escalate-close --item <item id>` (not for an Inbox answer), release and
+   close the terminals that waited. Then:
+   - **Fix**, or other text → W7 with `--user-text` = his words.
+   - **Accept as is** → `wave-accept`, then its result line. It accepts only what the card asked. A `FIX` of another check still goes to the
+     build, and so does the review: the reviewer writes the PR text only after its own `APPROVED`.
+   - **Check again** → `wave-again --gate <gate>`, then W2 for this gate and `wave-watch` again. Precheck: `{setup_gap}` = his text or the line, `{last_report}` = its last report.
+   - **Abort mission** → `wave-end --reason aborted`, then step 10.
+
+**Autopilot:** the card is one stop with one station: the advisor gets the question, the options of point 2 and the page. Act on its decision as on his word.
+
+## W7. One fix round
+
+1. The question names `precheck`, and he said fix → `state.py count <slug> <id> fix_precheck`.
+2. `wave-fix [--user-text '<his words>']`. It is the `gate-block` of step 8c for all reports: do not run `gate-block` too. A second call after a
+   restart prints the same request, so first look if its implementer runs.
+3. Points 2 and 3 of step 8c, with the printed `path` and `round`. In `note` and `events`: `back to build: wave (<gates>) #<round>`.
+4. On `succeeded`: release it, `stages.build.status=done`; with `flow.live_cases` the live loop runs again (its own file says how). Then W1.
+   A check that passed and that the fix can not change is skipped there. `failed` → the rule of step 6.
+
+## W8. All passed
+
+1. `pr-text --scope <scope>`: the title and the text of the reviewer go on the open PR. Non-zero exit → a notice, wait for the user's word.
+2. `pr-ready`. `ready` → point 3. `greptile: ...` → Greptile was silent on the draft, and it can write now: W1 point 5. Only Greptile runs then.
+   It is silent again → the wave passes, and `pr-ready` prints `ready`. Tell the user one time, with a notice: `Greptile wrote nothing on a draft;
+   wave-config draft_pr=off opens a normal PR`. Exit 3 → `wave-result`. Any other exit → GitHub: a notice, wait for the user's word.
+3. `state.py set <slug> <id> stage=ready stages.pr.status=done note="ready: all checks passed" events+="wave passed"`.
+4. `base-check`, then points 2 and 3 of step 8b: owner page (with its own `gate-needed` and `gate-pass`) and risk gate. A fix that he asks for there goes
+   through step 8c with gate `risk_gate`; after that build → W1.
+
+## While a wave runs
+
+- **"Request fix", or `choices_pending`:** do not go to 8c while a wave has no end. `wave-store --gate user_review --verdict fix --line 'User requested
+  fix' --user-text '<his words>'` (`early_choices`: the line, his text, and `choices_pending=null`). It joins the one fix round. Exit 10 = the wave
+  is over → step 8c as written.
+- **MERGED:** `wave-end --reason merged`, close its open card, then the merged path of step 8. A precheck or UI/UX review that runs may finish; its
+  verdict is not stored: only release it.
+- **CLOSED:** `wave-end --reason closed`, then as step 8. He says go on, and the PR is open again → W1.
+- **Abort:** `wave-end --reason aborted`, then step 10.
+- **Restart (Binding):** first the messages of `handled open`: a verdict can wait there. Then, for each mission whose `wave` has an empty `end`, `wave-result`:
+  - `(no worker: start it)` → first look in `worker-list` (Recovery) for a worker with this task title; none → W2.
+  - `greptile` is open and has no open lane → arm `wave-greptile` again. In a mission with a wave never `greptile-wait` (Binding point 7).
+  - parts → `precheck-split` prints them with `done`; start each part that is not done and has no live worker.
+  - `card` with `attention` set → the card is there: wait. `fix`, `pass`, `old` → W7, W8, W1.
+  - Arm `wave-watch` again, and the merge watcher as always.
+
+  A wave that has an `end`: `pass` with `stage=pr` → W8 from point 2. `fix`, and no implementer ran or runs for its round → W7 from point 2
+  (`wave-fix` prints the same request again).

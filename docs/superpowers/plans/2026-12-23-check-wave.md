@@ -31,7 +31,7 @@ Defaults for all missions: `ROOT/wave.json` = `{"draft_pr": true, "live_devices"
 
 ## Commands (`mission_ops.py <cmd> <slug> <id>`)
 
-Result line and exit code, also printed by `wave-store`, `wave-accept` and `wave-again`: 0 `pass`, 4 `wait`, 5 `card`, 6 `fix`, 7 `old`, 8 `ended`, 9 `again`.
+Result line and exit code, also printed by `wave-store`, `wave-accept` and `wave-again`: 0 `pass`, 4 `wait`, 5 `card`, 6 `fix`, 7 `old`, 8 `ended`, 9 `again`, 10 `not stored` (a verdict for an older commit).
 
 1. `wave-config [name=value]...` (no mission).
 2. `wave-start`: runs `gate-needed` for each gate, writes `wave`. The same head and no end: prints the wave that runs, changes nothing.

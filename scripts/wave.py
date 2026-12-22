@@ -76,12 +76,13 @@ def late(wave, now):
     return out
 
 
-def belongs(m, wave, dispatch):
-    """Did this worker start in this wave? Its lane says when; a worker of an earlier wave saw an older commit."""
+def belongs(m, since, dispatch):
+    """Did this worker start at or after `since`? Its lane says when. A worker of an earlier wave saw an older commit, and
+    a worker that was replaced inside the wave has no word any more."""
     for e in m.get("events") or []:
         lane = e.get("lane") if isinstance(e, dict) else None
         if dispatch and isinstance(lane, dict) and lane.get("phase") == "start" and lane.get("dispatch") == dispatch:
-            return (seconds(e.get("at")) or 0) >= (seconds(wave.get("at")) or 0)
+            return (seconds(e.get("at")) or 0) >= (seconds(since) or 0)
     return False
 
 
@@ -132,16 +133,21 @@ def _merge(a, b, key):
 def join(parts):
     """One precheck result from its parts: [{"cases": [{"id", "title"}], "doc": dict or None, "why", "folder"}].
     A case with no row in its part, or a part with no result, gives a not-run row with the reason."""
-    out, cases, red = {}, [], False
+    out, cases, cases_lost, red = {}, [], [], False
     for part in parts:
         doc = part.get("doc") if isinstance(part.get("doc"), dict) else None
-        rows = [{**c, "runFolder": part.get("folder") or ""} for c in (doc or {}).get("cases") or [] if isinstance(c, dict)]
+        found = (doc or {}).get("cases")
+        rows = [{**c, "runFolder": part.get("folder") or ""} for c in (found if isinstance(found, list) else []) if isinstance(c, dict)]
         why = "the run left no result for this case" if doc else part.get("why") or "this part of the run left no result"
+        if not doc and part.get("part") == 1:  # only the first part does this work
+            cases_lost.append(f"The unit tests, and defects that no case covers — {why}")
         cases += rows + [{"id": c["id"], "title": c.get("title") or c["id"], "result": "not-run", "reason": why}
                          for c in part["cases"] if not any(_is_case(r, c["id"]) for r in rows)]
         red = red or str((doc or {}).get("gate") or "").strip().lower() in flow_rules.FAIL
         out = _merge(out, {k: v for k, v in (doc or {}).items() if k not in ("cases", "gate")}, "")
     out["cases"] = cases
+    if cases_lost:
+        out["notVerified"] = list(out.get("notVerified") or []) + cases_lost
     v = flow_rules.precheck_verdict({**out, "gate": "RED" if red else ""})
     out["gate"] = "RED" if red or v["failed"] or (v["next"] == "stop" and v["passed"]) else \
         "GREEN" if v["next"] == "go" and not v["not_checked"] else "BLOCKED"
@@ -180,7 +186,7 @@ def cmd_config(a, ops):
 
 
 # ---------- commands of a wave ----------
-EXIT = {"pass": 0, "wait": 4, "card": 5, "fix": 6, "old": 7, "ended": 8, "again": 9}
+EXIT = {"pass": 0, "wait": 4, "card": 5, "fix": 6, "old": 7, "ended": 8, "again": 9, "not stored": 10}
 
 
 @contextlib.contextmanager
@@ -337,20 +343,21 @@ def cmd_store(a, _, ops):
         wave = wave_of(m, ops)
         if a.gate in ASKS:
             if wave.get("end"):
-                print("old: this wave is over: use Back to build")
-                return EXIT["old"]
+                print("not stored: this wave is over: use Back to build")
+                return EXIT["not stored"]
             before = (wave["results"].get(a.gate) or {}).get("text") or ""
             close_gate(wave, a.gate, verdict, a.report, a.line, "\n".join(x for x in (before, a.user_text) if x))
             state.save(a.slug, a.id, m)
             return show(a, m, ops)
         if bool(a.dispatch) == bool(a.head):
             raise ops.Refused("give --dispatch <id> of the worker, or --head <sha> for a result without a worker")
-        old = "this wave is over" if wave.get("end") else \
-            "it is for another commit" if (a.head and a.head != wave["head"]) or (a.dispatch and not belongs(m, wave, a.dispatch)) else \
+        since = (wave["gates"].get(a.gate) or wave).get("at")
+        why = "this wave is over" if wave.get("end") else \
+            "it is for another commit, or its worker was replaced" if (a.head and a.head != wave["head"]) or (a.dispatch and not belongs(m, since, a.dispatch)) else \
             f"{a.gate} has a verdict or does not run in this wave" if a.gate not in wave["open"] else ""
-        if old:
-            print(f"old: {a.gate} not stored: {old}")
-            return EXIT["old"]
+        if why:
+            print(f"not stored: {a.gate}: {why}")
+            return EXIT["not stored"]
         if a.gate == "ui_review" and "precheck" in wave["open"]:
             print("the precheck comes before the UI/UX review")
             return 3
@@ -376,7 +383,7 @@ def cmd_store(a, _, ops):
                 wave["gates"]["ui_review"] = {"at": state.now()}
             else:
                 close_gate(wave, "ui_review", "skipped", line="no pictures; the UI check from the code stands")
-                if verdict == "skipped":
+                if verdict in ("pass", "skipped"):
                     set_pass(m, "ui_review", wave["head"], ops)
         state.save(a.slug, a.id, m)
         return show(a, m, ops)
@@ -402,6 +409,8 @@ def cmd_accept(a, _, ops):
             else:
                 wave["results"][g]["verdict"] = "accepted"
                 set_pass(m, g, wave["head"], ops)
+                if g == "precheck" and (wave["results"].get("ui_review") or {}).get("verdict") == "skipped":
+                    set_pass(m, "ui_review", wave["head"], ops)  # he accepts that there are no pictures
         state.save(a.slug, a.id, m)
         return show(a, m, ops)
 
@@ -530,7 +539,7 @@ def cmd_split(a, _, ops):
 
 
 def cmd_part(a, _, ops):
-    """Store the result of one part, or why it has none. The last part joins them all. Exit 0 joined, 4 wait, 7 old."""
+    """Store the result of one part, or why it has none. The last part joins them all. Exit 0 joined, 4 wait, 10 not stored."""
     if bool(a.json) == bool(a.missing):
         raise ops.Refused("give --json <file> or --missing '<why>'")
     if a.json and not a.dispatch:
@@ -540,11 +549,11 @@ def cmd_part(a, _, ops):
         part = next((x for x in (saved or {}).get("parts") or [] if x["part"] == a.part), None)
         if not part or saved["at"] != at:
             raise ops.Refused(f"the precheck that runs now has no part {a.part}")
-        if a.dispatch and not belongs(m, {"at": at}, a.dispatch):
-            print(f"old: part {a.part} not stored: its worker started before this precheck")
-            return EXIT["old"]
+        if a.dispatch and not belongs(m, at, a.dispatch):
+            print(f"not stored: part {a.part}: its worker started before this precheck")
+            return EXIT["not stored"]
         doc = read_json(a.json) if a.json else None
-        good = isinstance(doc, dict) and isinstance(doc.get("cases"), list)
+        good = isinstance(doc, dict) and bool(doc)  # also with no case list: its gate word and its unit tests count
         if good:
             state.write_json(os.path.join(d, f"precheck-part-{a.part}.json"), doc)
         if good or not part.get("good"):  # a result that is there is never replaced by "missing"
@@ -606,11 +615,11 @@ def cmd_pr_ready(a, _, ops):
         if word != "pass":
             raise ops.Refused(f"the wave has not passed on the newest commit ({word} {', '.join(gates)})".replace(" )", ")"))
         pr, n = m["stages"]["pr"], ops.pr_number(m)
-        ask_again = False
         if pr.get("draft"):
             gh(ops, "pr", "ready", n, "--repo", m.get("owner_repo") or "")
             pr["draft"] = False
-            ask_again = (wave["results"].get("greptile") or {}).get("verdict") in ("none", "unknown")
+        # its silence on a draft was not stored as a pass; read from the state, so a restart says the same
+        ask_again = (wave["results"].get("greptile") or {}).get("verdict") in ("none", "unknown") and pr.get("passed_head") != wave["head"]
         wave["end"] = "pass"
         state.save(a.slug, a.id, m)
         print("greptile: the PR is ready; Greptile wrote nothing on the draft: run wave-start" if ask_again else "ready")
