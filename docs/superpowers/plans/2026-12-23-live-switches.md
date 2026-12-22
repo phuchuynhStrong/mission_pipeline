@@ -33,7 +33,8 @@ done on this branch.
   again in the same commit only moved: it does not count. A line with no letter or digit does not count.
 - **Whose line:** `git blame -w -M` at the parent of the fix. It follows a renamed file and a line that moved inside its file.
 - **Product line:** the product code rule of `quality_gates`, plus style sheets.
-- **Title words:** fix, hotfix, bugfix, bug, regression, revert, and their forms (fixes, fixed, reverted).
+- **Title words:** fix, hotfix, bugfix, bug, regression, revert, and their plural. Not "fixed": the real log has
+  a feature "in fixed places".
 - **A fix that is in two missions** belongs to the one that merged first.
 
 ## Tasks (one commit each, test first)
