@@ -12,7 +12,7 @@ Read inbox/PLAN.md first. This file fixes the exact interfaces. Do not change th
 {
   "id": "<YYYYMMDDTHHMMSS>-<mission_id>-<station>-<4 hex>",
   "created": "<ISO 8601 with offset>", "updated": "<ISO>",
-  "station": "review" | "greptile" | "implementer_failed" | "escalation" | "validate" | "risk_gate" | "question" | "precheck",
+  "station": one of STATIONS in inbox/lib/items.mjs (the same list as scripts/state.py),
   "mission": { "repo_slug": "...", "id": "...", "ticket": "..." | null, "title": "..." },
   "question": "...", "options": ["..."], "recommendation": "..." | null, "detail_path": "<abs path>" | null,
   "route": { "kind": "outside_ask", "run_id": "run_..." }
@@ -20,9 +20,12 @@ Read inbox/PLAN.md first. This file fixes the exact interfaces. Do not change th
   "status": "open" | "sending" | "answered" | "delivery_failed" | "closed",
   "answer": { "text": "...", "at": "<ISO>" } | null,
   "delivery": { "ok": true|false, "message_id": "..." | null, "error": "..." | null, "at": "<ISO>" } | null,
-  "closed_reason": "..." | null
+  "closed_reason": "..." | null,
+  "choices": [{ "id": "A3", "topic": "...", "marked": "...", "others": ["..."], "why": "..." }]   // station early_choices only
 }
 ```
+Answer text of an `early_choices` item: one line `A3: <answer>` for each choice that differs from `marked`, then free
+words; `Keep the marked answers` when nothing differs. `scripts/flow_rules.py compare_answer` reads it.
 Writes are atomic: write `<file>.tmp-<pid>-<rand>` in the same folder, then rename.
 
 ## inbox/lib/items.mjs (ES module, Node 24 built-ins only)
@@ -76,11 +79,11 @@ A lane event is a mission event with a `lane` key:
 ## Metrics log (phase 2) — plan: inbox/PLAN-phase2.md
 - File: `<PIPELINE_HOME>/metrics.jsonl`, append-only. Writers: `state.py metrics add|set` and the server (`set` rows only).
 - Line row (written by `state.py metrics add <slug> <id> --merged-at --merge-sha [--pr-created-at]` in Finish step 5):
-  `{"kind":"line","id":"<YYYYMMDDTHHMMSS>-<mission id>","at",mission:{repo_slug,id,ticket,title},pr:{number,url},merged_at,merge_sha,pr_created_at,pr_open_to_merge_min,wall_minutes,agent_minutes (closed lanes),review_fix_rounds (`review` rows of gate-blocks.jsonl; counters.fix_review on old missions),gate_blocks ({<gate>: blocks}),risk_tier ("fast"|"full"),greptile,validate:{result (from stages.validate.verdict),phuc_verdict},risk:{agent (from stages.handoff.risk),phuc},handoff_score (stages.handoff.score),precheck_gate (stages.precheck.gate),precheck_method (stages.precheck.method: "autogate"|"wb-ai-check"|null),precheck:{...},reverted,tokens,trace:{mission_file,files_dir}}`.
+  `{"kind":"line","id":"<YYYYMMDDTHHMMSS>-<mission id>","at",mission:{repo_slug,id,ticket,title},pr:{number,url},merged_at,merge_sha,pr_created_at,pr_open_to_merge_min,wall_minutes,agent_minutes (closed lanes),review_fix_rounds (review rows of gate-blocks.jsonl; counters.fix_review on old missions),gate_blocks ({<gate>: blocks}),risk_tier ("fast"|"full"),greptile,validate:{result (from stages.validate.verdict),phuc_verdict},risk:{agent (from stages.handoff.risk),phuc},handoff_score (stages.handoff.score),precheck_gate (stages.precheck.gate),precheck_method (stages.precheck.method: "autogate"|"wb-ai-check"|null),precheck:{...},reverted,tokens,trace:{mission_file,files_dir}}`.
   `precheck` is the normalized A/B metrics object (stages.precheck.metrics, written by `state.py precheck-metrics`), always with every key:
   `{method, surface: field|web|both|null, kind: bug|feature|null, duration_sec, phase_sec:{setup_build, unit_tdd, e2e_walk, report}, cases_planned, cases_run (passed+failed), cases_passed, cases_failed, cases_blocked, cases_not_covered (result not-run/skipped), expecteds_covered_pct, platforms:[...], defect_patterns_checked, ui_audit_suspects, bugs_found (failed cases with class bug-app), ui_defects_found, false_positives (failed cases with class test-drift or flaky), blocked_reason, fix_rounds_triggered (counters.fix_precheck), qa_escapes (null at add time)}`.
   A number we could not read is null. Older lines have no `precheck_method` / `precheck` keys.
-  Older lines have no `gate_blocks` and always say `review_fix_rounds` 0: `health()` counts both from gate-blocks.jsonl on read (the log is not changed).
+  Older lines have no `gate_blocks`: `health()` counts them from gate-blocks.jsonl on read and takes the larger `review_fix_rounds` (the log is not changed).
   A gate-blocks.jsonl row is `{at, slug, id, ticket, gate, round, line, report, fix_request, user_text, findings:[...]}`; `findings` = the open FIX and DECISION findings of the report (rows before 2026-12-22 have neither of the last two).
   The same mission and merge_sha again prints the existing id and writes nothing.
 - Set row: `{"kind":"set","id":<line id>,"at","field","value"}`. Fields and values (both writers check them):

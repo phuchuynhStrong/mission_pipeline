@@ -1244,6 +1244,59 @@ List<EscalationOption> _parseEscalationOptions(dynamic raw) {
       .toList(growable: false);
 }
 
+/// One open choice of a spec on an "Early choices" card. The build goes on
+/// with [marked]; the owner can pick one of [others].
+class EscalationChoice {
+  const EscalationChoice({
+    required this.id,
+    required this.topic,
+    required this.marked,
+    this.others = const [],
+    this.why = '',
+  });
+
+  final String id;
+  final String topic;
+  final String marked;
+  final List<String> others;
+  final String why;
+
+  List<String> get answers => [marked, ...others];
+
+  static EscalationChoice? tryParse(dynamic raw) {
+    final json = _asMap(raw);
+    final id = _asString(json['id']);
+    final marked = _asString(json['marked']);
+    if (id.isEmpty || marked.isEmpty) return null;
+    return EscalationChoice(
+      id: id,
+      topic: _asString(json['topic']),
+      marked: marked,
+      others: _asList(
+        json['others'],
+      ).whereType<String>().toList(growable: false),
+      why: _asString(json['why']),
+    );
+  }
+}
+
+/// The answer text of an "Early choices" card: one line "A3: answer" for each
+/// choice that differs from the marked one, then the owner's [ownWords].
+/// scripts/flow_rules.py compare_answer reads the same lines.
+String earlyChoicesAnswer(
+  List<EscalationChoice> choices,
+  Map<String, String> picked, {
+  String ownWords = '',
+}) {
+  final lines = [
+    for (final c in choices)
+      if (picked[c.id] != null && picked[c.id] != c.marked)
+        '${c.id}: ${picked[c.id]}',
+    if (ownWords.trim().isNotEmpty) ownWords.trim(),
+  ];
+  return lines.isEmpty ? 'Keep the marked answers' : lines.join('\n');
+}
+
 class EscalationItem {
   const EscalationItem({
     required this.id,
@@ -1258,6 +1311,7 @@ class EscalationItem {
     required this.question,
     this.options = const [],
     this.structuredOptions = const [],
+    this.choices = const [],
     this.recommendation,
     this.detailPath,
     this.detailSnapshot,
@@ -1288,6 +1342,7 @@ class EscalationItem {
   final String question;
   final List<String> options;
   final List<EscalationOption> structuredOptions;
+  final List<EscalationChoice> choices;
   final String? recommendation;
   final String? detailPath;
   final DetailSnapshotInfo? detailSnapshot;
@@ -1334,6 +1389,10 @@ class EscalationItem {
       question: _asString(json['question']),
       options: parsedOpts.map((o) => o.label).toList(growable: false),
       structuredOptions: parsedOpts,
+      choices: _asList(json['choices'])
+          .map(EscalationChoice.tryParse)
+          .whereType<EscalationChoice>()
+          .toList(growable: false),
       recommendation: _asNullableString(json['recommendation']),
       detailPath: _asNullableString(json['detail_path']),
       detailSnapshot: DetailSnapshotInfo.tryParse(json['detail_snapshot']),

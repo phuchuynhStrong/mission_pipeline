@@ -198,6 +198,72 @@ class EscalationOptionsList extends StatelessWidget {
   }
 }
 
+/// The open choices of a spec: one group of answers for each choice, with the
+/// answer the build uses marked and selected.
+class EarlyChoicesList extends StatelessWidget {
+  const EarlyChoicesList({
+    super.key,
+    required this.choices,
+    required this.picked,
+    required this.onPick,
+    this.enabled = true,
+  });
+
+  final List<EscalationChoice> choices;
+  final Map<String, String> picked;
+  final void Function(String id, String answer) onPick;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = FleetPalette.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final (i, c) in choices.indexed) ...[
+          if (i > 0) const SizedBox(height: 14),
+          Text(
+            c.topic,
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+              color: p.textPrimary,
+            ),
+          ),
+          if (c.why.isNotEmpty) ...[
+            const SizedBox(height: 2),
+            Text(
+              c.why,
+              style: TextStyle(
+                fontSize: 11.5,
+                height: 1.35,
+                color: p.textTertiary,
+              ),
+            ),
+          ],
+          const SizedBox(height: 6),
+          LinearGroup(
+            children: [
+              for (final answer in c.answers)
+                _TextOptionRow(
+                  option: EscalationOption(label: answer),
+                  selected: (picked[c.id] ?? c.marked) == answer,
+                  recommended: answer == c.marked,
+                  enabled: enabled,
+                  palette: p,
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    onPick(c.id, answer);
+                  },
+                ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}
+
 class _TextOptionRow extends StatelessWidget {
   const _TextOptionRow({
     required this.option,
@@ -218,57 +284,61 @@ class _TextOptionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = palette;
-    return InkWell(
-      onTap: enabled ? onTap : null,
-      child: Container(
-        color: selected ? p.surfaceRaised : Colors.transparent,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: _RadioCircle(selected: selected, palette: p),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    option.label,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
-                      color: selected ? p.textPrimary : p.textSecondary,
-                    ),
-                  ),
-                  if (option.caption != null && option.caption!.isNotEmpty) ...[
-                    const SizedBox(height: 2),
+    return Semantics(
+      selected: selected,
+      inMutuallyExclusiveGroup: true,
+      child: InkWell(
+        onTap: enabled ? onTap : null,
+        child: Container(
+          color: selected ? p.surfaceRaised : Colors.transparent,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: _RadioCircle(selected: selected, palette: p),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     Text(
-                      option.caption!,
+                      option.label,
                       style: TextStyle(
-                        fontSize: 11.5,
-                        height: 1.35,
-                        color: p.textTertiary,
+                        fontSize: 13,
+                        fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
+                        color: selected ? p.textPrimary : p.textSecondary,
                       ),
                     ),
+                    if (option.caption != null && option.caption!.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        option.caption!,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          height: 1.35,
+                          color: p.textTertiary,
+                        ),
+                      ),
+                    ],
                   ],
-                ],
-              ),
-            ),
-            if (recommended) ...[
-              const SizedBox(width: 8),
-              Text(
-                'Recommended',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w500,
-                  color: p.signalGreen,
                 ),
               ),
+              if (recommended) ...[
+                const SizedBox(width: 8),
+                Text(
+                  'Recommended',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    color: p.signalGreen,
+                  ),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );

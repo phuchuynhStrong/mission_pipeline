@@ -54,7 +54,7 @@ WORKFLOW_LEAK_RE = re.compile(
 )
 # Files and folders that exist only on this Mac. A committed spec, plan or code line must not name them.
 LOCAL_REF_RE = re.compile(
-    r"/Users/[^\s/]+/|/private/tmp/|~/\.claude\b|\b(?:mission|validate|validate-answers)\.md\b|\bwbs-\d+[\w-]*/mission\b",
+    r"/Users/[^\s/]+/|/private/tmp/|~/\.claude\b|\breadings/|\b(?:mission|validate|validate-answers)\.md\b|\bwbs-\d+[\w-]*/mission\b",
     re.I,
 )
 UI_NONE_RE = re.compile(r"^\s*(?:none|n/?a|no ui changes?\.?)\s*$", re.I)
@@ -107,10 +107,24 @@ def _read_text(path):
         return None
 
 
-def _extract_section(text, heading_name):
+def extract_section(text, heading_name):
     """Return body text of `## <heading_name>...` up to the next `## ` heading."""
     m = re.search(rf"^##\s+{HEADING_NUMBER}{re.escape(heading_name)}\b[^\n]*\n(.*?)(?=^##\s+|\Z)", text, re.M | re.S | re.I)
     return m.group(1).strip() if m else ""
+
+
+def assumption_text(text):
+    """The body of every "Assumptions" section, at heading level 2 to 4: a bundle can have one for each ticket."""
+    out, level = [], 0
+    for line in (text or "").splitlines():
+        h = re.match(r"^(#{1,6})\s+(.*)$", line)
+        if h and level and len(h.group(1)) <= level:
+            level = 0
+        if h and not level and 2 <= len(h.group(1)) <= 4 and re.match(rf"{HEADING_NUMBER}Assumptions\b", h.group(2), re.I):
+            level = len(h.group(1))
+        elif level:
+            out.append(line)
+    return "\n".join(out)
 
 
 def check_spec(spec_path):
@@ -147,7 +161,7 @@ def check_spec(spec_path):
         })
 
     # Inspect Assumptions section for [HIGH] / [LOW] risk tags
-    assumptions_body = _extract_section(text, "Assumptions")
+    assumptions_body = assumption_text(text)
     high_risk = []
     assumptions_count = 0
     for line in assumptions_body.splitlines():
@@ -174,7 +188,7 @@ def check_spec(spec_path):
         })
 
     # If UI section is present and non-trivial, check for state/layout specificity
-    ui_body = _extract_section(text, "UI")
+    ui_body = extract_section(text, "UI")
     if ui_body and not UI_NONE_RE.match(ui_body):
         if not UI_STATE_HINT_RE.search(ui_body):
             warnings.append({
@@ -196,6 +210,13 @@ def _git(worktree, *args):
     return subprocess.run(["git", "-C", worktree, *args], capture_output=True, text=True)
 
 
+def base_ref(worktree, base_branch):
+    """origin/<base> when it is there: the pull request is compared with it, and the local branch is often old (after
+    a merge of origin/<base>, a diff against the old one lists the changes of the base as the mission's)."""
+    r = _git(worktree, "rev-parse", "--verify", "-q", f"refs/remotes/origin/{base_branch}")
+    return f"origin/{base_branch}" if r.returncode == 0 else base_branch
+
+
 def _is_prod_code(path):
     if TEST_PATH_RE.search(path):
         return False
@@ -215,6 +236,7 @@ def check_diff(worktree, base_branch, spec_path="", plan_path="", tickets=None):
             "stats": {},
         }
 
+    base_branch = base_ref(worktree, base_branch)
     numstat = _git(worktree, "diff", "--numstat", f"{base_branch}...HEAD")
     if numstat.returncode != 0:
         return {
@@ -272,7 +294,7 @@ def check_diff(worktree, base_branch, spec_path="", plan_path="", tickets=None):
                     "line": cur_line,
                     "message": f"{cur_file}:{cur_line}: internal workflow term leaked into code",
                 })
-            if LOCAL_REF_RE.search(added_text):
+            if LOCAL_REF_RE.search(added_text) and not TEST_PATH_RE.search(cur_file):  # a test can need such a path
                 local_refs.setdefault(cur_file, []).append(cur_line)
             if _is_prod_code(cur_file):
                 for code, pat in DEBUG_PATTERNS:
@@ -482,7 +504,7 @@ def report_findings(text, limit=6):
         if not (kind or FINDING_KIND_RE.search(plain[:40])) or FINDING_NOT_OPEN_RE.search(plain[:200]):
             continue
         t = _finding_text(body)
-        if len(t) >= 15 and t not in out:
+        if len(t) >= 8 and t not in out:
             out.append(t)
         if len(out) >= limit:
             break

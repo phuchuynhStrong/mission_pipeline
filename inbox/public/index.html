@@ -400,6 +400,11 @@ body.compact .cmd-row { padding: 5px 10px; }
   border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent);
   background: var(--accent-dim); color: var(--accent-hi); font-weight: 600;
 }
+.choices { margin: 10px 0; }
+.choice { border-top: 1px solid var(--border); padding: 9px 0 3px; }
+.choice-t { font-weight: 600; font-size: 13.5px; }
+.choice-w { color: var(--text-dim); font-size: 12.5px; }
+.choice .opts { margin: 6px 0; }
 .rec {
   display: flex; gap: 6px; align-items: baseline;
   color: var(--text-sec); font-size: 12.5px; margin: 8px 0;
@@ -2831,7 +2836,7 @@ body.chat-open #chat-drawer { display: flex; }
     review: "Review", greptile: "Greptile", implementer_failed: "Implementer failed",
     escalation: "Escalation", validate: "Validate", risk_gate: "Risk gate", question: "Question",
     precheck: "Dev precheck", ui_review: "UI/UX review", qa_confirm: "QA handoff CONFIRM",
-    recheck: "Plan re-check", epic_wait: "Epic wait", coordinator: "Coordinator",
+    recheck: "Plan re-check", epic_wait: "Epic wait", coordinator: "Coordinator", early_choices: "Early choices",
   };
   const DONE_LIMIT = 10;
   const MAYBE_DELIVERED = "server stopped during send; it may have been delivered";
@@ -3039,7 +3044,57 @@ body.chat-open #chat-drawer { display: flex; }
   $("img-lb-close").addEventListener("click", closeImgLightbox);
   $("img-lightbox").addEventListener("click", (e) => { if (e.target === $("img-lightbox")) closeImgLightbox(); });
 
+  // ---------- early choices (pure text rules; scripts/flow_rules.py compare_answer reads the lines) ----------
+  // The text holds one line "A3: answer" for each choice that differs from the marked answer, then his own words.
+  const KEEP_CHOICES = "Keep the marked answers";
+  const choicesOf = (it) => (Array.isArray(it.choices) ? it.choices.filter((c) => c && c.id && c.marked) : []);
+  function pickedFrom(choices, text) {
+    const picked = {}, own = [];
+    for (const line of String(text || "").split("\n")) {
+      const m = /^(A\d+):\s*(.+)$/.exec(line.trim());
+      if (m && choices.some((c) => c.id === m[1])) picked[m[1]] = m[2].trim();
+      else if (line.trim() && line.trim() !== KEEP_CHOICES) own.push(line);
+    }
+    return { picked, own };
+  }
+  function withChoice(choices, text, id, label) {
+    const { picked, own } = pickedFrom(choices, text);
+    picked[id] = label;
+    return choices.filter((c) => picked[c.id] && picked[c.id] !== c.marked).map((c) => c.id + ": " + picked[c.id]).concat(own).join("\n");
+  }
+  // ---------- end of early choices text rules ----------
+
+  function renderChoiceControls(it, ta, busy, onSelect) {
+    const choices = choicesOf(it);
+    const buttons = [];
+    const mark = () => {
+      const { picked } = pickedFrom(choices, ta.value);
+      buttons.forEach(({ el, c, label }) => {
+        const on = (picked[c.id] || str(c.marked)) === label;
+        el.classList.toggle("sel", on);
+        el.setAttribute("aria-pressed", String(on));
+      });
+    };
+    const groups = choices.map((c) => h("div", { class: "choice", role: "group", "aria-label": str(c.topic) },
+      h("div", { class: "choice-t" }, str(c.topic)),
+      c.why ? h("div", { class: "choice-w" }, str(c.why)) : null,
+      h("div", { class: "opts" }, [c.marked, ...(Array.isArray(c.others) ? c.others : [])].map(str).map((label) => {
+        const b = h("button", { type: "button", class: "opt", disabled: busy }, label);
+        b.addEventListener("click", () => {
+          ta.value = withChoice(choices, ta.value, c.id, label);
+          drafts.set(it.id, ta.value);
+          mark();
+          if (onSelect) onSelect(ta.value);
+        });
+        buttons.push({ el: b, c, label });
+        return b;
+      }))));
+    mark();
+    return { el: h("div", { class: "choices" }, groups), mark };
+  }
+
   function renderOptionControls(it, ta, busy, onSelect) {
+    if (choicesOf(it).length) return renderChoiceControls(it, ta, busy, onSelect);
     const rawOpts = Array.isArray(it.options) ? it.options : [];
     if (!rawOpts.length) return { el: null, mark: () => {} };
     const hasImages = rawOpts.some((o) => o && typeof o === "object" && o.image_path);
@@ -3714,7 +3769,7 @@ body.chat-open #chat-drawer { display: flex; }
     const discussBtn = h("button", { type: "button", class: "btn disc", disabled: busy }, anns.length ? `Ask / Discuss (+${anns.length})` : "Ask / Discuss");
     discussBtn.addEventListener("click", () => discuss(it.id, ta.value));
     const sendBtn = h("button", { type: "button", class: "btn pri", disabled: busy },
-      pending.has(it.id) ? "Sending…" : (anns.length ? `Finalize (+${anns.length})` : "Finalize decision"));
+      pending.has(it.id) ? "Sending…" : choicesOf(it).length ? "Save choices" : (anns.length ? `Finalize (+${anns.length})` : "Finalize decision"));
     sendBtn.addEventListener("click", () => { if (maybe && !confirm(MAYBE_CONFIRM)) return; answer(it.id, ta.value); });
 
     host.replaceChildren(...[
@@ -5410,7 +5465,7 @@ body.chat-open #chat-drawer { display: flex; }
         const discussBtn = h("button", { type: "button", class: "btn disc", disabled: busy }, anns.length ? `Ask / Discuss (+${anns.length})` : "Ask / Discuss");
         discussBtn.addEventListener("click", () => discuss(it.id, inkDom.ta ? inkDom.ta.value : (drafts.get(it.id) || "")));
         const sendBtn = h("button", { type: "button", class: "btn pri", disabled: busy },
-          pending.has(it.id) ? "Sending…" : (anns.length ? `Finalize (+${anns.length})` : "Finalize decision"));
+          pending.has(it.id) ? "Sending…" : choicesOf(it).length ? "Save choices" : (anns.length ? `Finalize (+${anns.length})` : "Finalize decision"));
         sendBtn.addEventListener("click", () => { if (maybe && !confirm(MAYBE_CONFIRM)) return; answer(it.id, inkDom.ta ? inkDom.ta.value : (drafts.get(it.id) || "")); });
         const closeBtn = open ? h("button", { type: "button", class: "btn sm ghost", disabled: busy, onclick: () => closeItemUi(it.id) }, "Close") : null;
         inkDom.decActionsSlot.replaceChildren(h("div", { class: "send" }, discussBtn, sendBtn, closeBtn, n ? h("span", { class: "msg" + (n.err ? " err" : "") }, n.text) : null));
@@ -7993,7 +8048,7 @@ body.chat-open #chat-drawer { display: flex; }
     const cardAnns = draftAnnotations.get(it.id) || [];
     const controlsKey = [
       it.id, busy ? 1 : 0, str(it.station), str(it.recommendation),
-      JSON.stringify(Array.isArray(it.options) ? it.options : []),
+      JSON.stringify(Array.isArray(it.options) ? it.options : []), JSON.stringify(choicesOf(it)),
       cardAnns.length, failed ? str(it.delivery && it.delivery.error || "unknown error") : "",
     ].join("\x1d");
     if (controlsKey !== entry.controlsKey) {
@@ -8038,7 +8093,7 @@ body.chat-open #chat-drawer { display: flex; }
         cardAnns.length ? `Ask / Discuss (+${cardAnns.length})` : "Ask / Discuss");
       discussBtn.addEventListener("click", () => discuss(it.id, entry.ta.value));
       const send = h("button", { type: "button", class: "btn pri", disabled: busy, title: "Submit final decision and advance the mission (⌘↵)" },
-        busy ? "Sending…" : (cardAnns.length ? `Finalize (+${cardAnns.length})` : "Finalize decision"));
+        busy ? "Sending…" : choicesOf(it).length ? "Save choices" : (cardAnns.length ? `Finalize (+${cardAnns.length})` : "Finalize decision"));
       send.addEventListener("click", () => { if (maybe && !confirm(MAYBE_CONFIRM)) return; answer(it.id, entry.ta.value); });
       const retry = failed && it.answer ? h("button", { type: "button", class: "btn", disabled: busy }, "Retry") : null;
       if (retry) retry.addEventListener("click", () => { if (maybe && !confirm(MAYBE_CONFIRM)) return; answer(it.id, str(it.answer.text)); });
@@ -8143,6 +8198,8 @@ body.chat-open #chat-drawer { display: flex; }
   async function answer(id, text) {
     if (pending.has(id)) return;
     const anns = (draftAnnotations.get(id) || []).map(({ id: _id, ...rest }) => rest);
+    const open = (state && Array.isArray(state.items) ? state.items : []).find((x) => x.id === id);
+    if (!str(text).trim() && open && choicesOf(open).length) text = KEEP_CHOICES; // nothing changed on an Early choices card
     if (!str(text).trim() && !anns.length) { notes.set(id, { text: "Write or pick an answer first.", err: true }); render(); return; }
     pending.set(id, true); notes.delete(id); render();
     let note;

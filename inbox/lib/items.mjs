@@ -6,7 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 
 export const STATIONS = ['review', 'greptile', 'implementer_failed', 'escalation', 'validate', 'risk_gate', 'question', 'precheck', 'ui_review', 'qa_confirm',
-  'recheck', 'epic_wait', 'coordinator']; // scripts/state.py STATIONS, same order
+  'recheck', 'epic_wait', 'coordinator', 'early_choices']; // scripts/state.py STATIONS, same order
 export const TRIAGE_STATUSES = ['active', 'on_hold'];
 const CLAIMABLE = new Set(['open', 'delivery_failed']);
 const STALE_LOCK_MS = 30_000;

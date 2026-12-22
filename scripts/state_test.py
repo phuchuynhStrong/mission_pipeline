@@ -469,8 +469,13 @@ class RuleTest(StateCase):
     def test_refusals(self):
         self.assertEqual(self.state("rule", "add", "  ").returncode, 3)
         self.assertEqual(self.state("rule", "end", "R9").returncode, 3)
-        self.write(os.path.join(self.root, "rules.jsonl"), "broken\n")
-        self.assertEqual(self.state("rule", "list").returncode, 3)
+        for bad in ("broken\n", '{"id": "R1", "text": "no kind"}\n'):
+            self.write(os.path.join(self.root, "rules.jsonl"), bad)
+            self.assertEqual(self.state("rule", "list").returncode, 3, bad)
+
+    def test_the_same_words_can_be_a_product_rule_too(self):
+        ids = [self.state("rule", "add", "As the web does", *k).stdout.strip() for k in ((), ("--kind", "product"), ("--kind", "product"))]
+        self.assertEqual(ids, ["R1", "R2", "R2"])
 
 
 class HeartbeatTest(StateCase):
@@ -649,6 +654,22 @@ class EscalateTest(StateCase):
         self.assertEqual(it["route"], {"kind": "outside_ask", "run_id": "run_a"})
         self.assertEqual((it["status"], it["answer"], it["delivery"], it["closed_reason"]), ("open", None, None, None))
         self.assertTrue(self.read(os.path.join(self.esc, f"{iid}.json")).startswith('{\n  "id"'))  # 2-space indent
+
+    def test_early_choices_item_holds_the_choices(self):
+        p = os.path.join(self.root, "c.json")
+        row = {"id": "A2", "topic": "Buttons", "marked": "Add", "others": ["Leave out"], "why": "w"}
+        self.write(p, json.dumps([row]))
+        ask = lambda path: self.state("escalate", "app", "m1", "--station", "early_choices", "--question", "1 choice",
+                                      "--option", "Keep the marked answers", "--choices", path)
+        it = self.item(ask(p).stdout.strip())
+        self.assertEqual((it["choices"], it["station"], it["status"]), ([row], "early_choices", "open"))
+        for bad in ("[]", "{}", '[{"id": "A1"}]', "no json"):
+            self.write(p, bad)
+            self.assertEqual(ask(p).returncode, 3, bad)
+        self.assertEqual(ask(p + ".none").returncode, 3)
+        self.write(p, json.dumps([row]))
+        r = self.state("escalate", "app", "m1", "--station", "review", "--question", "x", "--choices", p)
+        self.assertEqual(r.returncode, 3)
 
     def test_two_questions_of_one_mission_keep_two_items(self):
         ask = lambda q, *x: self.state("escalate", "app", "m1", "--station", "question", "--question", q, *x).stdout.strip()
@@ -1485,6 +1506,18 @@ class EpicTest(StateCase):
         self.assertEqual(self.state("epic", "ready", "R", "wbs-1").stdout, "")
         self.kid("a", stage="merged", merged=False, queue="done")  # joined at merged: still a merge
         self.assertEqual(self.state("epic", "ready", "R", "wbs-1").stdout, "b\n")
+
+    def test_ready_waits_for_a_changed_early_choice(self):
+        self.new_epic("a")
+        self.kid("a")
+        self.set_building()
+        ready = lambda: self.state("epic", "ready", "R", "wbs-1").stdout
+        self.state("set", "R", "a", "choices_pending=A2 Buttons: Leave out")
+        self.assertEqual(ready(), "")
+        self.state("set", "R", "a", "choices_pending=null", "choices_planner=ctx_9", "dispatches+=ctx_9")
+        self.assertEqual(ready(), "")
+        self.state("set", "R", "a", "settled+=ctx_9")
+        self.assertEqual(ready(), "a\n")
 
     def test_ready_skips_kids_already_released(self):
         self.new_epic("a,b")

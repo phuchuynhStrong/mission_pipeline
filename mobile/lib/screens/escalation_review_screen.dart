@@ -47,6 +47,7 @@ class _EscalationReviewScreenState extends State<EscalationReviewScreen> {
 
   // Decision pane state
   String? _selectedOption;
+  final Map<String, String> _pickedChoices = {};
 
   // Line-anchored annotation selection state
   String? _selFile;
@@ -257,12 +258,20 @@ class _EscalationReviewScreenState extends State<EscalationReviewScreen> {
     });
   }
 
+  String _pendingAnswer(EscalationItem item) {
+    final typed = _replyController.text.trim();
+    if (item.choices.isNotEmpty) {
+      return earlyChoicesAnswer(item.choices, _pickedChoices, ownWords: typed);
+    }
+    return typed.isNotEmpty
+        ? typed
+        : (_selectedOption ?? item.recommendation ?? '');
+  }
+
   Future<void> _sendAnswer() async {
     final item = _liveItem;
     final drafts = widget.store.draftAnnotationsFor(item.id);
-    final pendingText = _replyController.text.trim().isNotEmpty
-        ? _replyController.text.trim()
-        : (_selectedOption ?? item.recommendation ?? '');
+    final pendingText = _pendingAnswer(item);
     if (pendingText.isEmpty && drafts.isEmpty) return;
 
     HapticFeedback.mediumImpact();
@@ -999,9 +1008,7 @@ class _EscalationReviewScreenState extends State<EscalationReviewScreen> {
   Widget _buildDecisionPane(BuildContext context, FleetPalette p) {
     final item = _liveItem;
     final drafts = widget.store.draftAnnotationsFor(item.id);
-    final pendingAnswer = _replyController.text.trim().isNotEmpty
-        ? _replyController.text.trim()
-        : (_selectedOption ?? item.recommendation ?? '');
+    final pendingAnswer = _pendingAnswer(item);
     final canSendAnswer = pendingAnswer.isNotEmpty || drafts.isNotEmpty;
     final canSendDiscuss =
         _replyController.text.trim().isNotEmpty || drafts.isNotEmpty;
@@ -1065,8 +1072,17 @@ class _EscalationReviewScreenState extends State<EscalationReviewScreen> {
           ),
         ],
 
-        // Structured / visual options
-        if (item.structuredOptions.isNotEmpty) ...[
+        // Early choices, or structured / visual options
+        if (item.choices.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          EarlyChoicesList(
+            choices: item.choices,
+            picked: _pickedChoices,
+            enabled: item.isClaimable,
+            onPick: (id, answer) =>
+                setState(() => _pickedChoices[id] = answer),
+          ),
+        ] else if (item.structuredOptions.isNotEmpty) ...[
           const SizedBox(height: 14),
           EscalationOptionsList(
             item: item,
@@ -1181,7 +1197,9 @@ class _EscalationReviewScreenState extends State<EscalationReviewScreen> {
             children: [
               LinearButton(
                 key: const Key('review_answer_btn'),
-                label: drafts.isNotEmpty
+                label: item.choices.isNotEmpty
+                    ? 'Save choices'
+                    : drafts.isNotEmpty
                     ? 'Send Answer (+${drafts.length})'
                     : (pendingAnswer.isNotEmpty &&
                             _replyController.text.trim().isEmpty &&

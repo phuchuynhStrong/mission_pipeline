@@ -2,6 +2,50 @@ import 'package:fleet_mobile/models/fleet_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  group('Early choices', () {
+    final item = EscalationItem.fromJson({
+      'id': 'i1',
+      'station': 'early_choices',
+      'question': '2 choices',
+      'status': 'open',
+      'options': ['Keep the marked answers'],
+      'choices': [
+        {
+          'id': 'A2',
+          'topic': 'Buttons on the page',
+          'marked': 'Add to a More menu',
+          'others': ['Leave out'],
+          'why': 'the panel has them',
+        },
+        {'id': 'A5', 'topic': 'Summary', 'marked': 'Above', 'others': null},
+        {'id': '', 'marked': 'bad'},
+        'bad',
+      ],
+    });
+
+    test('parses choices and skips bad rows', () {
+      expect(item.choices.map((c) => c.id), ['A2', 'A5']);
+      expect(item.choices.first.answers, ['Add to a More menu', 'Leave out']);
+      expect(item.choices.last.answers, ['Above']);
+      expect(EscalationItem.fromJson({'id': 'x'}).choices, isEmpty);
+    });
+
+    test('answer text names only what differs from the marked answers', () {
+      expect(earlyChoicesAnswer(item.choices, {}), 'Keep the marked answers');
+      expect(
+        earlyChoicesAnswer(item.choices, {'A2': 'Add to a More menu'}),
+        'Keep the marked answers',
+      );
+      expect(
+        earlyChoicesAnswer(item.choices, {
+          'A2': 'Leave out',
+          'A5': 'Above',
+        }, ownWords: ' as the web does '),
+        'A2: Leave out\nas the web does',
+      );
+    });
+  });
+
   group('FleetState.fromJson', () {
     test('parses complete Hub /api/state payload accurately', () {
       final state = FleetState.fromJson({

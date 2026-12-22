@@ -22,7 +22,7 @@
   state.py file append <slug> <id> <name>          # stdin appended under a lock (parallel workers lose no row)
   state.py count <slug> <id> <name>                # counters[name] += 1 -> "<value> <limit|->"; exit 5 over the limit
   state.py escalate <slug> <id> --station S --question Q [--option O]... [--recommendation R] [--detail PATH]
-                    [--msg-id M --from-handle H]    # one inbox item in ROOT/escalations/ -> prints its id
+                    [--msg-id M --from-handle H] [--choices FILE]    # one inbox item in ROOT/escalations/ -> prints its id
   state.py lane <slug> <id> start --role R --name N [--dispatch D]   # one agent bar on the inbox timeline
   state.py metrics add <slug> <id> --merged-at ISO --merge-sha SHA [--pr-created-at ISO]   # one line in metrics.jsonl
   state.py metrics set <line id> risk.phuc=Medium validate.phuc_verdict=right reverted='{"at":..}' precheck.qa_escapes=1 | list
@@ -743,7 +743,9 @@ def read_rules():
                 if not isinstance(e, dict):
                     raise ValueError(line)
                 if "text" in e:
-                    out[e.get("id")] = e
+                    if not all(isinstance(e.get(k), str) for k in ("id", "at", "kind", "text")):
+                        raise ValueError(line)
+                    out[e["id"]] = e
                 elif e.get("ended") and e.get("id") in out:
                     out[e["id"]] = {**out[e["id"]], "ended": e["ended"], "reason": e.get("reason") or ""}
     except (ValueError, OSError):
@@ -768,7 +770,7 @@ def cmd_rule(a):
         if not text:
             print("refused: empty rule", file=sys.stderr)
             sys.exit(3)
-        same = next((r for r in known.values() if r["text"] == text and not r.get("ended")), None)
+        same = next((r for r in known.values() if (r["text"], r["kind"]) == (text, a.kind) and not r.get("ended")), None)
         rid = same["id"] if same else f"R{len(known) + 1}"
         if not same:
             append_text(RULES, json.dumps({"id": rid, "at": now(), "kind": a.kind, "text": text}))
@@ -858,7 +860,7 @@ def cmd_file(a):
 COORD_CHAT = os.path.join(ROOT, "coordinator-chat.json")  # persistent user <-> coordinator chat (no mission)
 MAX_CHAT_MESSAGES = 200
 STATIONS = ["review", "greptile", "implementer_failed", "escalation", "validate", "risk_gate", "question", "precheck", "ui_review", "qa_confirm",
-            "recheck", "epic_wait", "coordinator"]
+            "recheck", "epic_wait", "coordinator", "early_choices"]
 CLOSABLE = ("open", "delivery_failed")
 PENDING = ("open", "sending", "delivery_failed")  # escalate reuses (open, no answer) or replaces these
 SENDING_STALE_S = 60  # escalate-close also closes a "sending" item not updated for this long
@@ -1050,7 +1052,27 @@ def closable(item):
     return (datetime.datetime.now().astimezone() - updated).total_seconds() > SENDING_STALE_S
 
 
+def read_choices(p):
+    """The questions of an early_choices item: [{id, topic, marked, others, why}] (mission_ops.py choices writes them)."""
+    try:
+        with open(p, encoding="utf-8") as f:
+            rows = json.load(f)
+        out = [{"id": str(c["id"]), "topic": str(c["topic"]), "marked": str(c["marked"]),
+                "others": [str(o) for o in c.get("others") or []], "why": str(c.get("why") or "")} for c in rows]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        print(f"refused: bad choices file {p}: {e.__class__.__name__}", file=sys.stderr)
+        sys.exit(3)
+    if not out:
+        print(f"refused: no choices in {p}", file=sys.stderr)
+        sys.exit(3)
+    return out
+
+
 def cmd_escalate(a):
+    choices = read_choices(a.choices) if getattr(a, "choices", None) else None
+    if choices and a.station != "early_choices":
+        print("refused: --choices needs --station early_choices", file=sys.stderr)
+        sys.exit(3)
     is_general = bool(getattr(a, "general", False)) or (a.slug in (None, "-") and a.id in (None, "-"))
     if bool(a.msg_id) != bool(a.from_handle):
         print("refused: --msg-id and --from-handle go together", file=sys.stderr)
@@ -1150,6 +1172,8 @@ def cmd_escalate(a):
     }
     if title:
         item["title"] = title
+    if choices:
+        item["choices"] = choices
     if detail_snapshot:
         item["detail_snapshot"] = detail_snapshot
     if resolved_by:
@@ -2528,6 +2552,10 @@ def cmd_epic(a):
             m = kid_of(a.slug, c)
             if not m or m.get("stage") != "queue" or (m.get("stages", {}).get("queue") or {}).get("status") != "active":
                 continue
+            # the owner changed an early choice: the spec and the plan are not ready until that planner is settled
+            planner = m.get("choices_planner")
+            if m.get("choices_pending") or (planner and planner not in (m.get("settled") or [])):
+                continue
             if all(is_merged(kid_of(a.slug, w)) for w in m.get("waits_for") or []):
                 print(c)
     elif act == "blocked":
@@ -2608,6 +2636,7 @@ def main():
     es.add_argument("--option", action="append"); es.add_argument("--option-json", action="append")
     es.add_argument("--recommendation"); es.add_argument("--detail")
     es.add_argument("--msg-id"); es.add_argument("--from-handle")
+    es.add_argument("--choices")  # early_choices: the file that `mission_ops.py choices` wrote
     es.add_argument("--resolved-by"); es.add_argument("--decision"); es.set_defaults(fn=cmd_escalate)
     ec = sub.add_parser("escalate-close"); ec.add_argument("slug", nargs="?"); ec.add_argument("id", nargs="?")
     ec.add_argument("--general", action="store_true"); ec.add_argument("--reason")
