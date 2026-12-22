@@ -34,6 +34,9 @@ export type Mission = {
   merged?: boolean
   /** Absent on missions from before the switches: every switch is off. */
   flow?: MissionFlow
+  /** Built on missions that are not merged yet (scripts/stack.py): the branch `stack/<id>`, the awaited heads in it, its own head, and the
+   * head of the base once all of them are merged. Absent before the start and after the last merge. */
+  stack?: { ref: string; on: Record<string, string>; head: string; base: string }
 }
 
 /** One epic record from `epics/<repo>/<id>.json`. `status`: chunking | planning | ordering | building | done | aborted. */

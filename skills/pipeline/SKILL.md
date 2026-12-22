@@ -114,6 +114,8 @@ default does not touch a running mission. A mission without `flow` has all switc
 
 - `flow.<name>` is true → read the reference file of that switch (listed below when it exists) and follow it where it differs
   from this skill. All switches off → this skill is the whole flow.
+- `flow.stack` → `references/stack.md`: an epic child builds on awaited missions that are proved, but not merged yet. Read it also
+  for a mission that a child with this switch waits for.
 - The user asks for a part on one mission → `--flow <name>=on` at `state.py new` (`=off` for without; repeat it for more names).
 - The user asks to change the default for new missions → `state.py flow set <name> on|off`. Never change it on your own.
   `state.py flow list` prints the defaults. Exit 3 = a bad name or value, nothing was written: tell the user.

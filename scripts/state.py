@@ -35,7 +35,7 @@
   state.py lane <slug> <id> end (--dispatch D | --role R --name N) [--outcome succeeded|failed]
   state.py role list [--json] | get <role> [--json] [--flags]
   state.py epic new <slug> <eid> --run-id R (--children a,b | --kept-tickets T1,T2 [--joined j1]) [--ticket T --title S --repo P --base-branch B]
-  state.py epic set <slug> <eid> k=v.. | show | path | list [--all] | status | ready | blocked <slug> <eid>
+  state.py epic set <slug> <eid> k=v.. | show | path | list [--all] | status | ready | stacked | blocked <slug> <eid>
                     # status: chunking | waiting <n> | all-planned | all-closed
   state.py epic apply-chunks <slug> <eid> (<chunks.json> | --solo)  # exit 3 + one reason line on bad chunks
   state.py epic regroup <slug> <eid>                                # reset pre-build children into chunking; prints JSON

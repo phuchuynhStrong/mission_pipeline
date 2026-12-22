@@ -25,6 +25,8 @@
   mission_ops.py diff-check <slug> <id>              # Pre-review static diff audit -> diff-check.json + .md (exit 1 on error)
   mission_ops.py lessons <slug> <id> [--days 30]     # Recent repo gate-block lessons -> factory-lessons.md
   mission_ops.py freeze-cases <slug> <id>            # cases_hash <- the spec's cases block; prints it
+  mission_ops.py stack-start|stack-sync|stack-pr [--ready]|stack-restart|stack-drop <slug> <id>
+                                                     # build on missions that are not merged: stack.py, references/stack.md
   mission_ops.py patterns-add <slug> <id> --stage S --key K [--class C]
   mission_ops.py patterns-escaped <slug> <id> --ticket T
   mission_ops.py patterns-repeat [--min 2] [--notice]  # keys seen in <min> or more missions, one JSON line each
@@ -33,7 +35,7 @@ Each one reads the mission with state.load and touches only its repo, worktree,
 branch and files folder (ROOT/files/<slug>/<id>/). Exit codes: 0 ok, 3 refused or
 bad mission, 2 merge-watch timeout, 1 prep-status not committed, a gate that failed or a comment-check hit; a failing git/gh step
 passes its exit code through with its output on stderr. A gate reads only and writes only its own error file
-`gate-<stage>.md` and the pattern log; `freeze-cases` is the one command here that writes mission state. Never --force, --no-verify or --amend.
+`gate-<stage>.md` and the pattern log; `freeze-cases` and the stack commands write mission state. Never --force, --no-verify or --amend.
 """
 import argparse, http.client, json, os, re, shutil, subprocess, sys, time, urllib.parse, urllib.request
 
