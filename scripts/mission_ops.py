@@ -43,6 +43,7 @@ import state  # noqa: E402
 import gates  # noqa: E402
 import quality_gates  # noqa: E402
 import flow_rules  # noqa: E402
+import wave  # noqa: E402
 
 GIT_STATE = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
 
@@ -1101,7 +1102,7 @@ def main():
     pr = sub.add_parser("patterns-repeat")
     pr.add_argument("--min", type=int, default=2)
     pr.add_argument("--notice", action="store_true")
-    cmds = {}
+    cmds = wave.add_commands(sub, sys.modules[__name__])
     for name, fn in (("docs-commit", cmd_docs_commit), ("prep-commit", cmd_prep_commit),
                      ("prep-status", cmd_prep_status), ("remove-old-plan", cmd_remove_old_plan),
                      ("move-doc", cmd_move_doc), ("push", cmd_push), ("checkpoint", cmd_checkpoint), ("fetch-base", cmd_fetch_base), ("pr-split", cmd_pr_split),
@@ -1157,6 +1158,12 @@ def main():
     if a.cmd == "patterns-repeat":  # across missions: no mission argument
         try:
             return patterns_repeat(a)
+        except Refused as e:
+            print(f"refused: {e}", file=sys.stderr)
+            return 3
+    if a.cmd == "wave-config":  # for all missions: no mission argument
+        try:
+            return wave.cmd_config(a, sys.modules[__name__]) or 0
         except Refused as e:
             print(f"refused: {e}", file=sys.stderr)
             return 3

@@ -7,7 +7,7 @@ State: m["wave"] = {"head", "at", "open": [gates that run], "gates": {gate: {"at
                     "results": {gate: {"verdict", "report", "line", "text"}}, "end": "" while it runs}.
 The coordinator steps are in skills/pipeline/references/wave.md.
 """
-import re
+import argparse, contextlib, fcntl, io, json, os, re, time
 
 import flow_rules
 import state
@@ -145,4 +145,369 @@ def join(parts):
     v = flow_rules.precheck_verdict({**out, "gate": "RED" if red else ""})
     out["gate"] = "RED" if red or v["failed"] or (v["next"] == "stop" and v["passed"]) else \
         "GREEN" if v["next"] == "go" and not v["not_checked"] else "BLOCKED"
+    return out
+
+
+# ---------- config: one value for all missions ----------
+CONFIG = os.path.join(state.ROOT, "wave.json")
+
+
+def read_config():
+    """{"draft_pr": bool, "live_devices": int}. No file or a bad value = the default."""
+    try:
+        with open(CONFIG) as f:
+            raw = json.load(f)
+    except (OSError, ValueError):
+        raw = {}
+    raw = raw if isinstance(raw, dict) else {}
+    n = raw.get("live_devices")
+    return {"draft_pr": raw.get("draft_pr") is not False, "live_devices": n if type(n) is int and n > 0 else 1}
+
+
+def cmd_config(a, ops):
+    config = read_config()
+    for pair in a.pairs:
+        name, _, value = pair.partition("=")
+        if name == "draft_pr" and value in ("on", "off"):
+            config[name] = value == "on"
+        elif name == "live_devices" and re.fullmatch(r"[1-9]\d?", value):
+            config[name] = int(value)
+        else:
+            raise ops.Refused(f"{pair} (draft_pr=on|off, live_devices=<1 to 99>)")
+    if a.pairs:
+        state.write_json(CONFIG, config)
+    print(json.dumps(config))
+
+
+# ---------- commands of a wave ----------
+EXIT = {"pass": 0, "wait": 4, "card": 5, "fix": 6, "old": 7, "ended": 8, "again": 9}
+
+
+@contextlib.contextmanager
+def locked(a, ops):
+    """One wave command at a time for a mission: two verdicts that come together are both kept."""
+    os.makedirs(ops.files_dir(a), exist_ok=True)
+    with open(os.path.join(ops.files_dir(a), "wave.lock"), "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield state.load(a.slug, a.id)
+
+
+def head_of(m, ops):
+    wt = ops.stage(m, "worktree", "path")
+    if not wt:
+        raise ops.Refused("mission has no worktree path")
+    return ops.git(wt, "rev-parse", "HEAD").stdout.strip()
+
+
+def wave_of(m, ops):
+    if not isinstance(m.get("wave"), dict):
+        raise ops.Refused("mission has no wave: run wave-start")
+    return m["wave"]
+
+
+def ask(ops, fn, a, m, **args):
+    """(exit code, what it printed) of another command of mission_ops.py."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = fn(argparse.Namespace(slug=a.slug, id=a.id, **args), m) or 0
+    return code, out.getvalue().strip()
+
+
+def set_pass(m, gate, head, ops):
+    st, started, passed = ops.gate_fields(m, gate)
+    st.pop(started, None)
+    st[passed] = head
+
+
+def said(wave, gates):
+    return "; ".join(f"{g}: {wave['results'][g].get('line') or wave['results'][g]['verdict']}" for g in gates)
+
+
+def page_of(report):
+    """The page that the owner opens for one report: its fixes page when the worker wrote one."""
+    fixes = re.sub(r"\.md$", "-fixes.html", report or "")
+    return fixes if fixes != report and os.path.isfile(fixes) else report
+
+
+def card_page(a, wave, ops):
+    """One page for the card: the page of the one report, or a page with every report that asks for something."""
+    gates = to_fix(wave)
+    reports = {g: wave["results"][g].get("report") or "" for g in gates}
+    if len(gates) == 1 and reports[gates[0]]:
+        return page_of(reports[gates[0]])
+    text = [f"# {len(gates)} check(s) ask for something", ""]
+    for g in gates:
+        text += [f"## {g}: {wave['results'][g]['verdict']}", "", wave["results"][g].get("line") or "", ""]
+        if reports[g]:
+            text += [f"Report: {page_of(reports[g])}", ""]
+        if reports[g].endswith(".md"):
+            with contextlib.suppress(OSError):
+                with open(reports[g], encoding="utf-8", errors="replace") as f:
+                    text += [f.read().strip(), ""]
+    p = os.path.join(ops.files_dir(a), "wave-card.md")
+    state.write_text(p, "\n".join(text))
+    return p
+
+
+def show(a, m, ops):
+    """Print the result as one word and one line; the exit code says the same."""
+    wave = wave_of(m, ops)
+    word, gates = outcome(wave, head_of(m, ops))
+    if word == "wait":
+        start, over = not_started(m, wave), late(wave, time.time())
+        note = lambda g: " (after the precheck)" if g == "ui_review" and "precheck" in gates else \
+            " (late)" if g in over else " (no worker: start it)" if g in start else ""
+        line = ", ".join(g + note(g) for g in gates)
+    elif word == "card":
+        station = "ui_review" if gates[0] == "ui_code" else gates[0]
+        line = f"{station} | {card_page(a, wave, ops)} | {said(wave, gates)}"
+    elif word == "fix":
+        line = said(wave, gates)
+    else:
+        line = {"pass": f"all checks passed on {wave['head'][:10]}",
+                "old": f"all checks passed on {wave['head'][:10]}, but the branch has a newer commit: run wave-start",
+                "ended": wave.get("end") or ""}[word]
+    print(f"{word}: {' '.join(line.split())}")
+    return EXIT[word]
+
+
+def cmd_start(a, _, ops):
+    with locked(a, ops) as m:
+        build = (m.get("stages") or {}).get("build") or {}
+        if not state.flow_on(m, "wave"):
+            raise ops.Refused("the switch wave is off for this mission")
+        if build.get("status") != "done" or (state.flow_on(m, "live_cases") and build.get("live") not in ("done", "skipped")):
+            raise ops.Refused("the build has not ended")
+        ops.pr_number(m)
+        head, wave = head_of(m, ops), m.get("wave") or {}
+        if wave and not wave.get("end") and wave.get("head") == head:  # a restart: this wave runs
+            print(json.dumps({"head": head, "open": wave["open"], "run": {}, "skipped": {}, "running": True}))
+            return 0
+        checks = ["review", "greptile"] + (["precheck"] if state.mission_tickets(m) else [])
+        if ask(ops, ops.cmd_ui_changed, a, m)[1].startswith("yes"):
+            checks += ["ui_code", "ui_review"]
+        run, skipped = {}, {}
+        for g in (g for g in ORDER if g in checks):
+            try:
+                code, line = ask(ops, ops.cmd_gate_needed, a, m, gate=g)
+            except (ops.Refused, ops.Failed) as e:  # in doubt a check runs
+                code, line = 0, f"run all: {e}"
+            (skipped if code == 4 else run)[g] = line
+        if "ui_review" in run and "precheck" not in run and not ops.stage(m, "precheck", "path"):
+            skipped["ui_review"] = "skip: no pictures; the UI check from the code stands"
+            del run["ui_review"]
+        m, at = state.load(a.slug, a.id), state.now()  # gate-needed saved the mission
+        m["wave"] = {"head": head, "at": at, "open": list(run), "results": {}, "end": "",
+                     "gates": {g: {"at": at} for g in run if g != "ui_review" or "precheck" not in run}}
+        state.save(a.slug, a.id, m)
+        print(json.dumps({"head": head, "open": list(run), "run": run, "skipped": skipped, "running": False}))
+
+
+def record(m, gate, verdict, a, ops):
+    """The stage fields that the pages, the metrics and the later steps read."""
+    st = m.setdefault("stages", {}).setdefault(flow_rules.GATE_STAGES[gate][0], {})
+    if gate == "review":
+        st.update(verdict=verdict, status="done")
+    elif gate == "ui_code":
+        st.update(code_verdict=verdict, code_path=a.report or "")
+    elif gate == "ui_review":
+        st.update(verdict=verdict, path=a.report or "", status="done")
+    elif gate == "precheck":
+        st.update(status="done", **({"path": a.report} if a.report else {}))
+    elif gate == "greptile":
+        score = re.search(r"\b\d(?:\.\d)?/5\b", a.line or "")
+        if score:
+            st["greptile"] = score.group(0)
+        elif not st.get("greptile") and (verdict == "pass" or (verdict == "none" and not st.get("draft"))):
+            st["greptile"] = "none"  # the later rounds do not wait again; on a draft its silence says nothing
+
+
+def close_gate(wave, gate, verdict, report="", line="", text=""):
+    wave["open"] = [g for g in wave["open"] if g != gate]
+    wave["results"][gate] = {"verdict": verdict, "report": report or "", "line": line or "", "text": text or ""}
+
+
+def cmd_store(a, _, ops):
+    try:
+        verdict = verdict_of(a.gate, a.verdict)
+    except ValueError as e:
+        raise ops.Refused(str(e))
+    doc = None
+    if a.json:
+        with contextlib.suppress(OSError, ValueError), open(a.json, encoding="utf-8") as f:
+            doc = json.load(f)
+    with locked(a, ops) as m:
+        wave = wave_of(m, ops)
+        if a.gate in ASKS:
+            if wave.get("end"):
+                print("old: this wave is over: use Back to build")
+                return EXIT["old"]
+            before = (wave["results"].get(a.gate) or {}).get("text") or ""
+            close_gate(wave, a.gate, verdict, a.report, a.line, "\n".join(x for x in (before, a.user_text) if x))
+            state.save(a.slug, a.id, m)
+            return show(a, m, ops)
+        if bool(a.dispatch) == bool(a.head):
+            raise ops.Refused("give --dispatch <id> of the worker, or --head <sha> for a result without a worker")
+        old = "this wave is over" if wave.get("end") else \
+            "it is for another commit" if (a.head and a.head != wave["head"]) or (a.dispatch and not belongs(m, wave, a.dispatch)) else \
+            f"{a.gate} has a verdict or does not run in this wave" if a.gate not in wave["open"] else ""
+        if old:
+            print(f"old: {a.gate} not stored: {old}")
+            return EXIT["old"]
+        if a.gate == "ui_review" and "precheck" in wave["open"]:
+            print("the precheck comes before the UI/UX review")
+            return 3
+        run = wave["gates"].setdefault(a.gate, {"at": state.now()})
+        pre = m.setdefault("stages", {}).setdefault("precheck", {})
+        again = (verdict == "retry" and not pre.get("retried")) or (verdict == "failed" and a.gate != "precheck" and not run.get("again"))
+        if again:
+            if verdict == "retry":
+                pre["retried"] = True
+            run.update(at=state.now(), again=True)
+            state.save(a.slug, a.id, m)
+            print(f"again: {a.gate}: {' '.join((a.line or verdict).split())}")
+            return EXIT["again"]
+        setup_broken = verdict == "retry"  # for the second time: not one case ran, so there are no pictures
+        verdict = "stop" if setup_broken else verdict
+        close_gate(wave, a.gate, verdict, a.report, a.line)
+        record(m, a.gate, verdict, a, ops)
+        silent_draft = a.gate == "greptile" and verdict in ("none", "unknown") and ops.stage(m, "pr", "draft")
+        if verdict in ("pass", "skipped", "none", "unknown") and not silent_draft:
+            set_pass(m, a.gate, wave["head"], ops)
+        if a.gate == "precheck" and "ui_review" in wave["open"]:
+            if not setup_broken and after_precheck(verdict, doc):
+                wave["gates"]["ui_review"] = {"at": state.now()}
+            else:
+                close_gate(wave, "ui_review", "skipped", line="no pictures; the UI check from the code stands")
+                if verdict == "skipped":
+                    set_pass(m, "ui_review", wave["head"], ops)
+        state.save(a.slug, a.id, m)
+        return show(a, m, ops)
+
+
+def cmd_result(a, _, ops):
+    with locked(a, ops) as m:
+        return show(a, m, ops)
+
+
+def cmd_accept(a, _, ops):
+    """The owner accepts what the card shows. A review without its own yes goes to the build with his words, as today."""
+    with locked(a, ops) as m:
+        wave = wave_of(m, ops)
+        word, gates = outcome(wave, head_of(m, ops))
+        if word != "card":
+            return show(a, m, ops)
+        if wave["results"].get("review", {}).get("verdict") == "failed":
+            raise ops.Refused("the review has no verdict: run it again (wave-again --gate review)")
+        for g in gates:
+            if g == "review":
+                wave["results"][g].update(verdict="fix", text="Accept as is")
+            else:
+                wave["results"][g]["verdict"] = "accepted"
+                set_pass(m, g, wave["head"], ops)
+        state.save(a.slug, a.id, m)
+        return show(a, m, ops)
+
+
+def cmd_again(a, _, ops):
+    """The owner says "Check again": one gate opens again on the same commit; the other verdicts stay."""
+    with locked(a, ops) as m:
+        wave = wave_of(m, ops)
+        if wave.get("end") or a.gate not in wave["results"]:
+            raise ops.Refused(f"{a.gate} has no verdict in a wave that runs")
+        gates = [a.gate] + (["ui_review"] if a.gate == "precheck" and "ui_review" in wave["results"] else [])
+        for g in gates:
+            wave["results"].pop(g)
+            st, _, passed = ops.gate_fields(m, g)
+            st.pop(passed, None)
+            wave["gates"].pop(g, None)
+        wave["gates"][a.gate] = {"at": state.now()}
+        wave["open"] = [g for g in ORDER if g in wave["open"] + gates]
+        if a.gate == "precheck":
+            m["stages"]["precheck"]["walk"] = "all"
+        state.save(a.slug, a.id, m)
+        return show(a, m, ops)
+
+
+def cmd_fix(a, _, ops):
+    """One Back to build for every report of the wave. The second call prints the same request and writes nothing."""
+    with locked(a, ops) as m:
+        wave = wave_of(m, ops)
+        if wave.get("end") == "fix":
+            print(json.dumps(wave["fix"]))
+            return 0
+        word, _ = outcome(wave, head_of(m, ops))
+        if word not in ("fix", "card"):
+            raise ops.Refused(f"the wave has nothing to fix ({word})")
+        gates = to_fix(wave)
+        diff = os.path.join(ops.files_dir(a), "precheck-fixes.diff")
+        line = said(wave, gates) + (f"; fixes diff {diff}" if "precheck" in gates and os.path.isfile(diff) else "")
+        texts = [wave["results"][g].get("text") for g in gates] + [a.user_text]
+        _, out = ask(ops, ops.cmd_gate_block, a, m, gate="ui_review" if gates[0] == "ui_code" else gates[0], line=" ".join(line.split()),
+                     report=[r for r in (wave["results"][g].get("report") for g in gates) if r], user_text="\n".join(t for t in texts if t))
+        m = state.load(a.slug, a.id)  # gate-block can save the mission
+        m["wave"].update(end="fix", fix={**json.loads(out), "gates": gates})
+        state.save(a.slug, a.id, m)
+        print(json.dumps(m["wave"]["fix"]))
+
+
+def cmd_end(a, _, ops):
+    """The wave is over for a reason outside it (merged, closed, aborted): later verdicts are refused."""
+    with locked(a, ops) as m:
+        if isinstance(m.get("wave"), dict) and not m["wave"].get("end"):
+            m["wave"]["end"] = a.reason
+            state.save(a.slug, a.id, m)
+        print(f"ended: {(m.get('wave') or {}).get('end') or 'no wave'}")
+
+
+def cmd_watch(a, _, ops):
+    """Background, no model: a check whose worker died never sends mail. Exit 5 = a gate is late, 0 = the wave is over."""
+    at = wave_of(state.load(a.slug, a.id), ops).get("at")
+    while True:
+        m = state.load(a.slug, a.id)
+        wave = m.get("wave") or {}
+        if wave.get("at") != at or wave.get("end") or not wave.get("open") or m.get("stage") in state.TERMINAL:
+            print(f"the wave of {a.id} has no open check any more")
+            return 0
+        over = late(wave, time.time())
+        if over:
+            print("late: " + ", ".join(f"{g} (more than {LIMIT_MIN[g]} min)" for g in over))
+            return 5
+        time.sleep(a.interval)
+
+
+def cmd_greptile(a, m, ops):
+    """greptile-wait for the commit of the wave. The last line is `wrote|none|unknown <head>`, for wave-store --head."""
+    head = wave_of(m, ops)["head"]
+    code = ops.cmd_greptile_wait(a, m)
+    if code == 6:
+        code = ops.cmd_greptile_wait(a, m)
+    print({0: "wrote", 4: "none"}.get(code, "unknown") + f" {head}")
+    return code
+
+
+def add_commands(sub, ops):
+    """The parsers of this file; returns {name: function(a, m)} for the missions, and the config command apart."""
+    sub.add_parser("wave-config").add_argument("pairs", nargs="*", metavar="name=value")
+    out = {}
+
+    def add(name, fn, *args):
+        s = sub.add_parser(name)
+        s.add_argument("slug")
+        s.add_argument("id")
+        for flag, kw in args:
+            s.add_argument(flag, **kw)
+        out[name] = (lambda a, m: fn(a, m, ops), s)
+
+    need, free = {"required": True}, {"default": ""}
+    add("wave-start", cmd_start)
+    add("wave-store", cmd_store, ("--gate", {**need, "choices": ORDER + ASKS}), ("--verdict", need), ("--dispatch", free), ("--head", free),
+        ("--report", free), ("--line", free), ("--json", free), ("--user-text", free))
+    add("wave-result", cmd_result)
+    add("wave-accept", cmd_accept)
+    add("wave-again", cmd_again, ("--gate", {**need, "choices": ORDER}))
+    add("wave-fix", cmd_fix, ("--user-text", free))
+    add("wave-end", cmd_end, ("--reason", need))
+    add("wave-watch", cmd_watch, ("--interval", {"type": float, "default": 60}))
+    add("wave-greptile", cmd_greptile, ("--interval", {"type": float, "default": 30}), ("--deadline", {"type": float, "default": 600}))
     return out

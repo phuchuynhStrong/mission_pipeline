@@ -2,11 +2,12 @@
 
 The rules run without files. The commands run on a temp repo with a temp HOME and a fake `gh` (OpsCase).
 """
-import os, sys, unittest
+import json, os, subprocess, sys, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import wave  # noqa: E402
+from mission_ops_test import OPS, OpsCase, git  # noqa: E402
 
 T0 = "2026-01-01T10:00:00+00:00"
 
@@ -146,6 +147,321 @@ class SplitJoinTest(unittest.TestCase):
         a = {"cases": [{"id": "c1", "vc": "VC-01", "result": "passed"}, {"id": "c2", "title": "VC-10 other", "result": "passed"}]}
         doc = wave.join([self.part(["VC-01", "VC-1"], a)])
         self.assertEqual([c["result"] for c in doc["cases"]], ["passed", "passed", "not-run"])
+
+
+class WaveCase(OpsCase):
+    """A mission with the switch on, a build that is done, an open PR and one UI file in its diff."""
+
+    def setUp(self):
+        super().setUp()
+        self.mission()
+        os.makedirs(self.files, exist_ok=True)
+        git("-C", self.wt, "checkout", "-q", "-b", "feature/m1-x")
+        self.commit("app/lib/screens/a.dart", "one\n")
+        self.change(lambda m: (m.update(flow={"wave": True}, events=[]), m["stages"].update(build={"status": "done"})))
+        self.fake_gh("exit 1\n")
+
+    def commit(self, path, text):
+        self.write(os.path.join(self.wt, path), text)
+        git("-C", self.wt, "add", "-A")
+        git("-C", self.wt, "commit", "-q", "-m", "x")
+
+    @property
+    def head(self):
+        return git("-C", self.wt, "rev-parse", "HEAD").stdout.strip()
+
+    @property
+    def path(self):
+        return os.path.join(self.root, "app", "m1.json")
+
+    def state(self):
+        return json.loads(self.read(self.path))
+
+    def change(self, fn):
+        m = self.state()
+        fn(m)
+        self.write(self.path, json.dumps(m))
+
+    def run_ops(self, cmd, *args, code=None):
+        r = self.ops(cmd, "app", "m1", *args)
+        if code is not None:
+            self.assertEqual(r.returncode, code, r.stdout + r.stderr)
+        return r.stdout.strip()
+
+    def start(self):
+        return json.loads(self.run_ops("wave-start", code=0))
+
+    def worker(self, dispatch, at=None):
+        at = at or self.state()["wave"]["at"]
+        self.change(lambda m: m["events"].append(lane(dispatch, at)))
+        return dispatch
+
+    def store(self, gate, verdict, *extra, code=None):
+        return self.run_ops("wave-store", "--gate", gate, "--verdict", verdict, "--head", self.state()["wave"]["head"], *extra, code=code)
+
+    def all_pass(self, but=()):
+        for gate, word in (("review", "APPROVED"), ("ui_code", "APPROVED"), ("greptile", "GREPTILE_OK:"), ("precheck", "go"), ("ui_review", "APPROVED")):
+            if gate not in but:
+                self.store(gate, word)
+
+
+class WaveStartTest(WaveCase):
+    def test_all_checks_start_on_one_commit(self):
+        out = self.start()
+        self.assertEqual((out["head"], out["open"]), (self.head, ["review", "precheck", "greptile", "ui_code", "ui_review"]))
+        self.assertEqual(self.state()["wave"]["open"], out["open"])
+        self.assertIn("run all", out["run"]["review"])
+
+    def test_no_ui_file_and_no_ticket(self):
+        self.change(lambda m: m.update(ticket=""))
+        self.assertEqual(self.start()["open"], ["review", "greptile", "ui_code"])  # no precheck, so no pictures to review
+        git("-C", self.wt, "rm", "-q", "app/lib/screens/a.dart")
+        self.commit("app/lib/b.dart", "x\n")
+        self.assertEqual(self.start()["open"], ["review", "greptile"])
+
+    def test_a_restart_changes_nothing(self):
+        self.start()
+        self.store("review", "APPROVED")
+        before = self.state()["wave"]
+        self.assertEqual(self.start()["open"], ["precheck", "greptile", "ui_code", "ui_review"])
+        self.assertEqual(self.state()["wave"], before)
+
+    def test_refused_when_the_switch_is_off_or_the_build_runs(self):
+        for change in (lambda m: m.update(flow={}), lambda m: m["stages"]["build"].update(status="active"),
+                       lambda m: m["flow"].update(live_cases=True), lambda m: m["stages"]["pr"].update(number=None)):
+            before = self.state()
+            self.change(change)
+            self.run_ops("wave-start", code=3)
+            self.assertNotIn("wave", self.state())
+            self.write(self.path, json.dumps(before))
+        self.change(lambda m: (m["flow"].update(live_cases=True), m["stages"]["build"].update(live="skipped")))
+        self.start()
+
+
+class WaveStoreTest(WaveCase):
+    def test_one_fix_request_for_all_reports_only_at_the_end(self):
+        self.start()
+        self.assertTrue(self.store("review", "FIX:", "--line", "a guard is missing", "--report", "/r/review.md", code=4).startswith("wait: "))
+        self.run_ops("wave-fix", code=3)  # a check still runs
+        self.store("ui_code", "APPROVED", code=4)
+        self.store("greptile", "GREPTILE_OK:", "--line", "GREPTILE_OK: 4/5 — fine", code=4)
+        self.store("precheck", "go", code=4)
+        self.assertEqual(self.store("ui_review", "FIX:", "--line", "text is cut", "--report", "/r/ui.md", code=6)[:4], "fix:")
+        out = json.loads(self.run_ops("wave-fix", code=0))
+        text = self.read(out["path"])
+        for want in ("gate: review", "report: /r/review.md", "report: /r/ui.md", "a guard is missing", "text is cut"):
+            self.assertIn(want, text)
+        self.assertEqual(json.loads(self.run_ops("wave-fix", code=0)), out)  # after a restart: the same request
+        self.assertEqual(len(self.read(os.path.join(self.root, "gate-blocks.jsonl")).splitlines()), 1)
+        self.run_ops("wave-result", code=8)
+        self.assertEqual(self.state()["stages"]["pr"]["greptile"], "4/5")
+
+    def test_a_pass_stays_valid_when_another_gate_sends_the_wave_back(self):
+        self.start()
+        self.store("precheck", "go")
+        self.store("review", "FIX:")
+        self.assertEqual(self.state()["stages"]["precheck"]["passed_head"], self.head)
+        self.assertNotIn("passed_head", self.state()["stages"]["review"])
+        for g in ("ui_code", "ui_review"):
+            self.store(g, "APPROVED")
+        self.store("greptile", "none")
+        self.run_ops("wave-fix", code=0)
+        self.commit("docs/superpowers/specs/x.md", "doc\n")
+        self.assertEqual(self.start()["open"], ["review"])
+
+    def test_a_verdict_for_an_older_commit_is_refused(self):
+        self.start()
+        old, old_head = self.worker("ctx_old", "2026-01-01T00:00:00+00:00"), self.head
+        self.run_ops("wave-end", "--reason", "user_review")
+        self.commit("app/lib/screens/a.dart", "two\n")
+        self.start()
+        r = self.run_ops("wave-store", "--gate", "review", "--verdict", "APPROVED", "--dispatch", old, code=7)
+        self.assertTrue(r.startswith("old: "), r)
+        self.run_ops("wave-store", "--gate", "greptile", "--verdict", "none", "--head", old_head, code=7)
+        self.assertEqual(self.state()["wave"]["results"], {})
+        self.run_ops("wave-store", "--gate", "review", "--verdict", "APPROVED", "--dispatch", self.worker("ctx_new"), code=4)
+
+    def test_a_commit_after_the_start_makes_a_pass_old(self):
+        self.start()
+        self.commit("app/lib/screens/a.dart", "two\n")
+        self.all_pass(but=("ui_review",))
+        self.store("ui_review", "APPROVED", code=7)
+        self.assertEqual(self.start()["open"], ["review", "precheck", "greptile", "ui_code", "ui_review"])
+
+    def test_the_first_verdict_of_a_gate_stays(self):
+        self.start()
+        self.store("review", "FIX:")
+        self.assertIn("has a verdict", self.store("review", "APPROVED", code=7))
+        self.assertEqual(self.state()["wave"]["results"]["review"]["verdict"], "fix")
+
+    def test_two_verdicts_at_the_same_time_are_both_kept(self):
+        for _ in range(4):
+            self.start()
+            env = {**os.environ, "HOME": self.home, "PATH": self.bin + os.pathsep + os.environ["PATH"]}
+            ps = [subprocess.Popen([sys.executable, "-I", OPS, "wave-store", "app", "m1", "--gate", g, "--verdict", w, "--head", self.head],
+                                   env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                  for g, w in (("review", "FIX"), ("ui_code", "FIX"), ("precheck", "stop"), ("greptile", "NEEDS_USER"))]
+            for p in ps:
+                p.wait()
+            self.assertEqual(sorted(self.state()["wave"]["results"]), ["greptile", "precheck", "review", "ui_code"])
+            self.run_ops("wave-end", "--reason", "test")
+
+    def test_a_dead_worker_is_started_once_more_then_it_is_a_card(self):
+        self.start()
+        self.assertTrue(self.store("review", "failed", code=9).startswith("again: review"))
+        self.assertIn("review", self.state()["wave"]["open"])
+        for g, w in (("ui_code", "APPROVED"), ("greptile", "none"), ("precheck", "go"), ("ui_review", "APPROVED")):
+            self.store(g, w)
+        self.assertTrue(self.store("review", "failed", code=5).startswith("card: review | "))
+
+    def test_the_precheck_repairs_its_setup_once(self):
+        self.start()
+        self.assertTrue(self.store("precheck", "retry", "--line", "no login", code=9).startswith("again: precheck"))
+        self.assertTrue(self.state()["stages"]["precheck"]["retried"])
+        self.store("precheck", "retry", "--line", "no login")
+        self.assertEqual(self.state()["wave"]["results"]["precheck"]["verdict"], "stop")
+        self.assertEqual(self.state()["wave"]["results"]["ui_review"]["verdict"], "skipped")  # no pictures: it does not wait for ever
+
+    def test_a_skipped_precheck_closes_the_picture_review(self):
+        self.start()
+        self.store("precheck", "SKIPPED:")
+        self.assertEqual(self.state()["wave"]["open"], ["review", "greptile", "ui_code"])
+        self.assertEqual(self.state()["stages"]["ui_review"]["passed_head"], self.head)
+
+    def test_pictures_are_read_from_the_json(self):
+        self.start()
+        p = os.path.join(self.files, "precheck.json")
+        self.write(p, json.dumps({"cases": [{"result": "blocked"}]}))
+        self.store("precheck", "stop", "--json", p)
+        self.assertNotIn("ui_review", self.state()["wave"]["open"])
+
+    def test_a_bad_word_or_no_source_is_refused(self):
+        self.start()
+        self.store("review", "GREEN", code=3)
+        self.run_ops("wave-store", "--gate", "review", "--verdict", "APPROVED", code=3)
+
+    def test_the_ui_review_waits_for_the_precheck(self):
+        self.start()
+        self.assertIn("comes before", self.store("ui_review", "APPROVED", code=3))
+
+
+class WaveOwnerTest(WaveCase):
+    def ended(self, **words):
+        self.start()
+        base = {"review": "APPROVED", "ui_code": "APPROVED", "greptile": "none", "precheck": "go", "ui_review": "APPROVED", **words}
+        out = ""
+        for g, w in base.items():
+            out = self.store(g, w, "--line", f"line of {g}", "--report", os.path.join(self.files, f"{g}.md"))
+        return out
+
+    def test_one_card_for_several_reports(self):
+        self.write(os.path.join(self.files, "review.md"), "the review text\n")
+        out = self.ended(review="NEEDS_USER:", precheck="stop", ui_code="FIX:")
+        word, station, page, question = [out.split(":")[0]] + [x.strip() for x in out.split(":", 1)[1].split(" | ", 2)]
+        self.assertEqual((word, station), ("card", "review"))
+        self.assertIn("line of precheck", question)
+        text = self.read(page)
+        for want in ("line of review", "the review text", "line of precheck", "line of ui_code"):
+            self.assertIn(want, text)
+
+    def test_a_card_for_one_report_shows_its_own_page(self):
+        self.write(os.path.join(self.files, "review-fixes.html"), "x")
+        self.assertIn(f"card: review | {os.path.join(self.files, 'review-fixes.html')} | ", self.ended(review="NEEDS_USER:"))
+
+    def test_accept_passes_the_gates_of_the_card(self):
+        self.ended(precheck="stop", ui_review="NEEDS_USER:")
+        self.assertTrue(self.run_ops("wave-accept", code=0).startswith("pass"))
+        self.assertEqual(self.state()["stages"]["precheck"]["passed_head"], self.head)
+
+    def test_accept_of_the_review_goes_to_the_build_with_his_words(self):
+        self.ended(review="NEEDS_USER:")
+        self.run_ops("wave-accept", code=6)  # as today: the reviewer writes the PR text only after its own yes
+        self.assertIn("Accept as is", self.read(json.loads(self.run_ops("wave-fix", code=0))["path"]))
+
+    def test_accept_does_not_hide_a_finding_that_needs_no_owner(self):
+        self.ended(precheck="stop", ui_code="FIX:")
+        self.run_ops("wave-accept", code=6)
+
+    def test_a_review_with_no_verdict_can_not_be_accepted(self):
+        self.start()
+        self.store("review", "failed")
+        for g, w in (("review", "failed"), ("ui_code", "APPROVED"), ("greptile", "none"), ("precheck", "go"), ("ui_review", "APPROVED")):
+            self.store(g, w)
+        self.run_ops("wave-accept", code=3)
+
+    def test_check_again_opens_the_precheck_and_the_picture_review(self):
+        self.ended(precheck="stop")
+        self.assertIn("precheck", self.run_ops("wave-again", "--gate", "precheck", code=4))
+        self.assertEqual(self.state()["wave"]["open"], ["precheck", "ui_review"])
+        self.assertEqual(self.state()["wave"]["results"]["review"]["verdict"], "pass")
+
+    def test_a_wish_during_the_wave_joins_the_one_fix_round(self):
+        self.start()
+        self.run_ops("wave-store", "--gate", "user_review", "--verdict", "fix", "--line", "User requested fix", "--user-text", "make it blue", code=4)
+        self.run_ops("wave-store", "--gate", "user_review", "--verdict", "fix", "--line", "User requested fix", "--user-text", "and big", code=4)
+        self.all_pass()
+        self.run_ops("wave-result", code=6)
+        text = self.read(json.loads(self.run_ops("wave-fix", "--user-text", "now", code=0))["path"])
+        for want in ("make it blue", "and big", "now"):
+            self.assertIn(want, text)
+
+    def test_a_merge_ends_the_wave(self):
+        self.start()
+        self.run_ops("wave-end", "--reason", "merged", code=0)
+        self.store("review", "FIX:", code=7)
+        self.run_ops("wave-result", code=8)
+
+
+class WaveWatchTest(WaveCase):
+    def test_a_late_gate_wakes_the_coordinator(self):
+        self.start()
+        self.change(lambda m: m["wave"]["gates"]["review"].update(at="2026-01-01T00:00:00+00:00"))
+        self.assertTrue(self.run_ops("wave-watch", "--interval", "0.05", code=5).startswith("late: review"))
+
+    def test_it_ends_with_the_wave(self):
+        self.start()
+        self.run_ops("wave-end", "--reason", "merged")
+        self.run_ops("wave-watch", "--interval", "0.05", code=0)
+
+
+class WaveGreptileTest(WaveCase):
+    def wait(self, code):
+        return self.run_ops("wave-greptile", "--interval", "0.05", "--deadline", "0.1", code=code)
+
+    def test_its_line_names_the_commit(self):
+        self.start()
+        self.fake_gh("echo '[[]]'\n")
+        self.assertTrue(self.wait(4).endswith(f"none {self.head}"))
+
+    def test_no_answer_of_github_is_asked_two_times(self):
+        self.start()
+        self.fake_gh(f"echo x >> '{self.home}.calls'; exit 1\n")
+        self.assertTrue(self.wait(6).endswith(f"unknown {self.head}"))
+        self.assertGreaterEqual(len(self.read(self.home + ".calls").split()), 2)
+
+    def test_nothing_on_a_draft_is_not_a_pass_and_not_the_last_word(self):
+        self.change(lambda m: m["stages"]["pr"].update(draft=True))
+        self.start()
+        self.store("greptile", "none")
+        pr = self.state()["stages"]["pr"]
+        self.assertEqual((pr.get("passed_head"), pr.get("greptile")), (None, None))
+
+    def test_nothing_on_a_normal_pr_is_the_last_word(self):
+        self.start()
+        self.store("greptile", "none")
+        pr = self.state()["stages"]["pr"]
+        self.assertEqual((pr["passed_head"], pr["greptile"]), (self.head, "none"))
+
+
+class WaveConfigTest(WaveCase):
+    def test_defaults_set_and_bad_values(self):
+        run = lambda *a: self.ops("wave-config", *a)
+        self.assertEqual(json.loads(run().stdout), {"draft_pr": True, "live_devices": 1})
+        self.assertEqual(json.loads(run("draft_pr=off", "live_devices=3").stdout), {"draft_pr": False, "live_devices": 3})
+        self.assertEqual(json.loads(run().stdout), {"draft_pr": False, "live_devices": 3})
+        for bad in ("live_devices=0", "live_devices=x", "draft_pr=maybe", "x=1"):
+            self.assertEqual(run(bad).returncode, 3, bad)
+        self.assertEqual(json.loads(run().stdout)["live_devices"], 3)
 
 
 if __name__ == "__main__":
