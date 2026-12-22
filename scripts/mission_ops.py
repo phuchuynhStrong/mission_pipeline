@@ -990,10 +990,10 @@ def cmd_gate(a, m):
 
 
 def cmd_freeze_cases(a, m):
-    text = gates.read_text(os.path.join(files_dir(a), live_cases.CASES))
-    if text is None:  # no live cases: the spec holds them
-        text = gates.read_text(stage(m, "spec", "path")) or ""
-    block, cases = gates.parse_cases(text)[:2]
+    p = os.path.join(files_dir(a), live_cases.CASES)
+    if not os.path.exists(p):  # no live cases: the spec holds them
+        p = stage(m, "spec", "path")
+    block, cases = gates.parse_cases(gates.read_text(p) or "")[:2]
     if block is None or not cases:
         raise Refused("no case in cases.md or in a cases block of the spec")
     m["cases_hash"] = gates.cases_hash(block)

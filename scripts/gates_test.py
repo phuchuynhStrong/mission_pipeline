@@ -170,19 +170,29 @@ class SpecGateTest(GateCase):
         self.assertEqual([(c["id"], c["family"], len(c["steps"])) for c in cases], [("VC-01", "main", 2)])
 
     def test_the_marks_come_as_one_pair(self):
+        two = SPEC + "<!-- cases:start -->\n### VC-09 other\n<!-- cases:end -->\n"
         for text in (SPEC.replace("<!-- cases:end -->\n", ""), SPEC.replace("<!-- cases:start -->\n", ""),
-                     SPEC + "<!-- cases:start -->\n<!-- cases:end -->\n"):
+                     SPEC + "<!-- cases:start -->\n"):
             self.assertIn("SPEC-CASES-MARKS", codes(self.spec(text)))
+        self.assertEqual(self.spec(two), [])  # only the first block is read
+        self.assertEqual(gates.parse_cases(two)[0], gates.parse_cases(SPEC)[0])
         self.assertEqual(self.spec(SPEC.replace("## Goal\ng", "## Goal\nthe mark `<!-- cases:start -->` opens the block")), [])
         bom = chr(0xFEFF)
         self.assertEqual(self.spec(bom + SPEC), [])
         self.assertEqual(gates.parse_cases(bom + SPEC)[0], gates.parse_cases(SPEC)[0])
 
     def test_a_line_that_looks_like_a_case_heading_is_an_error(self):
-        for bad in ("###VC-02 x", "#### VC-02 x", " ### VC-02 x", "## VC-02 x"):
+        for bad in ("###VC-02 x", "#### VC-02 x", "### vc-02 x", "###vc-02 x", " ### VC-02 x", "## VC-02 x"):
             text = SPEC.replace("### VC-02 The server is down", bad)
             self.assertIn("SPEC-CASE-HEADING", codes(self.spec(text)), bad)
             self.assertEqual([(c["id"], len(c["steps"])) for c in gates.parse_cases(text)[1]], [("VC-01", 2)], bad)
+
+    def test_a_second_expected_line_is_an_error(self):
+        for text in (SPEC.replace("expected: a retry", "expected: first\nexpected: a retry"),
+                     SPEC.replace("### VC-02 The server", "VC-02 The server")):  # a heading with no # signs
+            errs = self.spec(text)
+            self.assertIn("SPEC-CASE-EXPECTED", codes(errs), errs)
+        self.assertEqual(gates.parse_cases(SPEC.replace("### VC-02 The server", "VC-02 The server"))[1][0]["expected"], "the note is in the list")
 
     def test_lines_after_another_heading_do_not_join_the_case(self):
         text = SPEC.replace("- no permission case", "## Later\n- [mobile] other\nexpected: other\n- no permission case")
@@ -275,6 +285,9 @@ class CasesGateTest(GateCase):
         self.assertEqual(self.cases(""), ["CASES-NO-CASES"])
         self.assertEqual(self.cases(CASES.replace("<!-- cases:end -->\n", "")), ["CASES-CASES-MARKS", "CASES-NO-CASES"])
         self.assertEqual(codes(gates.gate_cases("", LOGINS, 24)), ["CASES-FILE-MISSING"])
+
+    def test_a_second_block_in_cases_md_is_an_error(self):
+        self.assertEqual(self.cases(CASES + "<!-- cases:start -->\n<!-- cases:end -->\n"), ["CASES-CASES-MARKS"])
 
     def test_limit(self):
         self.assertEqual(self.cases(limit=2), [])

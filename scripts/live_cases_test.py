@@ -349,6 +349,13 @@ class CommandTest(unittest.TestCase):
                         ("live-wrong", "--case", "VC-01", "--why", "x", "--dispatch", "d"), ("precheck-verdict", "--from", self.result(VC_01="pass"))):
                 self.assertEqual(self.ops(*cmd), (5, mission_ops.CHANGED_CASES), cmd)
 
+    def test_a_cases_file_that_is_not_text_is_refused(self):
+        self.write(self.spec, file_text(case_text(1)))  # the spec has cases too: never read in place of a bad file
+        with open(self.write(os.path.join(self.files, "cases.md"), ""), "wb") as f:
+            f.write(b"\xff\xfe" + file_text(case_text(1)).encode())
+        self.assertEqual(self.ops("gate", "cases")[0], 1)
+        self.assertEqual(self.ops("freeze-cases")[0], 3)
+
     def test_a_wrong_case_goes_to_the_writer_then_to_the_owner(self):
         self.freeze(case_text(1), case_text(2))
         ask = lambda case, who: self.ops("live-wrong", "--case", case, "--why", "same words", "--dispatch", who)[0]

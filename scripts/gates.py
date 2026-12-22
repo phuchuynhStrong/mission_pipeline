@@ -101,9 +101,9 @@ def parse_cases(text):
 
 
 def marks_error(text):
-    """Why the marks around the cases are wrong, or "". No mark at all is no error here: the file has no cases."""
+    """Why the marks around the cases are wrong, or "". Of two whole blocks only the first is read. No mark at all is no error here: the file has no cases."""
     count = tuple(len(re.findall(rf"^<!-- cases:{word} -->\s*$", text, re.M)) for word in ("start", "end"))  # not one in a sentence
-    return "" if count in ((0, 0), (1, 1)) else f"want one start mark and one end mark, found {count[0]} and {count[1]}"
+    return "" if count[0] == count[1] else f"want one start mark and one end mark, found {count[0]} and {count[1]}"
 
 
 def case_key(case):
@@ -125,7 +125,7 @@ def parse_block(block):
                 cur = None
                 continue
             cur = {"id": head.group(1), "title": (head.group(2) or "").strip(), "family": "", "steps": [],
-                   "bad_steps": [], "expected": "", "text": [line.rstrip()], **dict.fromkeys(LIVE_FIELDS, "")}
+                   "bad_steps": [], "expected": "", "expected_lines": 0, "text": [line.rstrip()], **dict.fromkeys(LIVE_FIELDS, "")}
             cases.append(cur)
             continue
         reason = re.match(r"^- no (error|permission|empty) case:\s*\S", line)
@@ -145,7 +145,8 @@ def parse_block(block):
             continue
         expected = re.match(r"^expected:\s*(.*)$", line)
         if expected:
-            cur["expected"] = expected.group(1).strip()
+            cur["expected_lines"] += 1
+            cur["expected"] = cur["expected"] or expected.group(1).strip()
             continue
         step = re.match(r"^- \[([^\]]*)\]\s*(.*)$", line)
         if step and step.group(1) in SURFACES and step.group(2).strip():
@@ -226,6 +227,8 @@ def case_errors(cases, reasons, bad_heads, prefix, families, needed):
             errs.append((f"{prefix}-CASE-STEP", f"{c['id']}: a step needs a surface {list(SURFACES)}: {line}"))
         if not c["expected"]:
             errs.append((f"{prefix}-CASE-EXPECTED", f"{c['id']}: no 'expected:' line"))
+        if c["expected_lines"] > 1:
+            errs.append((f"{prefix}-CASE-EXPECTED", f"{c['id']}: {c['expected_lines']} 'expected:' lines: write one, or is a case heading without '###' between them?"))
     if cases:
         for family in needed:
             if family not in reasons and not any(c["family"] == family for c in cases):
@@ -259,6 +262,8 @@ def gate_cases(path, logins, limit):
             errs.append(("CASES-BASE", f"{c['id']}: base '{c['base']}' is not fails or passes"))
     if len(cases) > limit:
         errs.append(("CASES-TOO-MANY", f"{len(cases)} cases, at most {limit}: move the lowest risk to '## Not covered'"))
+    if len(re.findall(r"^<!-- cases:start -->\s*$", text, re.M)) > 1:  # its cases would be lost
+        errs.append(("CASES-CASES-MARKS", "two blocks of cases: put all cases in the first one"))
     if not NOT_COVERED.search(block):
         errs.append(("CASES-NO-NOT-COVERED", "before the end mark: no section '## Not covered' (write 'none' when all is covered)"))
     return errs

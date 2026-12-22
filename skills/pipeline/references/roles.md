@@ -438,7 +438,9 @@ passed; the script keeps the older results of the others. Then add your own case
 Each frozen case has its id in the field `vc` ("vc": "VC-03") of its row in the result JSON. One that you cannot walk has the result
 not-run and the reason. Your own cases have no `vc`. The app is `app` in the output of `python3 -I {plugin_root}/scripts/mission_ops.py live-config`.
 - autogate: start the app with `--field-app <app>` on `autogate-app`; `autogate-cases --cases {cases_path}` makes the rows of the
-  frozen cases, and `autogate-report` gets the same `--cases {cases_path}`.
+  frozen cases, and `autogate-report` gets the same `--cases {cases_path}`. A frozen case with only api steps needs a draft case and a saved
+  API test, also with `--no-save-tests`. To change the login, sign out in the app and keep the same VM URI: a restart or a new install
+  does not sign out.
 - wb-ai-check: use the frozen cases as the case list in place of a new one, and write `vc` in each row of precheck.json.
 ```
 
