@@ -427,6 +427,52 @@ class NoteTest(StateCase):
         self.assertTrue(lines[1].endswith(" second"))
 
 
+    def test_note_show_keeps_the_newest_notes_and_all_shows_everything(self):
+        self.write(os.path.join(self.root, "coordinator-notes.md"),
+                   "".join(f"- 2026-12-19T00:00:00+07:00 note {i} {'x' * 200}\n" for i in range(100)))
+        out = self.state("note", "show").stdout
+        self.assertLess(len(out), 8200)
+        self.assertIn(" note 99 ", out)
+        self.assertNotIn(" note 0 ", out)
+        self.assertRegex(out.splitlines()[0], r"^\(\d+ older lines not shown")
+        self.assertEqual(len(self.state("note", "show", "--all").stdout.splitlines()), 100)
+
+
+class RuleTest(StateCase):
+    def test_rule_is_in_force_until_it_ends_and_leads_the_notes(self):
+        a = self.state("rule", "add", "Never squash a merge").stdout.strip()
+        b = self.state("rule", "add", "The web decides  what the app does", "--kind", "product").stdout.strip()
+        self.assertEqual((a, b), ("R1", "R2"))
+        self.assertEqual(self.state("rule", "add", "Never squash a merge").stdout.strip(), "R1")  # same words, same rule
+        self.state("note", "add", "a note")
+        out = self.state("note", "show").stdout.splitlines()
+        self.assertTrue(out[0].startswith("## Rules of the owner in force"))
+        self.assertRegex(out[1], r"^- R1 \d{4}-\d\d-\d\d \(process\) Never squash a merge$")
+        self.assertRegex(out[2], r"^- R2 \S+ \(product\) The web decides what the app does$")
+        self.assertTrue(out[-1].endswith(" a note"))
+        self.assertEqual(self.state("rule", "end", "R1", "--reason", "changed his mind").returncode, 0)
+        self.assertNotIn("squash", self.state("rule", "list").stdout)
+        self.assertIn("[ended ", self.state("rule", "list", "--all").stdout)
+        self.assertEqual(self.state("rule", "add", "Never squash a merge").stdout.strip(), "R3")
+        self.assertEqual([json.loads(x)["id"] for x in self.state("rule", "list", "--json").stdout.splitlines()], ["R2", "R3"])
+
+    def test_many_rules_keep_the_output_short_and_say_so(self):
+        self.write(os.path.join(self.root, "rules.jsonl"), "".join(json.dumps(
+            {"id": f"R{i}", "at": "2026-12-20T00:00:00+07:00", "kind": "process", "text": f"{i} " + "x" * 400}) + "\n" for i in range(30)))
+        self.state("note", "add", "newest note")
+        out = self.state("note", "show").stdout
+        self.assertLess(len(out), 8200)
+        self.assertRegex(out, r"\(\d+ more rules in force: run `state.py rule list` now")
+        self.assertIn("newest note", out)
+        self.assertNotIn("more rules in force", self.state("note", "show", "--all").stdout)
+
+    def test_refusals(self):
+        self.assertEqual(self.state("rule", "add", "  ").returncode, 3)
+        self.assertEqual(self.state("rule", "end", "R9").returncode, 3)
+        self.write(os.path.join(self.root, "rules.jsonl"), "broken\n")
+        self.assertEqual(self.state("rule", "list").returncode, 3)
+
+
 class HeartbeatTest(StateCase):
     def test_heartbeat_fields(self):
         self.assertEqual(self.state("heartbeat", "--terminal", "term_1").returncode, 0)
@@ -603,6 +649,17 @@ class EscalateTest(StateCase):
         self.assertEqual(it["route"], {"kind": "outside_ask", "run_id": "run_a"})
         self.assertEqual((it["status"], it["answer"], it["delivery"], it["closed_reason"]), ("open", None, None, None))
         self.assertTrue(self.read(os.path.join(self.esc, f"{iid}.json")).startswith('{\n  "id"'))  # 2-space indent
+
+    def test_two_questions_of_one_mission_keep_two_items(self):
+        ask = lambda q, *x: self.state("escalate", "app", "m1", "--station", "question", "--question", q, *x).stdout.strip()
+        a = ask("Hide or grey the button?", "--msg-id", "msg_1", "--from-handle", "term_c")
+        b = ask("Squash PR #7?")
+        self.assertNotEqual(a, b)
+        self.assertEqual(ask("Squash PR #7?"), b)  # the same question again: the same item
+        c = ask("Hide or grey the button?", "--msg-id", "msg_2", "--from-handle", "term_c")
+        self.assertNotEqual(a, c)  # another worker with the same words needs its own answer
+        self.assertEqual(ask("Hide or grey the button?", "--msg-id", "msg_1", "--from-handle", "term_c"), a)
+        self.assertEqual([self.item(x)["status"] for x in (a, b, c)], ["open"] * 3)
 
     def test_escalate_defaults_and_empty_ticket_is_null(self):
         self.state("new", "app", "m2", "--run-id", "run_b")
@@ -891,6 +948,15 @@ class MetricsTest(StateCase):
         r = self.state("metrics", "list")
         return [json.loads(x) for x in r.stdout.splitlines()]
 
+    def test_fix_rounds_come_from_the_gate_block_log(self):
+        rows = [("repo", "m1", "review")] * 3 + [("repo", "m1", "ui_review"), ("repo", "other", "review"), ("web", "m1", "review")]
+        self.write(os.path.join(self.root, "gate-blocks.jsonl"),
+                   "".join(json.dumps({"slug": s, "id": i, "gate": g}) + "\n" for s, i, g in rows) + "not json\n")
+        self.assertEqual(self.add().returncode, 0)
+        [line] = self.lines()
+        self.assertEqual(line["review_fix_rounds"], 3)
+        self.assertEqual(line["gate_blocks"], {"review": 3, "ui_review": 1})
+
     def test_add_computes_fields(self):
         r = self.add()
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -902,6 +968,7 @@ class MetricsTest(StateCase):
         self.assertEqual(line["wall_minutes"], 240.0)
         self.assertEqual(line["agent_minutes"], 40.0)
         self.assertEqual(line["review_fix_rounds"], 2)
+        self.assertEqual(line["gate_blocks"], {})
         self.assertEqual(line["greptile"], "4/5")
         self.assertEqual(line["risk"], {"agent": None, "phuc": None})
         self.assertIsNone(line["reverted"])

@@ -14,7 +14,9 @@
   state.py handled answer <msg> [--summary S] | get <msg> [--seq N] | open   # seq at or below the scan floor: start refused, get answered
   state.py scan seed --run R | floor | pending --run R --limit N | advance --run R --limit N   # stdin: inbox --json
   state.py notice add --kind K --line L [--mission M] | list [--all] | clear <id> | clear --all
-  state.py note add <text> | show                  # coordinator-notes.md, read back after /compact
+  state.py note add <text> | show [--all]          # coordinator-notes.md, read back after /compact: rules in force + newest notes
+  state.py rule add <text> [--kind process|product] | list [--all] [--json] | end <rule id> [--reason R]
+                    # standing words of the owner, valid for every mission; product rules go into each mission.md
   state.py heartbeat --terminal <handle>           # heartbeat: {"at": epoch ms, "iso", "terminal"}
   state.py file write <slug> <id> <name> | dir <slug> <id>   # ROOT/files/<slug>/<id>/; write reads stdin
   state.py file append <slug> <id> <name>          # stdin appended under a lock (parallel workers lose no row)
@@ -42,8 +44,8 @@
 
 `run` exits 3 when coordinator.json is corrupt or has no run_id. `owner` exits 3 when
 no open mission (or open epic's order.dispatches, printed `<slug> <eid> epic-live|epic-settled`) lists the Dispatch, 4 when two do; any other non-zero exit is a failure.
-`escalate` prints the id of an open item with no answer of the same mission and station when
-one exists, and writes nothing; a sending/delivery_failed item (or an open one with an answer) of
+`escalate` prints the id of an open item with no answer of the same mission and station (station
+`question`: and the same question text) when one exists, and writes nothing; a sending/delivery_failed item (or an open one with an answer) of
 that station is closed ("replaced by a new stop") and a new item is written. `lane start` exits 3 when the same
 lane (same dispatch, else same role and name) is still open, 2 without --role/--name; `lane end` exits 4
 when no open lane matches.
@@ -723,14 +725,104 @@ def cmd_notice(a):
         print(len(ids))
 
 
+RULES = os.path.join(ROOT, "rules.jsonl")  # append-only; an end line folds over its rule
+RULE_KINDS = ("process", "product")  # process: how the coordinator works; product: how the apps must behave
+
+
+def read_rules():
+    """id -> rule with its end folded in, in add order. Exit 3 on any line that does not parse."""
+    out = {}
+    if not os.path.exists(RULES):
+        return out
+    try:
+        with open(RULES) as f:
+            for line in f:
+                if not line.strip():
+                    continue
+                e = json.loads(line)
+                if not isinstance(e, dict):
+                    raise ValueError(line)
+                if "text" in e:
+                    out[e.get("id")] = e
+                elif e.get("ended") and e.get("id") in out:
+                    out[e["id"]] = {**out[e["id"]], "ended": e["ended"], "reason": e.get("reason") or ""}
+    except (ValueError, OSError):
+        print(f"bad rules file: {RULES}", file=sys.stderr)
+        sys.exit(3)
+    return out
+
+
+def active_rules():
+    return [r for r in read_rules().values() if not r.get("ended")]
+
+
+def rule_line(r):
+    end = f" [ended {r['ended'][:10]}: {r.get('reason') or 'no reason'}]" if r.get("ended") else ""
+    return f"- {r['id']} {r['at'][:10]} ({r['kind']}) {r['text']}{end}"
+
+
+def cmd_rule(a):
+    known = read_rules()  # also refuses a corrupt file
+    if a.action == "add":
+        text = " ".join(a.text.split())
+        if not text:
+            print("refused: empty rule", file=sys.stderr)
+            sys.exit(3)
+        same = next((r for r in known.values() if r["text"] == text and not r.get("ended")), None)
+        rid = same["id"] if same else f"R{len(known) + 1}"
+        if not same:
+            append_text(RULES, json.dumps({"id": rid, "at": now(), "kind": a.kind, "text": text}))
+        print(rid)
+    elif a.action == "end":
+        if a.id not in known or known[a.id].get("ended"):
+            print(f"refused: no rule {a.id} in force", file=sys.stderr)
+            sys.exit(3)
+        append_text(RULES, json.dumps({"id": a.id, "ended": now(), "reason": a.reason or ""}))
+        print(a.id)
+    else:
+        for r in known.values():
+            if a.all or not r.get("ended"):
+                print(json.dumps(r) if a.json else rule_line(r))
+
+
+# A SessionStart hook reads `note show` after /compact. Claude Code replaces a long hook output with a
+# short preview of its START, so the full log (200 KB in December 2026) gave back only the oldest notes.
+NOTE_SHOW_CHARS = 8000
+RULE_SHOW_CHARS = 5000
+
+
 def cmd_note(a):
     if a.action == "add":
         os.makedirs(ROOT, exist_ok=True)
         with open(NOTES, "a") as f:
             f.write(f"- {now()} {a.text}\n")
-    elif os.path.exists(NOTES):
+        return
+    lines = []
+    if os.path.exists(NOTES):
         with open(NOTES) as f:
-            sys.stdout.write(f.read())
+            lines = f.read().splitlines()
+    in_force = [rule_line(r) for r in active_rules()]
+    rules, used = [], 0
+    for n, line in enumerate(in_force):
+        used += len(line) + 1
+        if used > RULE_SHOW_CHARS and not getattr(a, "all", False):
+            rules.append(f"({len(in_force) - n} more rules in force: run `state.py rule list` now and follow them)")
+            break
+        rules.append(line)
+    if rules:
+        print("\n".join(["## Rules of the owner in force (`state.py rule list`)", *rules, "", "## Notes"]))
+    if not getattr(a, "all", False):
+        left, keep = NOTE_SHOW_CHARS - sum(len(r) + 1 for r in rules), 0
+        for line in reversed(lines):
+            left -= len(line) + 1
+            if left < 0:
+                break
+            keep += 1
+        if keep < len(lines):
+            print(f"({len(lines) - keep} older lines not shown: `state.py note show --all`)")
+        lines = lines[len(lines) - keep:]
+    if lines:
+        print("\n".join(lines))
 
 
 def write_heartbeat(terminal: str) -> None:
@@ -1010,6 +1102,9 @@ def cmd_escalate(a):
             else:
                 if not (of_mission(old, a.slug, a.id) and old.get("station") == station and old.get("status") in PENDING):
                     continue
+                if station == "question" and (old.get("question") != a.question or
+                                              (old.get("route") or {}).get("msg_id") != (a.msg_id or None)):
+                    continue  # each asking worker keeps its own item, also when two ask the same words
             lock = lock_item(p)
             if lock is None:
                 continue  # the server holds it: leave it, write a new item
@@ -1369,6 +1464,22 @@ def check_metric_value(field, value):
     return value in rule
 
 
+def gate_block_counts(slug, tid):
+    """{gate: blocks} of one mission from gate-blocks.jsonl (mission_ops.py gate-block writes one row per FIX)."""
+    counts, p = {}, os.path.join(ROOT, "gate-blocks.jsonl")
+    if not os.path.exists(p):
+        return counts
+    with open(p, encoding="utf-8") as f:
+        for raw in f:
+            try:
+                row = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(row, dict) and row.get("slug") == slug and row.get("id") == tid and row.get("gate"):
+                counts[row["gate"]] = counts.get(row["gate"], 0) + 1
+    return counts
+
+
 def cmd_metrics(a):
     if a.action == "add":
         try:
@@ -1385,6 +1496,7 @@ def cmd_metrics(a):
         pr = st.get("pr") or {}
         counters = m.get("counters") or {}
         merged, opened, created = ms_of(a.merged_at), ms_of(a.pr_created_at) if a.pr_created_at else None, ms_of(m.get("created"))
+        blocks = gate_block_counts(a.slug, a.id)
         stamp = datetime.datetime.now().strftime("%Y%m%dT%H%M%S")
         files_dir = os.path.join(ROOT, FILES, a.slug, a.id)
         metric_mission = {"repo_slug": a.slug, "id": a.id, "ticket": m.get("ticket") or None, "title": m.get("title") or ""}
@@ -1398,7 +1510,9 @@ def cmd_metrics(a):
             "pr_open_to_merge_min": round((merged - opened) / 60000, 1) if merged and opened and merged >= opened else None,
             "wall_minutes": round((merged - created) / 60000, 1) if merged and created and merged >= created else None,
             "agent_minutes": lane_minutes(m.get("events")),
-            "review_fix_rounds": int(counters.get("fix_review") or 0),
+            # step 8c logs each round in gate-blocks.jsonl; the fix_review counter is from missions before it
+            "review_fix_rounds": max(int(counters.get("fix_review") or 0), blocks.get("review", 0)),
+            "gate_blocks": blocks,
             "risk_tier": m.get("risk_tier") or "full",
             "greptile": greptile_text(pr.get("greptile")),
             "validate": {"result": {"clear": "clear", "unclear": "paused"}.get((st.get("validate") or {}).get("verdict")),
@@ -2475,8 +2589,13 @@ def main():
     nc = ns.add_parser("clear"); nc.add_argument("id", nargs="?"); nc.add_argument("--all", action="store_true")
     nt.set_defaults(fn=cmd_notice)
     no = sub.add_parser("note"); nos = no.add_subparsers(dest="action", required=True)
-    nos.add_parser("add").add_argument("text"); nos.add_parser("show")
+    nos.add_parser("add").add_argument("text"); nos.add_parser("show").add_argument("--all", action="store_true")
     no.set_defaults(fn=cmd_note)
+    ru = sub.add_parser("rule"); rus = ru.add_subparsers(dest="action", required=True)
+    rua = rus.add_parser("add"); rua.add_argument("text"); rua.add_argument("--kind", choices=RULE_KINDS, default="process")
+    rul = rus.add_parser("list"); rul.add_argument("--all", action="store_true"); rul.add_argument("--json", action="store_true")
+    rue = rus.add_parser("end"); rue.add_argument("id"); rue.add_argument("--reason")
+    ru.set_defaults(fn=cmd_rule)
     hb = sub.add_parser("heartbeat"); hb.add_argument("--terminal", required=True); hb.set_defaults(fn=cmd_heartbeat)
     fl = sub.add_parser("file"); fs = fl.add_subparsers(dest="action", required=True)
     fw = fs.add_parser("write"); fw.add_argument("slug"); fw.add_argument("id"); fw.add_argument("name")

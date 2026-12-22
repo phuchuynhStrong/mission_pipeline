@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Unit and CLI integration tests for quality_gates.py and mission_ops.py spec-check/diff-check/lessons."""
+import datetime as dt
 import json
 import os
 import subprocess
@@ -111,6 +112,123 @@ class DiffCheckTest(unittest.TestCase):
             md = quality_gates.format_diff_check_md(res)
             self.assertIn("FAIL", md)
             self.assertIn("DEBUG-PRINT", md)
+
+
+class SpecFormatTest(unittest.TestCase):
+    def spec(self, text):
+        with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as f:
+            f.write(text)
+        self.addCleanup(os.unlink, f.name)
+        return quality_gates.check_spec(f.name)
+
+    def test_numbered_headings_and_bundle_acs_are_read(self):
+        res = self.spec(
+            "## 1. Goal\nG\n## 2. Scope and non-goals\nS\n## 5. Design\nD\n## 8. Edge cases\nE\n## 9. Test list\nT\n"
+            "- AC-ABC-12-3: one\n- AC-12-4: two\n- AC-5: three\n"
+            "## 10. Assumptions\n\nA1. [LOW] a — why: x\n- **A2.** [HIGH] b — why: y\n**A3**: [HIGH] c\n"
+        )
+        self.assertEqual(res["errors"], [])
+        self.assertEqual(res["ac_ids"], ["AC-ABC-12-3", "AC-12-4", "AC-5"])
+        self.assertEqual(res["assumptions_count"], 3)
+        self.assertEqual([a["id"] for a in res["high_risk_assumptions"]], ["A2", "A3"])
+
+    def test_names_of_local_files_are_flagged(self):
+        res = self.spec("## Goal\nG\n## Assumptions\nA1. [LOW] x — source: validate.md default\n")
+        self.assertIn("SPEC-LOCAL-REF", [w["code"] for w in res["warnings"]])
+        res = self.spec("## Goal\nG\n## Assumptions\nA1. [LOW] x — source: ticket check default; lib/validate.dart:3\n")
+        self.assertNotIn("SPEC-LOCAL-REF", [w["code"] for w in res["warnings"]])
+
+
+class ReportFindingsTest(unittest.TestCase):
+    def test_reads_every_shape_the_reviewers_write(self):
+        text = (
+            "## Verdict: NEEDS_USER — 1 DECISION, 1 FIX\n"
+            "| F9 [FIX] old one | CLOSED | gone |\n"
+            "- F8 [FIX] the old spacing defect — CLOSED (round 2)\n"
+            "### F1 [FIX] Wide grid — the values are cut by the cell — `lib/a.dart:12`\n"
+            "### D1 — DECISION: the count follows the search\n"
+            "### FIX-2 — row dates skip the account time zone\n"
+            "- **F3 [FIX] `lib/b.dart:4`: the Back button skips the save check.** VERIFIED\n"
+            "### LOW\n- L1 a long name of a low finding\n"
+        )
+        self.assertEqual(quality_gates.report_findings(text), [
+            "Wide grid — the values are cut by the cell",
+            "the count follows the search",
+            "row dates skip the account time zone",
+            "the Back button skips the save check. VERIFIED",
+        ])
+
+    def test_reads_findings_under_a_bare_severity_heading(self):
+        text = (
+            "## Findings\n### FIX\n**F1. Export folders are always the default** — `lib/x.dart:93`\n"
+            "- F2: five callers give no parent name\n- a note that is not a finding\n"
+            "### LOW\n**F3. A tighter name for the helper**\n## AC traceability\n- F4: not a finding here\n"
+        )
+        self.assertEqual(quality_gates.report_findings(text),
+                         ["Export folders are always the default", "five callers give no parent name"])
+
+    def test_closed_is_a_status_only_in_a_status_place(self):
+        text = (
+            "### F1 [FIX] The dialog is not closed on cancel\n### F2 [FIX] An accepted offer can still be edited\n"
+            "### F3 [FIX] The owner-accepted subset is not in the spec\n"
+            "- F4 [DECISION → closed] buttons under 44 pt\n- F5 [DECISION, closed in round 2] buttons again\n"
+            "### F8 [FIX] In a list, closed rows still show the Add button\n- F9 [FIX] Search reads old rows. Closed in round 2.\n"
+            "- F6 [DECISION] normal button for a delete — ACCEPTED for this PR\n### F7 (round 1) [FIX] raw data → CLOSED\n"
+        )
+        self.assertEqual(quality_gates.report_findings(text), [
+            "The dialog is not closed on cancel", "An accepted offer can still be edited",
+            "The owner-accepted subset is not in the spec", "In a list, closed rows still show the Add button"])
+
+    def test_no_findings(self):
+        self.assertEqual(quality_gates.report_findings("## FIX\nnone\n## DECISION\nnone\n"), [])
+        self.assertEqual(quality_gates.report_findings(""), [])
+
+
+class LessonsTest(unittest.TestCase):
+    NOW = dt.datetime(2026, 12, 22, tzinfo=dt.timezone.utc)
+
+    def lessons(self, *rows, **kw):
+        with tempfile.TemporaryDirectory() as home:
+            with open(os.path.join(home, "gate-blocks.jsonl"), "w") as f:
+                for r in rows:
+                    f.write(json.dumps({"slug": "APP", "gate": "review", "at": "2026-12-20T10:00:00+0700", **r}) + "\n")
+            return quality_gates.build_lessons(home, "APP", now=self.NOW, **kw)
+
+    def test_says_what_was_wrong_not_who_decided(self):
+        res = self.lessons(
+            {"ticket": "A-1", "line": "review NEEDS_USER: owner chose Fix", "findings": ["the sheet loses the note"]},
+            {"ticket": "A-2", "line": "advisor: Fix. I read the review"},
+            {"ticket": "A-3", "line": "PR #2600 merge conflict with VNEXT_DEV after PR #2598"},
+            {"ticket": "A-4", "line": "dev precheck BLOCKED; fixes diff /x/precheck-fixes.diff"},
+            {"ticket": "A-5", "line": "a start date is one day late after save"},
+            {"ticket": "A-6", "line": "dev precheck BLOCKED: C8 failed (rows show no date); fixes diff /x/y.diff"},
+            {"ticket": "A-7", "line": "risk High: two stale-response defects; merge conflict with base"},
+        )
+        self.assertEqual((res["count"], res["lessons"]), (7, 4))
+        self.assertIn("(A-6): C8 failed (rows show no date)\n", res["markdown"])
+        self.assertIn("(A-7): two stale-response defects\n", res["markdown"])
+        self.assertIn("(A-1): the sheet loses the note", res["markdown"])
+        self.assertIn("(A-5): a start date is one day late after save", res["markdown"])
+        for noise in ("owner chose", "advisor", "conflict", "fixes diff"):
+            self.assertNotIn(noise, res["markdown"])
+
+    def test_old_row_reads_its_report_and_old_blocks_expire(self):
+        with tempfile.TemporaryDirectory() as d:
+            rp = os.path.join(d, "review.md")
+            with open(rp, "w") as f:
+                f.write("### F1 [FIX] the filter page turns the button off with no reason\n")
+            res = self.lessons(
+                {"ticket": "A-1", "line": "owner: Fix", "report": rp},
+                {"ticket": "A-2", "line": "a defect from long ago", "at": "2026-10-01T10:00:00+0700"},
+            )
+        self.assertEqual(res["count"], 1)
+        self.assertIn("the filter page turns the button off with no reason", res["markdown"])
+        self.assertNotIn("long ago", res["markdown"])
+
+    def test_limit_keeps_the_newest(self):
+        res = self.lessons({"line": "older defect of the board"}, {"line": "newer defect of the board"}, limit=1)
+        self.assertIn("newer defect", res["markdown"])
+        self.assertNotIn("older defect", res["markdown"])
 
 
 class LessonsAndCliTest(unittest.TestCase):

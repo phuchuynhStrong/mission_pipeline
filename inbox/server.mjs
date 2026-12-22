@@ -2089,7 +2089,7 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
       if (!['merge', 'close', 'abort'].includes(action)) {
         return sendJson(res, 400, { error: 'bad_action', allowed: ['merge', 'close', 'abort'] });
       }
-      const methodName = ['squash', 'merge', 'rebase'].includes(body.method) ? body.method : 'squash';
+      const methodName = ['squash', 'merge', 'rebase'].includes(body.method) ? body.method : 'merge';
       const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
       if (isHub) {
         const owner = body.machine_id ? { id: String(body.machine_id) } : await findMachineForMission(home, slug, tid, hubOpts);

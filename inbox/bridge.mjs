@@ -828,7 +828,7 @@ export function createBridge({
       } else if (cmd.type === 'mission_action') {
         const action = String(p.action || '').trim();
         const reason = String(p.reason || '').trim();
-        const method = ['squash', 'merge', 'rebase'].includes(p.method) ? p.method : 'squash';
+        const method = ['squash', 'merge', 'rebase'].includes(p.method) ? p.method : 'merge';
         let subject = '';
         let bodyText = '';
         if (action === 'merge') {

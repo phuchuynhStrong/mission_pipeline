@@ -105,7 +105,7 @@ Future<bool> showMergeMissionDialog(
   BuildContext context,
   FleetStore store,
   MissionSummary mission, {
-  String initialMethod = 'squash',
+  String initialMethod = 'merge',
 }) async {
   var selectedMethod = initialMethod;
   final confirmed = await showDialog<bool>(
