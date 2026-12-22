@@ -218,7 +218,7 @@ def proved_head(m, covers=None):
     needed = ["review", "greptile"]
     if m.get("ticket") or m.get("tickets"):
         needed.append("precheck")
-    if m.get("risk_tier") != "fast" and fields["owner_page"][1] != "skipped":
+    if fields["owner_page"][1] != "skipped":  # the fast lane skips it, in step 8b.2 of each round
         needed.append("owner_page")
     pictures = fields["ui_review"][1]
     for head in dict.fromkeys(fields[g][0] for g in needed):  # the review first: every change that counts runs it again

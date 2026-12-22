@@ -352,6 +352,11 @@ class SyncTest(StackCase):
         self.assertEqual(self.own("c"), ["lib/c.dart"])
         self.assertEqual(self.load("c")["stack"]["on"], {"a": new})
         self.assertEqual(self.needed("c"), ["review"])
+        m = self.load("c")  # a stop after the branch moved and before the state was written
+        m["stack"].update(on={"a": "old"}, head="old")
+        self.change("c", stack=m["stack"])
+        self.ops("stack-sync", "c")
+        self.assertEqual((self.load("c")["stack"]["on"], self.load("c")["stack"]["head"]), ({"a": new}, new))
 
     def test_after_a_squash_merge_and_a_deleted_branch(self):
         self.proved("a")
@@ -586,6 +591,35 @@ class RestartTest(StackCase):
         self.assertEqual(self.ops("stack-restart", "c"), "origin/main")
         self.assertEqual(self.own("c"), ["docs/plan.md", "docs/spec.md"])
         self.assertEqual((self.ref("stack/c"), self.load("c")["waits_for"], "stack" in self.load("c")), ("", [], False))
+
+    def test_a_stop_in_the_middle_of_a_restart(self):
+        self.change("a", stage="aborted")
+        before = self.load("c")
+        self.ops("stack-restart", "c")
+        after = self.load("c")
+        self.assertEqual([after["stages"][x]["status"] for x in ("build", "ui_review", "handoff")], ["pending"] * 3)
+        # the last write never came: waits_for and the stack are old, but what the gates saw is gone before the code is
+        for stage in ("review", "pr", "precheck", "ui_review", "handoff"):
+            self.assertFalse(after["stages"][stage].get("passed_head"))
+        import stack
+        old, stack.state.ROOT = stack.state.ROOT, self.root
+        real, stack.git = stack.git, None
+        def stop_at_merge(where, *args, **kw):
+            if args[0] == "merge":
+                raise KeyboardInterrupt
+            return real(where, *args, **kw)
+        stack.git = stop_at_merge
+        try:
+            self.write(self.path("c"), json.dumps(before))
+            self.prove("c")
+            with self.assertRaises(KeyboardInterrupt):
+                stack.restart("app", "c", self.load("c"))
+            stack.git = real
+            self.assertEqual(stack.proved(self.load("c")), "")
+        finally:
+            stack.git, stack.state.ROOT = real, old
+        self.assertEqual(self.ops("stack-restart", "c"), "stack/c")
+        self.assertEqual(self.load("c")["waits_for"], ["b"])
 
     def test_restart_waits_and_refuses(self):
         self.ops("stack-restart", "c", code=3)  # nothing is closed

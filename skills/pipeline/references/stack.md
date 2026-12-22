@@ -27,8 +27,8 @@ python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py epic stacked <slug> <eid>     
 
 ## Release (E4, step 5, E5)
 
-E4 also runs when a mission with `epic` becomes **proved**: right after `gate-pass --gate owner_page` in 8b.2, or when 8b.2 skips the
-owner page (fast lane). With `flow.stack` on for a child, `state.py epic ready` prints it when each awaited mission is merged or
+E4 also runs when a mission with `epic` becomes **proved**: at the end of 8b.2, after `gate-pass --gate owner_page` and also when the
+owner page is skipped (fast lane, or `gate-needed` says skip). With `flow.stack` on for a child, `state.py epic ready` prints it when each awaited mission is merged or
 proved. For each printed child with `flow.stack` on and `waits_for` set, in place of `fetch-base`: `stack-start`.
 - Exit 0 prints `<ref>` (`stack/<id>`, or `origin/<base>` when all are merged) → `stages.queue.status=done`, step 5 with `orca worktree create ...
   --base-branch <ref>`, then E5 before step 6. In E5 `{merged}` has one line for each awaited mission: `<TICKET> PR #<n> <sha>`,
@@ -37,6 +37,7 @@ proved. For each printed child with `flow.stack` on and `waits_for` set, in plac
 
 **In every prompt of a stacked mission** write `stack/<id>` where a role template says `origin/{base_branch}` (reviewer, precheck, ui
 reviewer, fix round). For gate `conflict` leave out the `git fetch`. Else the worker sees the work of the awaited missions as the child's.
+The owner page template names only the PR: add the line `The change of this mission is git diff stack/<id>...HEAD, not the diff of the PR` to its prompt.
 
 ## The point: before the next step of a stacked mission
 
@@ -62,8 +63,13 @@ The fix round merges `stack/<id>` (a plain `git merge stack/<id>`), never `origi
 
 - `pr-create` opens a draft: against the branch of the one awaited mission that is open, else against the base. Record
   `stages.pr.draft=true` with the number.
+- **Greptile on a draft.** `greptile-wait` exit 4 while `stages.pr.draft=true` → `gate-pass --gate greptile`, `stages.pr.greptile_draft=true`, and never
+  `stages.pr.greptile=none`: Greptile can ignore drafts. It gets its turn in **End of the draft**.
+- He declines a Greptile finding ("Accept as is") → `gate-pass --gate greptile` too, else the mission never counts as proved.
+- **Back to build** (8c), any gate → in the same `set` also `stages.ui_review.status=pending stages.handoff.status=pending`, so that a `skipped` of the
+  last round does not count for the new code.
 - **Hold before the risk gate.** After 8b.2 (page passed or skipped) and the mission is stacked → do not run 8b.3, for any risk level:
-  `stages.handoff.status=pending note="ready: proved; waits for the merge of <TICKET>, ..."`, then E4 (its own children can start now), end the
+  `stages.handoff.status=pending` (leave `skipped` as it is) `note="ready: proved; waits for the merge of <TICKET>, ..."`, then E4 (its own children can start now), end the
   turn. No inbox item and no "merge when you like". `state.py escalate --station risk_gate` refuses (exit 3) while the mission is stacked.
 - With `flow.wave` on, `wave.md` drives the checks. This hold comes before its `gh pr ready` and before the risk gate.
 
@@ -76,8 +82,13 @@ After `merged=true merge_sha=<sha>`, in E4, for each id that `epic stacked` prin
 **After the last merge** the same `stack-sync` merges the base in and deletes `stack/<id>`. From here on the prompts say `origin/<base>` again:
 - Build not done → go on with the build.
 - No PR yet → step 7.
-- PR open → the return path of 8c: `gate-needed --gate review`, after its pass `push`, `stack-pr`, then 8b. Before the risk gate (8b.3): `stack-pr --ready`,
-  `stages.pr.draft=false`. Exit 3 → a notice, no risk gate.
+- PR open → the return path of 8c: `gate-needed --gate review`, after its pass `push`, `stack-pr`, then 8b.
+
+**End of the draft**, each time before 8b.3 (or the note of the fast lane) when `stages.pr.draft=true` and the mission is not stacked, also after a restart
+of the session or a `stack-restart`: `stack-pr --ready`.
+- Exit 0 → `stages.pr.draft=false`. `stages.pr.greptile_draft=true` → `stages.pr.greptile_draft=false stages.pr.passed_head=null`, then the Greptile step of 8 (`gate-needed
+  --gate greptile`, the wait), and after it 8b again. Else 8b.3.
+- Exit 3 → a notice with the line, no risk gate; try again at the next Binding or on the user's word.
 
 The PR of a child shows as `CLOSED` right after the branch of its awaited mission was deleted → do not set `pr_closed`: tell the user that GitHub
 closed PR #<n> with the branch, and wait for their word.
@@ -88,7 +99,8 @@ closed PR #<n> with the branch, and wait for their word.
 `attention.reason="built on <TICKET>, which is <stage> without a merge"`, a notice, and one inbox item `state.py escalate <slug> <id> --station epic_wait
 --question '<the reason>' --option 'Start again from the base' --option 'Abort mission'`, then `events+="inbox item <item id>"`. Start no new worker of the
 child before the answer. (A child still in the queue: `epic blocked`, as in E4.)
-- "Start again from the base" → stop and release the child's live workers (as in step 10) and record them in `settled`, then `stack-restart`. It
+- "Start again from the base" → stop and release the child's live workers (as in step 10) and record them in `settled`, `events+="answer: start again"`,
+  then `stack-restart`. It
   removes the code of the child in one new commit (the spec, the plan, the branch and the PR stay), takes the closed mission out of
   `waits_for`, sets the build to 0 tasks and clears every gate. Then:
   - Exit 0 → `attention=null`, E5, then step 6 from task 1. With an open PR, `stack-pr` too.
@@ -102,5 +114,7 @@ child before the answer. (A child still in the queue: `epic blocked`, as in E4.)
 
 Every command here can run again. For each building epic: E4, then for each id that `epic stacked` prints `stack-pr` and `stack-sync`.
 - `stage=queue` with `stack` and no `stages.worktree.path` → `stack-start` again (it prints the same ref), then step 5.
+- `stack-sync` exit 7 and the event `answer: start again` is newer than the last `epic wait` → `stack-restart` again. It repairs a stop in the middle.
 - `stage=ready`, `stages.handoff.status=pending`, stacked → the hold above, not a missing owner page.
+- `stages.pr.draft=true`, not stacked, all gates passed → **End of the draft**.
 - `stack.base` set → all awaited missions are merged, and a conflict of the last merge is still open: `stack-sync`.

@@ -157,7 +157,10 @@ class ProvedHeadTest(unittest.TestCase):
 
     def test_gates_that_the_mission_does_not_need(self):
         self.assertEqual(fr.proved_head({**self.m(precheck={"passed_head": ""}), "ticket": ""}), "h1")
-        self.assertEqual(fr.proved_head({**self.m(handoff={"passed_head": ""}), "risk_tier": "fast"}), "h1")
+        fast = {**self.m(handoff={"passed_head": "", "status": "skipped"}), "risk_tier": "fast"}
+        self.assertEqual(fr.proved_head(fast), "h1")
+        fast["stages"]["handoff"]["status"] = "pending"  # a new round: step 8b.2 did not decide yet
+        self.assertEqual(fr.proved_head(fast), "")
         no_ui = {"passed_head": "", "code_passed_head": ""}
         self.assertEqual(fr.proved_head(self.m(ui_review={**no_ui, "status": "skipped"})), "h1")
         self.assertEqual(fr.proved_head(self.m(ui_review={**no_ui, "status": "pending"})), "")

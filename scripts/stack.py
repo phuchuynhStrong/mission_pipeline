@@ -258,7 +258,10 @@ def sync(slug, mid, m):
     if len(merged) < len(kids):
         for w, k in kids.items():
             passed = "" if w in merged else proved(k)
-            if not passed or holds(wt, new, passed):
+            if not passed:
+                continue
+            if holds(wt, new, passed):
+                on[w] = passed  # also after a stop between the branch and the state
                 continue
             try:
                 new, on[w] = join(wt, new, passed, f"Merge {part(k, 'worktree', 'branch') or w}"), passed
@@ -271,6 +274,7 @@ def sync(slug, mid, m):
         new = commit_tree(wt, f"{base}^{{tree}}", (head, base), f"Merge origin/{m['base_branch']} into {ref}")
     if new != head:
         git(wt, "branch", "-f", "--no-track", ref, new)
+    if (on, new, base) != (st.get("on") or {}, st.get("head"), st.get("base") or ""):
         store(slug, mid, lambda x: x["stack"].update(on=on, head=new, base=base), f"{ref} moved to {new[:10]}")
     merge_into_child(wt, ref)
     if base:
@@ -341,6 +345,17 @@ def restart(slug, mid, m):
     tip, heads = compose(slug, m, waits)
     old = sha_of(wt, "HEAD")
     new = commit_tree(wt, clean_tree(m, wt, tip), (old, tip), f"Start again without {', '.join(closed)}")
+
+    def forget(x):  # before the code goes: a child of this one must not start on a pass of the old code
+        stages = x.setdefault("stages", {})
+        for stage, prefix in flow_rules.GATE_STAGES.values():
+            for key in (prefix + "started_head", prefix + "passed_head"):
+                stages.setdefault(stage, {}).pop(key, None)
+        stages.setdefault("build", {}).update(status="pending", done=0)
+        stages["ui_review"]["status"] = "pending"
+        stages["handoff"].update(status="pending", decision=None)
+
+    store(slug, mid, forget, f"start again without {', '.join(closed)}")
     git(wt, "merge", "-q", "--ff-only", new)
     if heads:
         git(wt, "branch", "-f", "--no-track", ref, tip)
@@ -353,12 +368,6 @@ def restart(slug, mid, m):
         x.pop("stack", None)
         if heads:
             x["stack"] = entry(ref, heads, tip)
-        stages = x.setdefault("stages", {})
-        for stage, prefix in flow_rules.GATE_STAGES.values():  # what a gate saw is thrown away
-            for key in (prefix + "started_head", prefix + "passed_head"):
-                stages.setdefault(stage, {}).pop(key, None)
-        stages.setdefault("build", {}).update(status="pending", done=0)
-        stages["handoff"]["decision"] = None
 
     store(slug, mid, change, f"started again without {', '.join(closed)}")
     return 0, ref if heads else f"origin/{m['base_branch']}"
