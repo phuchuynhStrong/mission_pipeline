@@ -480,10 +480,59 @@ export function precheckAbSummary(lines) {
   return { methods: by_filter['all|all'], by_surface, by_kind, by_filter, rows };
 }
 
-/** health({home, evals, now}) -> {lines (newest first), summary, evals, gate_blocks, precheck_ab} */
+// ---------- later fixes: did somebody have to fix the lines of a merged mission? ----------
+const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+
+/** later-fixes.json (written by mission_ops.py later-fixes), or null when it is missing or broken. */
+export async function readLaterFixes(home = pipelineHome()) {
+  try {
+    const doc = JSON.parse(await readFile(join(home, 'later-fixes.json'), 'utf8'));
+    return isObject(doc) ? doc : null;
+  } catch {
+    return null;
+  }
+}
+
+export const ENOUGH_CLOSED = 10;
+
+/**
+ * Same numbers as scripts/later_fixes.py summary(). pct = share of the complete missions with a later fix, null below
+ * ENOUGH_CLOSED complete missions (0 of 1 is not a perfect result); detail = the text of the tile. A commit that the owner marked as not a defect is left out. rows = the missions with a fix, newest merge first.
+ */
+export function laterFixesSummary(lines, doc) {
+  const byId = new Map(lines.map((l) => [l.id, l]));
+  const skip = new Set(Array.isArray(doc?.not_a_defect) ? doc.not_a_defect : []);
+  const all = Object.entries(isObject(doc?.lines) ? doc.lines : {}).filter(([, e]) => isObject(e) && Array.isArray(e.fixes)).map(([line_id, e]) => {
+    const l = byId.get(line_id);
+    const repo = /^(https:\/\/github\.com\/[^/]+\/[^/]+)\/pull\/\d+/.exec(l?.pr?.url ?? '')?.[1];
+    const fixes = e.fixes.filter((f) => isObject(f) && typeof f.sha === 'string' && !skip.has(f.sha))
+      .map((f) => ({ ...f, url: repo ? repo + '/commit/' + f.sha : null }));
+    return { line_id, mission: l?.mission ?? null, merged_at: l?.merged_at ?? e.merged_at ?? null, days: e.days, complete: e.complete === true, error: e.error || null, fixes };
+  });
+  const known = all.filter((r) => !r.error);
+  const closed = known.filter((r) => r.complete);
+  const with_fix = closed.filter((r) => r.fixes.length).length;
+  const enough = closed.length >= ENOUGH_CLOSED;
+  const open = known.length - closed.length;
+  const unreadable = all.length - known.length;
+  const detail = !doc?.updated ? 'not counted yet' : [
+    enough ? with_fix + ' of ' + closed.length : 'too few closed windows (' + closed.length + ' of ' + ENOUGH_CLOSED + ')',
+    open + (open === 1 ? ' window open' : ' windows open'),
+    ...(unreadable ? [unreadable + ' not readable'] : []),
+  ].join(' · ');
+  return {
+    complete: closed.length, with_fix, open, unreadable, detail,
+    pct: enough ? Math.round((with_fix / closed.length) * 100) : null,
+    days: num(known.at(-1)?.days), updated: doc?.updated ?? null,
+    rows: known.filter((r) => r.fixes.length).sort((a, b) => (t(b.merged_at) ?? 0) - (t(a.merged_at) ?? 0))
+      .map(({ line_id, mission, complete, fixes }) => ({ line_id, mission, complete, fixes })),
+  };
+}
+
+/** health({home, evals, now}) -> {lines (newest first), summary, evals, gate_blocks, precheck_ab, later_fixes} */
 export async function health({ home = pipelineHome(), evals = evalsDir(), now = Date.now } = {}) {
   const nowMs = now();
   const lines = withGateBlocks(await readMetrics(home), await gateBlockRows(home));
-  const [ev, gate_blocks] = await Promise.all([readEvals(evals), readGateBlocks(home, nowMs)]);
-  return { lines: [...lines].reverse(), summary: summarize(lines, nowMs), evals: ev, gate_blocks, precheck_ab: precheckAbSummary(lines) };
+  const [ev, gate_blocks, later] = await Promise.all([readEvals(evals), readGateBlocks(home, nowMs), readLaterFixes(home)]);
+  return { lines: [...lines].reverse(), summary: summarize(lines, nowMs), evals: ev, gate_blocks, precheck_ab: precheckAbSummary(lines), later_fixes: laterFixesSummary(lines, later) };
 }

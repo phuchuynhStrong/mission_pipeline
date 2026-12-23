@@ -106,6 +106,18 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
 | epic record | `~/.claude/pipeline/epics/<repo-basename>/<eid>.json`, written only with `state.py epic ...` (Epics) |
 | epic files | `~/.claude/pipeline/files/<repo-basename>/<eid>/` (`<efiles>`): `epic.md`, `relations.json`, `children.json` (you, `state.py file write`); `chunks.json` (chunker); `order.json`, `order.html` (orderer) |
 
+## Flow switches
+
+Three parts of the flow each have a switch, off by default: `live_cases`, `wave`, `stack`. A mission holds its own values
+in the state field `flow` (`flow.<name>`: true or false). `state.py new` copies them from the defaults, so a later change of a
+default does not touch a running mission. A mission without `flow` has all switches off.
+
+- `flow.<name>` is true → read the reference file of that switch (listed below when it exists) and follow it where it differs
+  from this skill. All switches off → this skill is the whole flow.
+- The user asks for a part on one mission → `--flow <name>=on` at `state.py new` (`=off` for without; repeat it for more names).
+- The user asks to change the default for new missions → `state.py flow set <name> on|off`. Never change it on your own.
+  `state.py flow list` prints the defaults. Exit 3 = a bad name or value, nothing was written: tell the user.
+
 ## Loop
 
 1. **Intake.** `/pipeline` with no arguments starts no mission: run Binding (below), which
@@ -546,6 +558,8 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
       blocks Finish: tell the user the error. Validate, risk and revert fields stay empty; Phuc fills
       them on the Health screen of the factory inbox.
    6. `state.py done <repo-basename> <id> --reason "<reason>"`. `done` hides the row.
+   7. Only when step 5 wrote or printed a line: `mission_ops.py later-fixes` in background Bash. It counts for all merged missions the
+      later fixes on their lines (Health page). Do not wait for it. Its end needs no action; a non-zero exit → a notice with the error.
 10. **Abort** (only when the user says stop). Release every worker of the mission: for each
    id in its `dispatches`, `worker-show --dispatch <id>`, then `worker-release`, or
    `worker-stop` then `worker-abandon` when stop fails (active workers too), stop its

@@ -87,6 +87,15 @@ plugin folder; `<shared>` comes from `python3 -I <root>/scripts/state.py run`.
    mission has a live worker (0.6.0 drops `coord.py wait`; an old session still runs it): both files hold `<root>`, and `<root>` holds the
    plugin version, so the old paths point at a folder that is gone.
 
+## Flow switches
+
+New parts of the flow are off until you switch them on: `live_cases`, `wave` and `stack`.
+
+- `state.py flow list` prints the defaults for new missions; `state.py flow set <name> on|off` changes one
+  (stored in `~/.claude/pipeline/flow.json`).
+- `state.py new ... --flow <name>=on|off` sets one part for one mission only.
+- A mission keeps the values it started with. A mission from before the switches has them all off.
+
 ## What the workers know about a ticket
 
 - `mission_ops.py ticket-pack <repo-basename> <id>` writes the brief of every worker from Linear: the description, the
@@ -110,7 +119,9 @@ Health reads the metrics log (`~/.claude/pipeline/metrics.jsonl`): the coordinat
 line after each merge (Finish). It shows 6 numbers for the last 30 days, the failures and
 disagreements grouped by station and cause, the eval scores from `~/brain/evals` (or
 `EVALS_DIR`), and the log lines, where you set your risk level, the validate verdict and
-reverts. Improve lists the changes that `/factory-weekly` proposes; you start that command by
+reverts. One tile shows the share of merged missions whose lines
+needed a later fix within 14 days (`mission_ops.py later-fixes`, after each merge); a click lists the fixes, and
+`later-fixes --not-a-defect <sha>` takes one out of the count. Improve lists the changes that `/factory-weekly` proposes; you start that command by
 hand. Approve or reject each one; approving only records the decision.
 
 - Start it with `/inbox`. It opens an Orca terminal titled "Factory inbox" that runs

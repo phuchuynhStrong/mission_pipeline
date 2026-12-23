@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readMetrics, setMetric, summarize, failuresOf, readEvals, listProposals, decideProposal, checkMetricValue, health, precheckAbSummary, METRIC_FIELDS, buildProposalMissionPrompt, recordProposalDispatch, defaultSelfRepo } from '../lib/health.mjs';
+import { readMetrics, setMetric, summarize, failuresOf, readEvals, listProposals, decideProposal, checkMetricValue, health, precheckAbSummary, METRIC_FIELDS, buildProposalMissionPrompt, recordProposalDispatch, defaultSelfRepo, readLaterFixes, laterFixesSummary } from '../lib/health.mjs';
 
 let home;
 beforeEach(() => {
@@ -239,8 +239,57 @@ test('precheckAbSummary: per method, filters, rates and bugs per hour (same numb
 test('health adds precheck_ab and keeps the older fields', async () => {
   putLog([line('1', { precheck_method: 'wb-ai-check', precheck_gate: 'GREEN', precheck: { duration_sec: 600, bugs_found: 0 } })]);
   const h = await health({ home, evals: join(home, 'none'), now: () => NOW });
-  assert.deepEqual(Object.keys(h).sort(), ['evals', 'gate_blocks', 'lines', 'precheck_ab', 'summary']);
+  assert.deepEqual(Object.keys(h).sort(), ['evals', 'gate_blocks', 'later_fixes', 'lines', 'precheck_ab', 'summary']);
   assert.equal(h.precheck_ab.methods['wb-ai-check'].runs, 1);
   assert.equal(h.precheck_ab.methods['wb-ai-check'].bugs_per_hour, 0);
   assert.equal(h.precheck_ab.methods.autogate.runs, 0);
+});
+
+const fix = (sha, over = {}) => ({ sha, title: 'fix: ' + sha, at: '2026-12-10T00:00:00+00:00', lines: 2, mission: null, ...over });
+const entry = (complete, fixes = [], over = {}) => ({ days: 14, merged_at: '2026-12-08T14:00:00+07:00', complete, error: null, fixes, ...over });
+
+test('laterFixesSummary: share of the complete missions, open windows and unreadable ones apart', () => {
+  const lines = [line('a', { pr: { number: 1, url: 'https://github.com/o/r/pull/1' }, merged_at: '2026-12-01T00:00:00Z' }), line('b', { merged_at: '2026-12-02T00:00:00Z' }),
+    line('c', { merged_at: '2026-12-03T00:00:00Z' })];
+  const s = laterFixesSummary(lines, { updated: 'u', not_a_defect: ['s2'], lines: {
+    a: entry(true, [fix('s1', { mission: 'm-b' }), fix('s2')]), b: entry(true, [fix('s2')]), c: entry(false, [fix('s3')]),
+    d: entry(false, [], { error: 'the repo folder is gone' }), gone: entry(true, [fix('s4')], { merged_at: '2026-11-30T00:00:00Z' }) } });
+  assert.deepEqual([s.complete, s.with_fix, s.open, s.unreadable, s.days, s.updated], [3, 2, 1, 1, 14, 'u']);
+  assert.deepEqual(s.rows.map((r) => [r.line_id, r.complete, r.fixes.map((f) => f.sha)]), [['c', false, ['s3']], ['a', true, ['s1']], ['gone', true, ['s4']]]);
+  assert.equal(s.rows[1].mission.id, 'm-a');
+  assert.equal(s.rows[1].fixes[0].url, 'https://github.com/o/r/commit/s1');
+  assert.equal(s.rows[0].fixes[0].url, null); // no GitHub PR link on the line
+  assert.equal(s.rows[2].mission, null); // the line is not in the log any more
+});
+
+test('laterFixesSummary: no share below 10 complete missions', () => {
+  const at = (n) => {
+    const lines = { o1: entry(false, [fix('s1')]), o2: entry(false) };
+    for (let i = 0; i < n; i++) lines['c' + i] = entry(true, i === 0 ? [fix('s2')] : []);
+    const s = laterFixesSummary([], { updated: 'u', lines });
+    return [s.pct, s.detail];
+  };
+  assert.deepEqual(at(0), [null, 'too few closed windows (0 of 10) · 2 windows open']);
+  assert.deepEqual(at(1), [null, 'too few closed windows (1 of 10) · 2 windows open']);
+  assert.deepEqual(at(9), [null, 'too few closed windows (9 of 10) · 2 windows open']);
+  assert.deepEqual(at(10), [10, '1 of 10 · 2 windows open']);
+});
+
+test('laterFixesSummary: the text names one open window, unreadable missions and a count that did not run', () => {
+  const s = laterFixesSummary([], { updated: 'u', lines: { a: entry(false), b: entry(false, [], { error: 'x' }) } });
+  assert.equal(s.detail, 'too few closed windows (0 of 10) · 1 window open · 1 not readable');
+  assert.equal(laterFixesSummary([], null).detail, 'not counted yet');
+});
+
+test('readLaterFixes: no file, a broken file and bad entries do not break the page', async () => {
+  const empty = laterFixesSummary([], null);
+  assert.deepEqual([empty.pct, empty.updated, empty.rows], [null, null, []]);
+  assert.equal(await readLaterFixes(home), null);
+  for (const text of ['{no', '[]', 'null', '{"lines": []}']) {
+    writeFileSync(join(home, 'later-fixes.json'), text);
+    assert.equal((await health({ home, evals: join(home, 'none'), now: () => NOW })).later_fixes.complete, 0, text);
+  }
+  writeFileSync(join(home, 'later-fixes.json'), JSON.stringify({ lines: { a: null, b: { complete: true }, c: entry(true, [null, fix('s1')]) }, not_a_defect: 'x' }));
+  const s = (await health({ home, evals: join(home, 'none'), now: () => NOW })).later_fixes;
+  assert.deepEqual([s.complete, s.with_fix, s.pct], [1, 1, null]); // an entry with no list of fixes is not "no fix"
 });

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Mission state for the pipeline skill. One JSON file per mission.
 
-  state.py new  <repo-slug> <id> --run-id R --ticket WBS-1 --title "..." --repo /abs --base-branch B
+  state.py new  <repo-slug> <id> --run-id R --ticket WBS-1 --title "..." --repo /abs --base-branch B [--flow <name>=on|off]...
+  state.py flow list | set <name> on|off   # defaults of the flow switches for new missions (flow.json); bad name or value: exit 3
   state.py set  <repo-slug> <id> stage=spec stages.spec.status=active note="..." events+="text"
   state.py abort <repo-slug> <id> --reason "..."   # stage=aborted, open stages -> failed
   state.py done  <repo-slug> <id> --reason "..."   # stage=done (PR merged / user said so)
@@ -80,6 +81,8 @@ PROPOSALS = "proposals"  # ROOT/proposals/<id>.json: changes proposed by the wee
 EPICS = "epics"  # ROOT/epics/<slug>/<epic id>.json: epic records, not missions
 SCHEDULES = "schedules"  # ROOT/schedules/<id>.json: scheduled starts, not missions
 NOT_SLUGS = (FILES, ESCALATIONS, PROPOSALS, EPICS, SCHEDULES)
+FLOWS = ("live_cases", "wave", "stack")  # parts of the flow that are off by default (design 2026-12-23)
+FLOW = os.path.join(ROOT, "flow.json")  # defaults of FLOWS for new missions
 
 
 def now():
@@ -195,7 +198,45 @@ def mission_tickets(m):
     return [t] if t else []
 
 
+def read_flow() -> dict[str, bool]:
+    """Defaults for new missions: always every name of FLOWS. No file, a bad file or a value that is not true = off."""
+    try:
+        with open(FLOW) as f:
+            raw = json.load(f)
+    except (OSError, ValueError):
+        raw = None
+    if not isinstance(raw, dict):
+        raw = {}
+    return {name: raw.get(name) is True for name in FLOWS}
+
+
+def flow_on(m, name) -> bool:
+    """The mission's own copy of a switch. A mission without `flow` (from before the switches) = off."""
+    flow = m.get("flow")
+    return isinstance(flow, dict) and flow.get(name) is True
+
+
+def flow_value(name, value) -> bool:
+    """on|off -> bool. Exit 3 on a name that is not in FLOWS or on another value."""
+    if name not in FLOWS or value not in ("on", "off"):
+        print(f"refused: {name}={value} (names: {', '.join(FLOWS)}; values: on, off)", file=sys.stderr)
+        sys.exit(3)
+    return value == "on"
+
+
+def cmd_flow(a):
+    flow = read_flow()
+    if a.action == "set":
+        flow[a.name] = flow_value(a.name, a.value)
+        write_json(FLOW, flow)
+    print(json.dumps(flow))
+
+
 def cmd_new(a):
+    flow = read_flow()
+    for pair in a.flow or []:
+        name, _, value = pair.partition("=")
+        flow[name] = flow_value(name, value)
     tickets = parse_tickets_arg(a.ticket, getattr(a, "tickets", None))
     primary_ticket = tickets[0] if tickets else ""
     data = {
@@ -204,7 +245,7 @@ def cmd_new(a):
         "dispatches": [], "settled": [],
         "base_branch": a.base_branch or "", "created": now(), "updated": "",
         "kind": a.kind or "feature", "tier": "none", "risk_tier": getattr(a, "risk_tier", None) or "full", "cases_hash": "", "counters": {},
-        "autopilot": bool(getattr(a, "autopilot", False)),
+        "autopilot": bool(getattr(a, "autopilot", False)), "flow": flow,
         "provider": validate_provider_name(getattr(a, "provider", None)) if getattr(a, "provider", None) else "",
         "advisor": {"terminal": "", "dispatches": [], "settled": []},
         "stage": "read", "note": "created", "attention": None,
@@ -2585,7 +2626,12 @@ def main():
     n.add_argument("--risk-tier", dest="risk_tier", choices=["fast", "full"], default="full")
     n.add_argument("--autopilot", action="store_true")
     n.add_argument("--provider")
+    n.add_argument("--flow", action="append", metavar="NAME=on|off")
     n.set_defaults(fn=cmd_new)
+    fo = sub.add_parser("flow"); fos = fo.add_subparsers(dest="action", required=True)
+    fos.add_parser("list")
+    fost = fos.add_parser("set"); fost.add_argument("name"); fost.add_argument("value")
+    fo.set_defaults(fn=cmd_flow)
     dt = sub.add_parser("drop-ticket"); dt.add_argument("slug"); dt.add_argument("id"); dt.add_argument("ticket"); dt.add_argument("--reason")
     dt.set_defaults(fn=cmd_drop_ticket)
     s = sub.add_parser("set"); s.add_argument("slug"); s.add_argument("id"); s.add_argument("pairs", nargs="+")

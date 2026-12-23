@@ -9,9 +9,11 @@ on the Improve screen of the factory inbox (`/inbox`) to dispatch a standard PR 
 
 Words: ASD-STE100 (short sentences, one idea each, active voice, no "likely" or "probably").
 
-1. Read the log. `<days>` is the argument, default 7.
+1. Count the later fixes, then read the log. `<days>` is the argument, default 7. The first command can take a few
+   minutes: give it a timeout of 10 minutes. When it fails, name the error in the report and go on.
 
    ```
+   python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py later-fixes
    python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py metrics list
    python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py proposal list
    ```
@@ -82,7 +84,10 @@ Words: ASD-STE100 (short sentences, one idea each, active voice, no "likely" or 
    live eval suites). Attach `--draft-eval` to any related proposal in step 4.
 
 8. Report to the user in a short list: the window and the number of merges; each group (station,
-   cause, count); the gate blocks per gate; the precheck A/B table (step 5); each proposal id and title;
+   cause, count); the gate blocks per gate; the precheck A/B table (step 5);
+   the missions with a later fix (`with_later_fix` of `complete`, and the `open` windows, from step 1;
+   below 10 `complete` say "too few closed windows" and give no share); when `unreadable` is not 0, each unreadable mission
+   with its reason (the entries of the file `path` from step 1 whose `error` is not null); each proposal id and title;
    and the draft eval paths written in step 7. End with
    "Open the Improve screen to approve, dispatch a mission, or reject."
 

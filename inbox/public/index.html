@@ -1332,6 +1332,12 @@ button.m-qchip:hover { border-color: var(--border-bright); transform: translateY
 .metric svg polyline { fill: none; stroke: var(--accent-hi); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .metric svg polygon { fill: var(--accent-dim); }
 
+button.metric { font: inherit; color: inherit; text-align: left; cursor: pointer; display: flex; flex-direction: column; justify-content: flex-start; }
+button.metric:hover, button.metric[aria-expanded="true"] { border-color: var(--accent-hi); }
+.lfix { margin: 0 20px 16px; }
+.lfix td { vertical-align: top; }
+.lfix td:first-child { white-space: nowrap; }
+
 .hgrid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; padding: 0 20px 4px; }
 @media (max-width: 980px) { .hgrid { grid-template-columns: minmax(0, 1fr); } }
 .merge-panel { margin: 0 20px 24px; }
@@ -2513,6 +2519,7 @@ body.chat-open #chat-drawer { display: flex; }
   <header class="vhead"><h1 id="h-health">Factory health</h1><span class="pill dim" id="hwin"></span><span class="pill" id="henough" hidden></span></header>
   <p class="banner" id="herr" hidden></p>
   <div class="strip" id="strip"></div>
+  <section class="panel lfix" id="lfix" aria-label="Later fixes" hidden></section>
   <section class="panel pab" id="pab-wrap" aria-labelledby="pab-title">
     <div class="pab-head">
       <p class="label" id="pab-title">Precheck A/B · autogate vs wb-ai-check · all merges</p>
@@ -7277,6 +7284,7 @@ body.chat-open #chat-drawer { display: flex; }
   let hdata = null, pdata = null, pfilter = "needs_review", hseq = 0;
   const pnotes = new Map(), revertOpen = new Set();
   let pabSurface = "all", pabKind = "all";
+  let lfOpen = false; // the list under the "Missions with a later fix" tile
   const pdiffCache = new Map(); // proposal id -> {loading, html, text, error}
   async function loadProposalDiff(p) {
     if (!p.diff_path || pdiffCache.has(p.id)) return;
@@ -7500,6 +7508,26 @@ body.chat-open #chat-drawer { display: flex; }
           h("td", { class: "num" + lead(r[3], r[4], r[5], 0) }, r[1], r[6] ? h("small", {}, r[6]) : null),
           h("td", { class: "num" + lead(r[3], r[4], r[5], 1) }, r[2], r[7] ? h("small", {}, r[7]) : null)))))));
   }
+  function laterFixTile(lf) {
+    const b = h("button", { type: "button", class: "metric", id: "lf-tile", "aria-expanded": String(lfOpen), "aria-controls": "lfix" },
+      h("div", { class: "ml" }, "Missions with a later fix"),
+      h("div", { class: "mv" }, lf.pct == null ? "—" : String(lf.pct), lf.pct == null ? null : h("small", {}, "%")),
+      h("div", { class: "md" }, str(lf.detail)));
+    b.addEventListener("click", () => { lfOpen = !lfOpen; renderHealth(); $("lf-tile").focus(); });
+    return b;
+  }
+  function renderLaterFixes(lf) {
+    $("lfix").hidden = !lf || !lfOpen;
+    if (!lf || !lfOpen) return;
+    const fixLine = (f) => h("div", {},
+      f.url ? h("a", { href: f.url, target: "_blank", rel: "noopener noreferrer" }, h("code", {}, str(f.sha).slice(0, 9))) : h("code", {}, str(f.sha).slice(0, 9)),
+      " " + str(f.title), h("small", { style: "color:var(--text-dim)" }, " · " + f.lines + (f.lines === 1 ? " line · " : " lines · ") + (f.mission ? "mission " + str(f.mission) : "outside")));
+    $("lfix").replaceChildren(h("p", { class: "label" }, "Later fixes" + (lf.days ? " · " + lf.days + " days after the merge" : "")), lf.rows.length
+      ? h("div", { class: "tw" }, h("table", {}, h("thead", {}, h("tr", {}, ["Mission", "Window", "Fixes"].map((c) => h("th", {}, c)))),
+          h("tbody", {}, lf.rows.map((r) => h("tr", {}, h("td", {}, missionLink(r.mission, str((r.mission && (r.mission.ticket || r.mission.id)) || r.line_id))),
+            h("td", {}, h("span", { class: "chip" }, r.complete ? "closed" : "open")), h("td", {}, r.fixes.map(fixLine)))))))
+      : h("p", { class: "empty" }, lf.updated ? "No later fixes found." : "Not counted yet. It is counted after each merge and by /factory-weekly."));
+  }
   function renderHealth() {
     const ae = document.activeElement;
     if (ae && ae.tagName === "INPUT" && ae.closest("#loglines") && (revertOpen.size || ae.classList.contains("qa-esc"))) return;
@@ -7512,7 +7540,8 @@ body.chat-open #chat-drawer { display: flex; }
       h("div", { class: "ml" }, str(x.label)),
       h("div", { class: "mv" }, x.value == null ? "—" : compact(x.value), x.value == null ? null : h("small", {}, str(x.unit))),
       h("div", { class: "md" }, str(x.detail)),
-      spark(x.series, 150, 30))));
+      spark(x.series, 150, 30))), ...(hdata.later_fixes ? [laterFixTile(hdata.later_fixes)] : []));
+    renderLaterFixes(hdata.later_fixes);
 
     renderPrecheckAb();
 
