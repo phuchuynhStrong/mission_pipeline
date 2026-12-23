@@ -169,6 +169,37 @@ class SpecGateTest(GateCase):
         cases = gates.parse_cases(text)[1]
         self.assertEqual([(c["id"], c["family"], len(c["steps"])) for c in cases], [("VC-01", "main", 2)])
 
+    def test_the_marks_come_as_one_pair(self):
+        two = SPEC + "<!-- cases:start -->\n### VC-09 other\n<!-- cases:end -->\n"
+        for text in (SPEC.replace("<!-- cases:end -->\n", ""), SPEC.replace("<!-- cases:start -->\n", ""),
+                     SPEC + "<!-- cases:start -->\n"):
+            self.assertIn("SPEC-CASES-MARKS", codes(self.spec(text)))
+        self.assertEqual(self.spec(two), [])  # only the first block is read
+        self.assertEqual(gates.parse_cases(two)[0], gates.parse_cases(SPEC)[0])
+        self.assertEqual(self.spec(SPEC.replace("## Goal\ng", "## Goal\nthe mark `<!-- cases:start -->` opens the block")), [])
+        bom = chr(0xFEFF)
+        self.assertEqual(self.spec(bom + SPEC), [])
+        self.assertEqual(gates.parse_cases(bom + SPEC)[0], gates.parse_cases(SPEC)[0])
+
+    def test_a_line_that_looks_like_a_case_heading_is_an_error(self):
+        for bad in ("###VC-02 x", "#### VC-02 x", "### vc-02 x", "###vc-02 x", " ### VC-02 x", "## VC-02 x"):
+            text = SPEC.replace("### VC-02 The server is down", bad)
+            self.assertIn("SPEC-CASE-HEADING", codes(self.spec(text)), bad)
+            self.assertEqual([(c["id"], len(c["steps"])) for c in gates.parse_cases(text)[1]], [("VC-01", 2)], bad)
+
+    def test_a_second_expected_line_is_an_error(self):
+        for text in (SPEC.replace("expected: a retry", "expected: first\nexpected: a retry"),
+                     SPEC.replace("### VC-02 The server", "VC-02 The server")):  # a heading with no # signs
+            errs = self.spec(text)
+            self.assertIn("SPEC-CASE-EXPECTED", codes(errs), errs)
+        self.assertEqual(gates.parse_cases(SPEC.replace("### VC-02 The server", "VC-02 The server"))[1][0]["expected"], "the note is in the list")
+
+    def test_lines_after_another_heading_do_not_join_the_case(self):
+        text = SPEC.replace("- no permission case", "## Later\n- [mobile] other\nexpected: other\n- no permission case")
+        self.assertEqual(self.spec(text), [])
+        case = gates.parse_cases(text)[1][1]
+        self.assertEqual((len(case["steps"]), case["expected"]), (1, "a retry button shows"))
+
     def test_case_with_no_steps(self):
         text = SPEC.replace("- [api] create a job\n- [mobile] open the job\n", "")
         self.assertEqual(codes(self.spec(text)), ["SPEC-CASE-STEP"])
@@ -189,6 +220,103 @@ class SpecGateTest(GateCase):
         a = gates.cases_hash(gates.parse_cases(SPEC)[0])
         self.assertEqual(a, gates.cases_hash(gates.parse_cases(SPEC.replace("## Goal\ng", "## Goal\nother"))[0]))
         self.assertNotEqual(a, gates.cases_hash(gates.parse_cases(SPEC.replace("retry button", "retry link"))[0]))
+
+
+CASES = """# Cases
+
+<!-- cases:start -->
+### VC-01 The list shows the new row
+family: main
+login: technician
+state: open
+data: a record with one row
+open: /records/<id>/rows
+source: ticket
+base: fails
+- [mobile] Open the tab
+expected: The new row shows.
+
+### VC-02 A login without the right sees no button
+family: permission
+login: limited
+state: open
+data: a record with one row
+open: /records/<id>/rows
+source: sibling Notes
+base: passes
+- [mobile] Open the tab
+expected: There is no button.
+
+- no error case: the change reads nothing
+- no empty case: a record always has a row
+
+## Not covered
+- Tablet: no tablet simulator
+<!-- cases:end -->
+"""
+LOGINS = ("technician", "limited")
+
+
+class CasesGateTest(GateCase):
+    def cases(self, text=CASES, logins=LOGINS, limit=24):
+        return codes(gates.gate_cases(self.f("cases.md", text), logins, limit))
+
+    def test_pass(self):
+        self.assertEqual(self.cases(), [])
+        case = gates.parse_cases(CASES)[1][1]
+        self.assertEqual([case[k] for k in gates.LIVE_FIELDS],
+                         ["limited", "open", "a record with one row", "/records/<id>/rows", "sibling Notes", "passes"])
+
+    def test_each_missing_or_bad_line_has_its_code(self):
+        for old, new, code in (
+            ("login: technician\n", "", "CASES-LOGIN"), ("login: technician", "login: boss", "CASES-LOGIN"),
+            ("state: open\n", "", "CASES-FIELD"), ("data: a record with one row\n", "", "CASES-FIELD"),
+            ("open: /records", "open: records", "CASES-OPEN"), ("source: ticket", "source: the spec", "CASES-SOURCE"),
+            ("source: sibling Notes", "source: sibling", "CASES-SOURCE"), ("base: fails", "base: maybe", "CASES-BASE"),
+            ("family: main", "family: big", "CASES-CASE-FAMILY"), ("expected: The new row shows.\n", "", "CASES-CASE-EXPECTED"),
+            ("### VC-02", "### VC-01", "CASES-CASE-DUP"), ("### VC-01", "### VC-1a", "CASES-CASE-HEADING"),
+            ("- no error case: the change reads nothing\n", "", "CASES-NO-ERROR-CASE"),
+            ("- no empty case: a record always has a row\n", "", "CASES-NO-EMPTY-CASE"),
+            ("## Not covered", "## Other", "CASES-NO-NOT-COVERED"),
+        ):
+            self.assertIn(code, self.cases(CASES.replace(old, new, 1)), (old, new))
+        for good in ("comment", "owner", "choice A3"):
+            self.assertEqual(self.cases(CASES.replace("source: ticket", "source: " + good)), [])
+        self.assertEqual(self.cases(""), ["CASES-NO-CASES"])
+        self.assertEqual(self.cases(CASES.replace("<!-- cases:end -->\n", "")), ["CASES-CASES-MARKS", "CASES-NO-CASES"])
+        self.assertEqual(codes(gates.gate_cases("", LOGINS, 24)), ["CASES-FILE-MISSING"])
+
+    def test_the_reason_lines_come_after_the_cases_as_the_role_text_says(self):
+        # the first precheck tool knows the same three reason lines and no other
+        self.assertIn("expected: There is no button.\n\n- no error case:", CASES)
+        self.assertEqual(self.cases(CASES.replace("- no empty case", "- no other case")), ["CASES-CASE-STEP", "CASES-NO-EMPTY-CASE"])
+
+    def test_the_gate_refuses_what_the_precheck_tool_refuses(self):
+        for text, code in (
+            (CASES.replace("# Cases\n", "# Cases\nthe mark <!-- cases:start --> opens\n"), "CASES-CASES-MARKS"),
+            (CASES.replace("- no error case", "#### Group\n- a note\n- no error case"), "CASES-CASE-HEADING"),
+            (CASES.replace("VC-02", "VC-0" + chr(0x662)), "CASES-CASE-HEADING"),
+        ):
+            self.assertIn(code, self.cases(text), text)
+        bom = chr(0xFEFF)
+        self.assertEqual(self.cases(bom + CASES.replace("# Cases\n\n", "")), [])
+        for sep in (0x2028, 0x2029):  # the tool stops reading a line there
+            for word in ("The new row shows.", "Open the tab"):
+                self.assertEqual(self.cases(CASES.replace(word, word[:4] + chr(sep) + word[4:])), ["CASES-LINE-SEPARATOR"])
+
+    def test_a_second_block_in_cases_md_is_an_error(self):
+        self.assertEqual(self.cases(CASES + "<!-- cases:start -->\n<!-- cases:end -->\n"), ["CASES-CASES-MARKS"])
+
+    def test_limit(self):
+        self.assertEqual(self.cases(limit=2), [])
+        self.assertEqual(self.cases(limit=1), ["CASES-TOO-MANY"])
+
+    def test_the_key_of_a_case_changes_only_with_its_own_text(self):
+        key = lambda text: [gates.case_key(c) for c in gates.parse_cases(text)[1]]
+        a, b = key(CASES), key(CASES.replace("There is no button.", "The button is grey."))
+        self.assertEqual(a[0], b[0])
+        self.assertNotEqual(a[1], b[1])
+        self.assertEqual(a, key(CASES.replace("no tablet simulator", "later")))
 
 
 class PlanGateTest(GateCase):

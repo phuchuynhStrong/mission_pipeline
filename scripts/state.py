@@ -901,7 +901,7 @@ def cmd_file(a):
 COORD_CHAT = os.path.join(ROOT, "coordinator-chat.json")  # persistent user <-> coordinator chat (no mission)
 MAX_CHAT_MESSAGES = 200
 STATIONS = ["review", "greptile", "implementer_failed", "escalation", "validate", "risk_gate", "question", "precheck", "ui_review", "qa_confirm",
-            "recheck", "epic_wait", "coordinator", "early_choices"]
+            "recheck", "epic_wait", "coordinator", "early_choices", "bench"]
 CLOSABLE = ("open", "delivery_failed")
 PENDING = ("open", "sending", "delivery_failed")  # escalate reuses (open, no answer) or replaces these
 SENDING_STALE_S = 60  # escalate-close also closes a "sending" item not updated for this long

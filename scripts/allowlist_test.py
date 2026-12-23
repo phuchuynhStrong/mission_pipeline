@@ -12,7 +12,8 @@ import coordinator_setup  # noqa: E402
 
 ROOT = "/abs/plugin"
 DOCS = [os.path.join(REPO, "skills", "pipeline", "SKILL.md"),
-        os.path.join(REPO, "skills", "pipeline", "references", "orca-commands.md")]
+        os.path.join(REPO, "skills", "pipeline", "references", "orca-commands.md"),
+        os.path.join(REPO, "skills", "pipeline", "references", "live-cases.md")]
 CHECKED = ("orca ", "gh ", "python3 ")
 RAW = ("git ", "rm ", "mv ", "cp ", "sed ")
 
