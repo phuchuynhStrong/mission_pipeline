@@ -497,7 +497,8 @@ class WaveOwnerTest(WaveCase):
         self.ended(review="FIX:", ui_review="NEEDS_USER:")
         self.run_ops("wave-accept", code=6)
         text = self.read(json.loads(self.run_ops("wave-fix", code=0))["path"])
-        want = f"accepted in a fix request (by the owner): ui_review: line of ui_review; report {os.path.join(self.files, 'ui_review.md')}"
+        want = f"accepted in a fix request (by the owner), commit {self.head[:10]}: ui_review: line of ui_review; report {os.path.join(self.files, 'ui_review.md')}. " \
+            "Only this point as it was on this commit: new or worse is a finding."
         self.assertIn(want, text)
         self.assertNotIn(f"report: {os.path.join(self.files, 'ui_review.md')}", text)  # nothing to close there
         self.assertIn(want, self.read(os.path.join(self.files, "accepted.md")))  # for a round that wave-fix does not write
@@ -742,6 +743,24 @@ class CheckWorktreeTest(WaveCase):
         self.run_ops("precheck-worktree-remove", code=0)
         self.assertTrue(os.path.exists(self.wt))
 
+    def test_an_empty_copy_list_is_said_one_time_for_a_mission(self):
+        self.start()
+        first, second = self.tree()["warnings"], self.tree("--part", "2")["warnings"]
+        self.assertIn("copy list is empty", " ".join(first))
+        self.run_ops("wave-end", "--reason", "test")
+        self.start()
+        self.assertEqual((second, self.tree()["warnings"]), ([], []))
+
+    def test_remove_after_an_abort_with_a_dead_worker(self):
+        self.start()
+        path = self.tree()["path"]
+        self.change(lambda m: m["events"].append(lane("ctx_p", m["wave"]["at"], "precheck", "gate")))
+        self.run_ops("wave-end", "--reason", "aborted")
+        self.run_ops("precheck-worktree-remove", code=3)
+        self.change(lambda m: m["events"].append(lane("ctx_p", m["wave"]["at"], "precheck", "gate", "end")))  # state.py abort does this
+        self.change(lambda m: m.update(stage="aborted"))
+        self.assertEqual(self.run_ops("precheck-worktree-remove", code=0), f"removed: {path}")
+
     def test_the_copy_list(self):
         run = lambda *a: self.ops("check-worktree-config", *a)
         self.assertEqual(json.loads(run().stdout), {"copy": []})
@@ -831,11 +850,28 @@ exit 0
         self.github("#ABC-1 fix(core): one", "a manual edit")
         self.assertTrue(text().startswith("same"))  # no new text of the reviewer
         self.write(body, "#ABC-1 fix(core): two\n\nsecond\n")
-        self.assertTrue(text().startswith("kept"))
-        self.assertEqual(self.patches(), 1)
-        self.github("#ABC-1 fix(core): one", "\nfirst\n")
+        self.assertEqual(text(), "kept: body (written: title)")
+        self.assertNotIn("-F", self.calls()[-1])  # the body is not sent
+        self.github("#ABC-1 fix(core): two", "a manual edit")
+        self.assertEqual((text(), self.patches()), ("kept: body", 2))
+        self.github("#ABC-1 fix(core): two", "\nfirst\n")
         self.assertTrue(text().startswith("written"))
-        self.assertEqual(self.patches(), 2)
+        self.assertEqual(self.patches(), 3)
+
+    def test_the_early_body_never_stays(self):
+        self.run_ops("pr-create", "--draft", "--scope", "core", code=0)
+        self.write(os.path.join(self.files, "pr-body.md"), "#ABC-1 fix(core): one\n\nfirst\n")
+        self.github("my own title", wave.EARLY_BODY + "\n<!-- bot -->\na block of a bot\n")
+        self.assertEqual(self.run_ops("pr-text", "--scope", "core", code=0), "kept: title (written: body)")
+        call = self.calls()[-1]
+        self.assertNotIn("-f", call)
+        put = self.read(call[call.index("-F") + 1][len("body=@"):])
+        self.assertEqual(put.split(), ["first", "<!--", "bot", "-->", "a", "block", "of", "a", "bot"])
+        self.github("my own title", put)
+        self.assertEqual((self.run_ops("pr-text", "--scope", "core", code=0), self.patches()), ("kept: title", 1))
+        self.write(os.path.join(self.files, "pr-body.md"), "#ABC-1 fix(core): one\n\nsecond\n")
+        self.assertEqual(self.run_ops("pr-text", "--scope", "core", code=0), "kept: title (written: body)")
+        self.assertIn("a block of a bot", self.read(call[call.index("-F") + 1][len("body=@"):]))
 
     def test_a_write_that_failed_is_not_taken_for_a_manual_edit(self):
         self.run_ops("pr-create", "--draft", "--scope", "core", code=0)

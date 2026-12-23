@@ -436,7 +436,8 @@ def cmd_result(a, _, ops):
 def accepted_line(wave, gate):
     """The words that the UI reviewer looks for in the earlier reports and fix requests (roles.md)."""
     r = wave["results"][gate]
-    return " ".join(f"accepted in a fix request (by the owner): {gate}: {r.get('line') or 'what it found'}; report {r.get('report') or 'none'}".split())
+    return " ".join(f"accepted in a fix request (by the owner), commit {wave['head'][:10]}: {gate}: {r.get('line') or 'what it found'}; "
+                    f"report {r.get('report') or 'none'}. Only this point as it was on this commit: new or worse is a finding.".split())
 
 
 def cmd_accept(a, _, ops):
@@ -677,6 +678,10 @@ def cmd_tree(a, _, ops):
         with contextlib.suppress(FileNotFoundError):
             os.remove(fixes)  # of an earlier precheck
         trees[str(a.part)] = {"path": path, "fixes": fixes}
+        pre = m["stages"].setdefault("precheck", {})
+        if not check_worktree.read_copy() and not pre.get("copy_list_told"):  # one time for a mission
+            pre["copy_list_told"] = True
+            warnings.append("the copy list is empty: a build that needs a git-ignored file can not run (check-worktree-config)")
         state.save(a.slug, a.id, m)
         print(json.dumps({"path": path, "fixes_path": fixes, "warnings": kept + warnings}))
 
@@ -713,10 +718,17 @@ def cmd_tree_config(a, ops):
 EARLY_BODY = "The checks of this change still run. The full description follows when they have passed.\n"
 
 
+def read_text(p):
+    with open(p, encoding="utf-8") as f:
+        return f.read()
+
+
 def remember_text(d, source):
-    """What this script wrote on the PR last, and from which text of the reviewer."""
-    with open(os.path.join(d, "pr-title.txt"), encoding="utf-8") as t, open(os.path.join(d, "pr-body-rest.md"), encoding="utf-8") as b:
-        state.write_json(os.path.join(d, "pr-text-last.json"), {"title": t.read(), "body": b.read(), "source": source})
+    """The text of the PR when it opens: what this script wrote last, and from which text of the reviewer.
+    `own` = the part of the body that is ours; a bot can add its own block."""
+    body = read_text(os.path.join(d, "pr-body-rest.md"))
+    state.write_json(os.path.join(d, "pr-text-last.json"),
+                     {"title": read_text(os.path.join(d, "pr-title.txt")), "body": body, "own": body, "source": source})
 
 
 def open_early(a, m, ops):
@@ -743,38 +755,65 @@ def gh(ops, *args):
     return r.stdout.strip()
 
 
+def one_line(s):
+    return " ".join((s or "").split())
+
+
+def plain(s):
+    """A body as we compare it: GitHub changes line ends."""
+    return "\n".join(x.rstrip() for x in (s or "").strip().splitlines())
+
+
+def new_body(now, new, last, put):
+    """The body to write, or None when somebody changed it by hand. The early body never stays, whatever was added to it."""
+    early = plain(EARLY_BODY)
+    own = early if early in now else plain(last["own"]) if now == plain(last["body"]) else None
+    if now == new or own is None:  # put: written by us just before a stop
+        return now if now in (new, put) else None
+    return now.replace(own, new, 1) if own else new
+
+
 def cmd_pr_text(a, m, ops):
-    """The reviewer's pr-body.md on the PR that is open already. Prints `written: <title>`, `same` (the reviewer made no
-    new text) or `kept` (somebody changed the text on GitHub by hand: it stays)."""
+    """The reviewer's pr-body.md on the PR that is open already. Title and body are compared apart. Prints `written: <title>`,
+    `same` (the reviewer made no new text), or `kept: title|body`: that part was changed on GitHub by hand, so it stays."""
     n, repo, d = ops.pr_number(m), m.get("owner_repo") or "", ops.files_dir(a)
     if not ops.OWNER_REPO.fullmatch(repo) or ".." in repo or not n.isdigit():
         raise ops.Refused(f"bad owner_repo {repo!r} or PR number {n!r}")
     with open(os.path.join(d, "pr-body.md"), "rb") as f:
         source = hashlib.sha256(f.read()).hexdigest()
-    if not isinstance(read_json(os.path.join(d, "pr-text-last.json")), dict):  # opened without a wave: these files are its text
+    memory, rest, put = (os.path.join(d, x) for x in ("pr-text-last.json", "pr-body-rest.md", "pr-body-put.md"))
+    if not isinstance(read_json(memory), dict):  # opened without a wave: these files are its text
         remember_text(d, "")
-    last = read_json(os.path.join(d, "pr-text-last.json"))
+    last = read_json(memory)
     if last["source"] == source:
         print("same: the reviewer made no new text")
         return
-    plain = lambda title, body: (" ".join((title or "").split()), "\n".join(x.rstrip() for x in (body or "").strip().splitlines()))
     try:
-        now = json.loads(gh(ops, "api", "-X", "GET", f"repos/{repo}/pulls/{n}"))
-        now = plain(now["title"], now["body"])
-    except (ValueError, KeyError, TypeError):
+        pr = json.loads(gh(ops, "api", "-X", "GET", f"repos/{repo}/pulls/{n}"))
+        now_title, now_body = one_line(pr["title"]), plain(pr["body"])
+    except (ValueError, KeyError, TypeError, AttributeError):
         raise ops.Failed(1, f"PR {n}: GitHub gave no title and body")
     _, title = ask(ops, ops.cmd_pr_split, a, m, scope=a.scope)
-    rest = os.path.join(d, "pr-body-rest.md")
-    with open(rest, encoding="utf-8") as f:
-        new = plain(title, f.read())
-    if now not in (new, plain(last["title"], last["body"])):
-        print(f"kept: the text of PR {n} was changed by hand")
-        return
-    if now != new:
-        # not `gh pr edit`: it also reads the projects of the PR, and fails without that right
-        gh(ops, "api", "-X", "PATCH", f"repos/{repo}/pulls/{n}", "-f", f"title={title}", "-F", f"body=@{rest}", "--silent")
-    remember_text(d, source)
-    print(f"written: {title}")
+    own = plain(read_text(rest))
+    body = new_body(now_body, own, last, plain(read_text(put)) if os.path.isfile(put) else own)
+    kept, wrote, send = [], [], []
+    if now_title not in (one_line(title), one_line(last["title"])):
+        kept.append("title")
+    elif now_title != one_line(title):
+        wrote.append("title")
+        send += ["-f", f"title={title}"]
+    if body is None:
+        kept.append("body")
+    elif body != now_body:
+        wrote.append("body")
+        if body != own:  # with the block of a bot
+            state.write_text(put, body + "\n")
+        send += ["-F", f"body=@{rest if body == own else put}"]
+    if send:  # not `gh pr edit`: it also reads the projects of the PR, and fails without that right
+        gh(ops, "api", "-X", "PATCH", f"repos/{repo}/pulls/{n}", *send, "--silent")
+    state.write_json(memory, {"title": last["title"] if "title" in kept else title, "source": "" if kept else source,
+                              **({"body": last["body"], "own": last["own"]} if body is None else {"body": body, "own": own})})
+    print(f"kept: {', '.join(kept)}" + (f" (written: {', '.join(wrote)})" if wrote else "") if kept else f"written: {title}")
 
 
 def cmd_pr_ready(a, _, ops):
