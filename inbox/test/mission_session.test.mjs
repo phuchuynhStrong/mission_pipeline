@@ -196,7 +196,7 @@ test('Hub + Bridge E2E: fix_mission, message_mission (syncs thread), and mission
     bridgeToken: hub.bridgeToken,
     machineId: 'mac-sess',
     machineName: 'Mac Session',
-    heartbeatMs: 0,
+    heartbeatMs: 60_000, // 0 sends one each ms: the hub queues them before the commands of this test
     deliverRun: async (cmd, args) => {
       const bi = args.indexOf('--body-file');
       const body = bi >= 0 ? await fs.readFile(args[bi + 1], 'utf8') : '';
