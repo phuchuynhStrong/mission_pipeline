@@ -228,6 +228,16 @@ def wave_of(m, ops):
     return m["wave"]
 
 
+def fix_round_runs(m):
+    """The code changes now: what the last wave says is old, also when that wave has no end (the draft of a stacked mission)."""
+    return "" if ((m.get("stages") or {}).get("build") or {}).get("status") == "done" else "a fix round runs: the build has not ended"
+
+
+def built(m, ops):
+    if fix_round_runs(m):
+        raise ops.Refused(fix_round_runs(m))
+
+
 def ask(ops, fn, a, m, **args):
     """(exit code, what it printed) of another command of mission_ops.py."""
     out = io.StringIO()
@@ -403,8 +413,8 @@ def cmd_store(a, _, ops):
     with locked(a, ops) as m:
         wave = wave_of(m, ops)
         if a.gate in ASKS:
-            if wave.get("end"):
-                print("not stored: this wave is over: use Back to build")
+            if wave.get("end") or fix_round_runs(m):
+                print(f"not stored: {'this wave is over' if wave.get('end') else fix_round_runs(m)}: use Back to build")
                 return EXIT["not stored"]
             before = (wave["results"].get(a.gate) or {}).get("text") or ""
             close_gate(wave, a.gate, verdict, a.report, a.line, "\n".join(x for x in (before, a.user_text) if x))
@@ -453,6 +463,7 @@ def cmd_store(a, _, ops):
 
 def cmd_result(a, _, ops):
     with locked(a, ops) as m:
+        built(m, ops)
         return show(a, m, ops)
 
 
@@ -466,6 +477,7 @@ def accepted_line(wave, gate):
 def cmd_accept(a, _, ops):
     """The owner accepts what the card shows. A review without its own yes goes to the build with his words, as today."""
     with locked(a, ops) as m:
+        built(m, ops)
         word, gates = outcome(wave_of(m, ops), head_of(m, ops))
         if word != "card":
             return show(a, m, ops)
@@ -489,6 +501,7 @@ def cmd_accept(a, _, ops):
 def cmd_again(a, _, ops):
     """The owner says "Check again": one gate opens again on the same commit; the other verdicts stay."""
     with locked(a, ops) as m:
+        built(m, ops)
         wave = wave_of(m, ops)
         if wave.get("end") or a.gate not in wave["results"]:
             raise ops.Refused(f"{a.gate} has no verdict in a wave that runs")
@@ -518,6 +531,7 @@ def cmd_fix(a, _, ops):
         if wave.get("end") == "fix":
             print(json.dumps(wave["fix"]))
             return 0
+        built(m, ops)
         word, _ = outcome(wave, head_of(m, ops))
         if word not in ("fix", "card"):
             raise ops.Refused(f"the wave has nothing to fix ({word})")
@@ -840,6 +854,7 @@ def cmd_pr_text(a, m, ops):
 def cmd_pr_ready(a, _, ops):
     """Only after the wave has passed on the newest commit. `greptile` = it was silent on the draft: ask it once more."""
     with locked(a, ops) as m:
+        built(m, ops)
         wave, head = wave_of(m, ops), head_of(m, ops)
         word, gates = outcome({**wave, "end": "" if wave.get("end") == "pass" else wave.get("end")}, head)
         if word != "pass":

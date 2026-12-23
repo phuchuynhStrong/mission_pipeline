@@ -586,6 +586,43 @@ class StopBetweenTwoWritesTest(JoinedCase):
                     self.assertEqual(self.code("live-drop", "--why", "x"), 5)
 
 
+class FixRoundTest(JoinedCase):
+    """A fix round runs in a mission whose last wave passed and has no end, because the draft of a stacked mission stays."""
+
+    def test_no_command_of_the_wave_acts_on_the_old_pass(self):
+        self.proved("a")
+        self.child_of("a", live=False)
+        self.stages("c", pr={"number": 9, "draft": True})
+        self.wave()
+        self.wave_passes()
+        self.page()
+        self.commit(self.wt("a"), "lib/c.dart", "of a\n", "fix: a")
+        self.prove("a")
+        self.ops("stack-sync", "c", code=5)
+        self.ops("gate-block", "c", "--gate", "conflict", "--line", "x")
+        self.change("c", stage="build")
+        self.stages("c", build={"status": "active"})
+        before = self.load("c")
+        for command in (("wave-result",), ("wave-accept",), ("wave-again", "--gate", "review"), ("wave-fix",), ("pr-ready",)):
+            r = self.run_script("mission_ops.py", command[0], "app", "c", *command[1:])
+            self.assertEqual((r.returncode, "a fix round runs" in r.stderr, len(r.stderr.splitlines())), (3, True, 1), command)
+        ask = ("--gate", "user_review", "--verdict", "fix", "--line", "x", "--user-text", "y")
+        r = self.run_script("mission_ops.py", "wave-store", "app", "c", *ask)
+        self.assertEqual((r.returncode, "a fix round runs" in r.stdout), (10, True))
+        self.assertEqual(self.load("c"), before)
+
+    def test_the_request_of_a_fix_round_that_lost_its_builder(self):
+        self.child_of(live=False, stack=False)
+        self.stages("c", pr={"number": 9})
+        self.wave()
+        for gate, word in (("review", "FIX:"), ("greptile", "GREPTILE_OK:"), ("precheck", "go")):
+            self.store(gate, word)
+        request = self.ops("wave-fix", "c")
+        self.stages("c", build={"status": "active"})
+        self.assertEqual(self.ops("wave-fix", "c"), request)
+        self.assertEqual(len([f for f in os.listdir(self.files("c")) if f.startswith("fix-request-")]), 1)
+
+
 class OwnerTest(JoinedCase):
     """Words of the owner, and branches and worktrees of the owner."""
 
