@@ -198,7 +198,10 @@ pictures are inside the file, because the inbox reader loads nothing from outsid
 - The PR of the child stays a draft, against the branch of the awaited mission when there is one, else against the base. After all awaited
   missions are merged: delete `stack/<id>`, merge the base in, point the PR to the base, then `gh pr ready` and the risk gate. So the owner never
   gets a card for a PR that cannot be merged yet.
-- An awaited mission is aborted or closed → one card: "Start again from the base" or "Abort mission".
+- An awaited mission is aborted or closed → one card: "Start again from the base" or "Abort mission". Start again = a new branch (`<old branch>-r2`) from the
+  base, or from the stack of the awaited missions that are still open, with only the spec and the plan; the old branch stays, and an open PR is closed
+  and replaced by a new one, which the card says before the answer. So the commits of the closed mission are not in the history of the child, and when
+  that mission is merged later, it is a normal change of the base.
 
 ## Order, and what each step must show
 

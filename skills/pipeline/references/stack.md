@@ -4,7 +4,6 @@ A child builds on awaited missions that are proved (every gate passed) but not m
 holds the awaited branches, merged, and nothing else. The child merges only that branch. `mission_ops.py` writes the state
 field `stack` (`{"ref", "on", "head", "base"}`) and the branch; you never write them and you run no raw git.
 **Stacked** = the mission's state has the field `stack`. It goes away by itself after all awaited missions are merged.
-`stack-restart` also writes `restarted` (its commit) and `dropped` (the closed missions whose old commits are still in the history).
 
 This file changes Epics E4 to E6 and steps 5 to 10 of SKILL.md. What it does not name stays as it is there.
 
@@ -12,9 +11,9 @@ This file changes Epics E4 to E6 and steps 5 to 10 of SKILL.md. What it does not
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py stack-start <slug> <id>      # before the worktree: prints the ref to start from
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py stack-sync <slug> <id>       # bring in what is new; leave the stack after the last merge
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py stack-pr <slug> <id> [--ready]   # point the PR to its right base; --ready ends the draft
-python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py stack-restart <slug> <id>    # an awaited mission is closed: start again without it
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py stack-restart <slug> <id>    # an awaited mission is closed: start again on a new branch
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py stack-drop <slug> <id>       # after an abort: delete stack/<id>
-python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py epic stacked <slug> <eid>          # the open children that are stacked, or that dropped a mission
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py epic stacked <slug> <eid>          # the open children that are stacked
 ```
 
 | Exit | Meaning | You do |
@@ -24,7 +23,7 @@ python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py epic stacked <slug> <eid>     
 | 4 | not now: a worker of the child runs, or an awaited mission is not proved | nothing; run it again at the next point. The named worker is gone → **A worker that stopped** below |
 | 5 | `stack-sync`: conflict in the child. `stack-start`, `stack-restart`: the awaited missions conflict with each other | **A conflict** / **Release** / **Closed** below |
 | 6 | `stack-sync`: a new commit of an awaited mission conflicts with another awaited one | a notice once; go on with the old commit |
-| 7 | `stack-sync`: `closed: <awaited> <stage>` | **Closed** below |
+| 7 | `stack-sync`: `closed: <awaited> <stage>`; `<stage>` = `aborted`, `done`, `pr-closed`, `missing` or `started-again` (it has a new branch, and the child still holds the old one) | **Closed** below |
 
 ## Release (E4, step 5, E5)
 
@@ -53,9 +52,10 @@ that `epic stacked` prints. A child with a live worker gives exit 4: its own `wo
 
 ## A worker that stopped without `worker_done`
 
-`stack-sync` counts a dispatch as live until it is in `settled` or its lane has ended. For a worker that stopped, failed or was abandoned without
+`stack-sync` counts a dispatch as live until it is in `settled` or its lane has ended. For a worker that stopped or failed without
 `worker_done`: in one step `settled+=<dispatchId>` and `state.py lane <slug> <id> end --dispatch <dispatchId> --outcome failed`. Exit 4 names a dispatch that
 `worker-show` shows as ended → do the same, then run the command again.
+An abandoned worker can still be alive: write nothing and run no `stack-sync` or `stack-restart` before `worker-show` says that it has ended.
 
 ## A new commit of an awaited mission, or back to build
 
@@ -68,12 +68,6 @@ that `epic stacked` prints. A child with a live worker gives exit 4: its own `wo
 The worktree is unchanged and `stack/<id>` already holds the new commit. **Back to build** (8c) with gate `conflict`, `--line` the printed line.
 The fix round merges `stack/<id>` (a plain `git merge stack/<id>`), never `origin/<base>`. On its `succeeded`: `stack-sync` again, then step 7.
 `base-check` compares a stacked mission with `stack/<id>`, so its exit 5 goes the same way.
-
-**`conflict with origin/<base>: <dropped> is merged, but this branch removes its work in ...`** (exit 5 of `stack-sync` or `base-check`): the
-mission was closed, this child started again without it, and then it was merged after all. git shows no conflict here, but the PR would delete that
-work. The same **Back to build** with gate `conflict` and the whole line. The fix round merges (`stack/<id>` when the mission is stacked, else
-`origin/<base>`), brings the named files back from `origin/<base>` in a commit of its own, and keeps the child's own changes. The check
-gives exit 5 until the work is back. No risk gate and no `--ready` before that.
 
 ## The pull request (step 8, 8b)
 
@@ -100,34 +94,60 @@ After `merged=true merge_sha=<sha>`, in E4, for each id that `epic stacked` prin
 - No PR yet → step 7.
 - PR open → the return path of 8c: `gate-needed --gate review`, after its pass `push`, `stack-pr`, then 8b.
 
-**End of the draft**, each time before 8b.3 (or the note of the fast lane) when `stages.pr.draft=true` and the mission is not stacked, also after a restart
-of the session or a `stack-restart`: `stack-pr --ready`. Only `stages.pr.greptile_draft=true` is left (`draft=false`) → skip the command and go on with its Greptile step.
+**End of the draft**, each time before 8b.3 when `stages.pr.draft=true` and the mission is not stacked, also after a restart
+of the session or a `stack-restart`: `stack-pr --ready`.
+Fast lane, in this order: `stages.handoff.status=skipped stages.handoff.risk=Low`, then End of the draft, then the note of 8b.2. With another status the command waits for
+an owner page that never comes.
+Only `stages.pr.greptile_draft=true` is left (`draft=false`) → skip the command and go on with its Greptile step.
 - Exit 0 → `stages.pr.draft=false`. `stages.pr.greptile_draft=true` → `stages.pr.passed_head=null`, then the Greptile step of 8 (`gate-needed
   --gate greptile`, the wait); `stages.pr.greptile_draft=false` only in the step of its `gate-pass`, so a restart does not lose it. Then 8b again. Else 8b.3.
 - Exit 3 → no risk gate. `a gate did not pass <sha>` → run the gates that `gate-needed` names (8b), `... is not pushed` → `push`; then `stack-pr --ready` again. Any other
   line, or the same line a second time → a notice; try again at the next Binding or on the user's word.
-- Exit 5 → a dropped mission is merged: **A conflict** above.
 
 The PR of a child shows as `CLOSED` right after the branch of its awaited mission was deleted → do not set `pr_closed`: tell the user that GitHub
 closed PR #<n> with the branch, and wait for their word.
 
-**A closed mission is merged after all** → in E4 of its merged path `epic stacked` also prints the children that dropped it, stacked or not: `stack-sync` for
-each. Exit 5 while the risk gate card of the child is open → close the card first (`escalate-close --item`), then back to build.
+## Closed: an awaited mission is aborted, its PR is closed, or it started again
 
-## Closed: an awaited mission is aborted, or its PR is closed
+`stack-sync` exit 7 names it. No event `epic wait <awaited>` on the child, or an event `started again on ...` is newer than it → `events+="epic wait <awaited>"`,
+`attention.reason="built on <TICKET>, which is <stage> without a merge"`, a notice, and one inbox item. Start no new worker of the child before the answer.
+(A child still in the queue: `epic blocked`, as in E4.) The first option says what happens:
+- The child has an open PR → `state.py escalate <slug> <id> --station epic_wait --question '<the reason>' --option 'Start again: new branch and new PR, the old PR
+  #<n> is closed' --option 'Abort mission'`.
+- No open PR → `--option 'Start again from the base' --option 'Abort mission'`.
+Then `events+="inbox item <item id>"`.
 
-`stack-sync` exit 7 names it. No event `epic wait <awaited>` on the child yet → `events+="epic wait <awaited>"`,
-`attention.reason="built on <TICKET>, which is <stage> without a merge"`, a notice, and one inbox item `state.py escalate <slug> <id> --station epic_wait
---question '<the reason>' --option 'Start again from the base' --option 'Abort mission'`, then `events+="inbox item <item id>"`. Start no new worker of the
-child before the answer. (A child still in the queue: `epic blocked`, as in E4.)
-- "Start again from the base" → stop and release the child's live workers (as in step 10) and record them in `settled`, `events+="answer: start again"`,
-  then `stack-restart`. It
-  removes the code of the child in one new commit (the spec, the plan, the branch and the PR stay), takes the closed mission out of
-  `waits_for`, sets the build to 0 tasks, clears every gate and writes `stage=recheck stages.recheck.status=pending`. Then:
-  - Exit 0 → `attention=null`, E5, then step 6 from task 1. With an open PR, `stack-pr` too.
-  - Exit 4 or 5 (another awaited mission is not proved, or they conflict) → `attention=null note="waits: <line>"`; run it again at each E4.
-  - Exit 3 with uncommitted files → tell the user the line and wait for their word. Never delete the files.
-- "Abort mission" → step 10.
+**"Start again ..."**, in this order:
+1. Stop and release the child's live workers (as in step 10). Record each one in `settled` when `worker-show` says that it has ended.
+2. Stop the merge watcher and the Greptile wait of the old PR (`TaskStop`). A `CLOSED` that still comes in for a PR number that is not `stages.pr.number` →
+   no action: no `pr_closed`, no notice.
+3. `events+="answer: start again"`, then `stack-restart`. Only this answer allows it, because it closes the old PR.
+   - Exit 0 → `attention=null`, E5, then step 6 from task 1. The new branch gets a new PR in step 8, with a new merge watcher.
+   - Exit 4 or 5 (another awaited mission is not proved, or they conflict; a mission that started again must first be proved) → `attention=null
+     note="waits: <line>"`; run it again at each E4. No second card.
+   - Exit 3 with uncommitted files → tell the user the line and wait for their word. Never delete the files. A GitHub error → a notice; run it again.
+
+`stack-restart` makes the branch `<old branch>-r2` (`-r3`, ...) from `origin/<base>`, or from the stack of the awaited missions that are still open. On it is one commit with
+the spec and the plan. The worktree switches to it. The old branch stays, here and on the remote. An open PR is closed with one comment that names the
+new branch. The commits of the closed mission are not in the new history. So when that mission is opened again and merged, before or after the child, it is a
+normal change of the base.
+
+**What `stack-restart` resets** (you reset nothing yourself):
+
+| Field | New value |
+|---|---|
+| `stages.worktree.branch` | the new branch; the path stays |
+| `waits_for` | without the closed missions |
+| `stack` | the new stack, or gone |
+| `stage`, `stages.recheck` | `recheck`, only `status=pending` |
+| `stages.build` | `status=pending done=0`, `live` gone |
+| `stages.review` | `status=pending`, no verdict, no heads. `rounds` goes on, so the old reports stay; the first review after it gets an empty `{previous_reports}` and does the checks of round 1 |
+| `stages.pr` | as in a new mission: no `number`, `url`, `greptile`, `draft`, `greptile_draft`, no heads |
+| `stages.precheck` | only `status=pending` and the `method` |
+| `stages.ui_review`, `stages.handoff` | only `status=pending` |
+| `wave`, `pr_closed` | gone |
+
+**"Abort mission"** → step 10.
 
 **Abort (step 10) or Finish on the user's word of a stacked mission** → `stack-drop` after it. It deletes only `stack/<id>`.
 
@@ -135,7 +155,8 @@ child before the answer. (A child still in the queue: `epic blocked`, as in E4.)
 
 Every command here can run again. For each building epic: E4, then for each id that `epic stacked` prints `stack-pr` and `stack-sync`.
 - `stage=queue` with `stack` and no `stages.worktree.path` → `stack-start` again (it prints the same ref), then step 5.
-- `stack-sync` exit 7 and the event `answer: start again` is newer than the last `epic wait` → `stack-restart` again. It repairs a stop in the middle.
+- The field `restart` is there → `stack-restart` stopped in the middle: run it again before anything else. It does the rest of the same plan.
+- `stack-sync` exit 7 and the event `answer: start again` is newer than the last `epic wait` → `stack-restart` again.
 - `stage=recheck`, `stages.recheck.status=pending` → E5: `stack-restart` was the last step.
 - `stage=ready`, `stages.handoff.status=pending`, stacked → the hold above, not a missing owner page.
 - For every open child of the epic with an open PR, also one that `epic stacked` does not print: `stages.pr.draft=true` or
