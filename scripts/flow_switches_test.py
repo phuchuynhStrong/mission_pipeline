@@ -212,7 +212,7 @@ class AllOffTest(JoinedCase):
             self.assertIn(words, skill[a:b])
         skill = skill[:a] + skill[b:]
         for new, times in ((" [--flow <name>=on]", 1), (" [--flow <name>=on|off]", 2),
-                           ("; it keeps its own `flow`: with `--flow` for this epic, and not true in the child → a notice `<child id>: joined, without <name>`", 1)):
+                           ("; it keeps its own `flow`: with `--flow <name>=on` for this epic, and not true in the child → a notice `<child id>: joined, without <name>`", 1)):
             self.assertEqual(skill.count(new), times, new)
             skill = skill.replace(new, "")
         self.assertEqual(skill, was["SKILL.md"])

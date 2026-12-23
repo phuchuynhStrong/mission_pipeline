@@ -119,8 +119,9 @@ default does not touch a running mission. A mission without `flow` has all switc
   says it for a bundle → the same option. For an epic → `--flow <name>=on` (`=off` for without) at `state.py epic new` only: `state.py new --epic` gives it to each child. `live_cases=on`
   and `mission_ops.py live-config` ends with exit 3 → leave the option out and tell the user in the same step: the live cases setup is missing, so the work goes on
   without them.
-- The user asks for live cases after the start → a mission whose spec is not done: `state.py set <repo-basename> <id> flow.live_cases=true`. An epic: `state.py epic set
-  <repo-basename> <eid> flow.live_cases=true`, and the first command for each child whose spec is not done. The spec is done → tell the user that it is too late for that mission.
+- The user asks for live cases after the start → a mission whose senior has not started: `state.py set <repo-basename> <id> flow.live_cases=true`. An epic: `state.py epic set
+  <repo-basename> <eid> flow.live_cases=true`, and the first command for each child whose senior has not started. The senior has started (its text is written with the
+  switch on or off) → tell the user that it is too late for that mission.
 - The user asks to change the default for new missions → `state.py flow set <name> on|off`. Never change it on your own.
   `state.py flow list` prints the defaults. Exit 3 = a bad name or value, nothing was written: tell the user.
 - `flow.live_cases` → `references/live-cases.md`, from the spec on: test cases from the ticket before the build, a base run beside the build, and a live loop that ends the build only when they pass.
@@ -753,7 +754,7 @@ epic ticket lower-case; `<efiles>` = `state.py file dir <repo-basename> <eid>`.
    `canceled`, `duplicate`. A `started` child: `state.py list <repo-basename>` shows an open mission
    with its id → it joins (`state.py set <repo-basename> <child id> epic=<eid>`; at stage `merged`
    also `merged=true merge_sha=<sha>`, the sha from `gh pr view <n> --repo <owner_repo> --json
-   mergeCommit`; it keeps its own `flow`: with `--flow` for this epic, and not true in the child → a notice `<child id>: joined, without <name>`); else skip it with a notice `epic <eid>: <TICKET> started with no mission; skipped`.
+   mergeCommit`; it keeps its own `flow`: with `--flow <name>=on` for this epic, and not true in the child → a notice `<child id>: joined, without <name>`); else skip it with a notice `epic <eid>: <TICKET> started with no mission; skipped`.
    Nothing kept or joined → a notice, create nothing.
 2. Tie-break order: the order in which the children's ticket ids first appear in the epic
    description (its "In this epic" table); children it does not name follow in Linear's order.
