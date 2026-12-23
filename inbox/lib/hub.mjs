@@ -1149,6 +1149,8 @@ export function createFleetScheduler(hubHome, relay, { now = Date.now, offlineAf
           it.status = 'dispatched';
           it.message_id = cmd.result?.message_id || null;
           it.error = null;
+          // a bridge from before this choice sends the work without it, and does not send the choice back
+          if (it.live_cases && settled && cmd.result?.live_cases !== true) it.live_cases_lost = true;
         } else {
           it.status = 'failed';
           it.error = cmd.error || 'dispatch_failed';

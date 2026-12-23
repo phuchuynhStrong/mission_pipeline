@@ -4264,7 +4264,10 @@ body.chat-open #chat-drawer { display: flex; }
             const r = await api("/api/fleet/queue/" + encodeURIComponent(q.id) + "/assign", {
               method: "POST", body: JSON.stringify({ machine_id: sel.value || undefined }),
             });
-            if (r.ok) { toast("Dispatched queued mission"); load(); }
+            if (r.ok) {
+              toast("Dispatched queued mission"); load();
+              if (liveCasesLost(q.live_cases === true, r.body)) toast(LIVE_LOST, "err", 120000);
+            }
             else toast("Assign failed: " + str(r.body && (r.body.message || r.body.error) || r.status), "err");
           } finally { assignBtn.disabled = false; }
         },
@@ -4280,6 +4283,7 @@ body.chat-open #chat-drawer { display: flex; }
       return h("div", { class: "fleet-q-row" },
         h("span", { class: "repo-b" }, str(q.repo).split("/").pop()),
         h("span", { class: "qt" }, h("b", {}, str(q.ticket || "Prompt") + " "), str(q.prompt || "")),
+        q.live_cases ? h("span", { class: "c2 acc" }, "live cases") : null,
         sel, assignBtn, cancelBtn);
     });
     qbox.replaceChildren(hdr, ...rows);
@@ -8484,6 +8488,17 @@ body.chat-open #chat-drawer { display: flex; }
     }));
   }
 
+  // ---------- live cases choice (pure rules; inbox/test/live_cases_choice.test.mjs runs this block alone) ----------
+  const LIVE_LOST = "Sent without live cases: the inbox server or the Fleet Bridge runs an older version. Restart it. For this start, tell the coordinator \"with live cases\".";
+  /** An older server or bridge drops the choice and answers ok, but it does not send the choice back. */
+  function liveCasesLost(asked, b) {
+    if (!asked) return false;
+    if (b && b.item) return b.item.live_cases !== true || b.item.live_cases_lost === true;
+    if (b && b.queued) return false; // the Mac did not answer yet: not known
+    return !(b && (b.live_cases || (b.schedule && b.schedule.live_cases)));
+  }
+  // ---------- end of live cases choice ----------
+
   let reposLoaded = false, launchMode = "normal", launchProvider = "";
   function showLmLive() { // a plan only builds nothing, so there is nothing to test
     if (launchMode === "plan") $("lm-live").checked = false;
@@ -8799,10 +8814,7 @@ body.chat-open #chat-drawer { display: flex; }
         $("launch-modal").hidden = true;
         $("lm-ticket").value = ""; if ($("lm-group")) $("lm-group").value = ""; $("lm-prompt").value = ""; $("lm-base").value = "";
         toast(later ? "Mission scheduled" : "Sent to pipeline");
-        // an older server or bridge drops the choice and answers ok; it does not send the choice back
-        if (live_cases && !r.body.live_cases && !(r.body.schedule && r.body.schedule.live_cases) && !r.body.queued && !r.body.item) {
-          toast("Sent without live cases: the inbox server or the Fleet Bridge runs an older version. Restart it. For this start, tell the coordinator \"with live cases\".", "err", 120000);
-        }
+        if (liveCasesLost(live_cases, r.body)) toast(LIVE_LOST, "err", 120000);
         setLmKind(null);
         load();
       }

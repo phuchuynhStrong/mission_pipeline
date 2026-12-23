@@ -91,6 +91,29 @@ test('hub: the choice reaches the coordinator of the Mac, sent now, scheduled, a
     for (let i = 0; i < 50 && bodies.length === before; i++) await new Promise((r) => setTimeout(r, 30));
     assert.match(bodies.at(-1), /^ticket: WBS-4$/m);
     assert.match(bodies.at(-1), LINE);
+    const queue = async () => (await (await fetch(base + '/api/fleet/queue?all=1', { headers: { 'x-inbox-token': hub.token } })).json()).queue;
+    const sent = (await queue()).find((x) => x.ticket === 'WBS-4');
+    assert.deepEqual([sent.status, sent.live_cases, 'live_cases_lost' in sent], ['dispatched', true, false]);
+
+    // a bridge from before this choice: it sends the work and answers without live_cases
+    const withoutAnswer = (url, o) => {
+      if (!/\/commands\/[^/]+\/ack$/.test(String(url))) return fetch(url, o);
+      const b = JSON.parse(o.body);
+      if (b.result) delete b.result.live_cases;
+      return fetch(url, { ...o, body: JSON.stringify(b) });
+    };
+    const old = createBridge({
+      hubUrl: base, bridgeToken: hub.bridgeToken, machineId: 'mac-old', machineName: 'Mac old', home: macHome, maxMissions: 5, singleInstance: false,
+      repos: [{ name: 'app', path: '/tmp/app' }], workerList: async () => [], deliverRun: fakeDeliver(bodies), heartbeatMs: 60_000, fetchImpl: withoutAnswer,
+    });
+    try {
+      await old.start();
+      await post('/api/fleet/scheduler', { enabled: false });
+      const q = await post('/api/launch', { machine_id: '__queue__', ticket: 'WBS-5', repo: 'app', live_cases: true });
+      await post('/api/fleet/queue/' + encodeURIComponent(q.body.item.id) + '/assign', { machine_id: 'mac-old', wait: true });
+      const lost = (await queue()).find((x) => x.ticket === 'WBS-5');
+      assert.deepEqual([lost.status, lost.live_cases_lost], ['dispatched', true]);
+    } finally { await old.stop(); }
   } finally {
     await bridge.stop();
     await new Promise((r) => hub.server.close(r));
@@ -123,11 +146,31 @@ test('the lists say which missions and epics have live cases', async () => {
   }
 });
 
+test('the form knows from the answer that the choice was lost', async () => {
+  const html = await fsp.readFile(new URL('../public/index.html', import.meta.url), 'utf8');
+  const from = html.indexOf('// ---------- live cases choice (pure rules'), to = html.indexOf('// ---------- end of live cases choice');
+  assert.ok(from > 0 && to > from);
+  const { liveCasesLost } = new Function(html.slice(from, to) + '; return { liveCasesLost };')();
+  const item = { id: 'q1', status: 'dispatched' };
+  for (const [what, answer, lost] of [
+    ['sent', { ok: true, mode: 'now', live_cases: true }, false],
+    ['scheduled', { ok: true, schedule: { live_cases: true } }, false],
+    ['sent by an older server or bridge', { ok: true, mode: 'now', message_id: 'm' }, true],
+    ['scheduled by an older one', { ok: true, schedule: { id: 's' } }, true],
+    ['waits in the queue', { ok: true, mode: 'queued', item: { ...item, live_cases: true } }, false],
+    ['queue of an older hub', { ok: true, mode: 'queued', item }, true],
+    ['queue, sent by an older bridge', { ok: true, item: { ...item, live_cases: true, live_cases_lost: true } }, true],
+    ['the Mac did not answer yet', { ok: true, queued: true, command_id: 'c' }, false],
+  ]) assert.equal(liveCasesLost(true, answer), lost, what);
+  assert.equal(liveCasesLost(false, { ok: true, mode: 'now' }), false);
+  assert.equal(liveCasesLost(true, null), true);
+});
+
 test('the form has the choice, and it is off each time the form opens', async () => {
   const html = await fsp.readFile(new URL('../public/index.html', import.meta.url), 'utf8');
   assert.match(html, /<input id="lm-live" type="checkbox"> Live cases/);
   const open = html.slice(html.indexOf('async function openLaunchModal('), html.indexOf('async function openLaunchModal(') + 900);
   assert.match(open, /\$\("lm-live"\)\.checked = false/);
   assert.match(html, /const live_cases = \$\("lm-live"\)\.checked/);
-  assert.match(html, /Sent without live cases/); // the answer of an older server or bridge
+  assert.match(html, /if \(liveCasesLost\(live_cases, r\.body\)\)/);
 });

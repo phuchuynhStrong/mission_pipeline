@@ -263,6 +263,17 @@ class FlowTest(StateCase):
         self.new("m1", "--epic", "e1")
         self.assertEqual(self.mission_flow("m1"), self.OFF)
 
+    def test_choice_after_the_start(self):
+        """SKILL.md "Flow switches": the user asks for live cases after the start."""
+        self.new_epic()
+        self.new("m1", "--epic", "e1")
+        self.assertEqual(self.state("set", "repo", "m1", "flow.live_cases=true").returncode, 0)
+        self.assertEqual(self.state("epic", "set", "repo", "e1", "flow.live_cases=true").returncode, 0)
+        self.state("flow", "set", "wave", "on")
+        self.new("m2", "--epic", "e1")
+        self.assertEqual(self.mission_flow("m1"), {**self.OFF, "live_cases": True})
+        self.assertEqual(self.mission_flow("m2"), {**self.OFF, "live_cases": True, "wave": True})
+
     def test_epic_without_a_choice_is_as_before(self):
         self.assertEqual(self.new_epic().returncode, 0)
         self.assertNotIn("flow", self.epic_data())
