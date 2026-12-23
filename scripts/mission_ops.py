@@ -765,6 +765,12 @@ def cmd_base_check(a, m):
         base = other = stack_ref
     else:
         git(wt, "fetch", "-q", "origin", base)
+    if m.get("dropped"):  # a mission that this one started again without, and that is merged after all
+        try:
+            stack.check_removed(a.slug, a.id, m, wt, other)
+        except stack.Conflict as e:
+            print(e)
+            return 5
     r = git(wt, "merge-tree", "--write-tree", "--name-only", "--no-messages", "HEAD", other, check=False)
     if r.returncode == 0:
         print("clean")

@@ -29,8 +29,12 @@ class Stop(Exception):
 
 
 class Conflict(Stop):
-    def __init__(self, files):
-        super().__init__(CONFLICT, f"{len(files)} file(s): {', '.join(files[:8])}" + (", ..." if len(files) > 8 else ""))
+    def __init__(self, text):
+        super().__init__(CONFLICT, text)
+
+
+def some(paths):
+    return ", ".join(paths[:8]) + (", ..." if len(paths) > 8 else "")
 
 
 # ---------- git ----------
@@ -54,7 +58,8 @@ def holds(where, commit, part):
 def merge_tree(where, ours, theirs):
     r = git(where, "merge-tree", "--write-tree", "--name-only", "--no-messages", ours, theirs, check=False)
     if r.returncode == 1:
-        raise Conflict([x for x in r.stdout.splitlines()[1:] if x.strip()])
+        files = [x for x in r.stdout.splitlines()[1:] if x.strip()]
+        raise Conflict(f"{len(files)} file(s): {some(files)}")
     if r.returncode != 0:
         raise Stop(REFUSED, f"git merge-tree: {(r.stderr + r.stdout).strip()}")
     return r.stdout.split()[0]
@@ -92,8 +97,25 @@ def store(slug, mid, change, event):
     return m
 
 
-def proved(m):
-    """The proved head of a mission, "" when there is none. A gate that gate-needed would skip counts as passed."""
+def built_on_closed(slug, m):
+    """Does the branch hold work of a closed mission? Also through a mission in between that is closed itself, or that
+    started again while this one still holds its old commits."""
+    st = m.get("stack") or {}
+    if not st.get("ref"):
+        return False
+    if closed_waits(slug, m):
+        return True
+    for w in m.get("waits_for") or []:
+        k = state.kid_of(slug, w)
+        if state.is_merged(k):
+            continue
+        if built_on_closed(slug, k) or (k.get("restarted") and not holds(m["repo"], st["head"], k["restarted"])):
+            return True
+    return False
+
+
+def covers_of(m):
+    """covers(gate, seen, head): gate-needed would skip this gate on head after its pass on seen."""
     import mission_ops  # only here: mission_ops imports this module
     wt, base = worktree_of(m), m.get("base_branch") or ""
 
@@ -106,7 +128,13 @@ def proved(m):
             return False
         return flow_rules.gate_rule(gate, flow_rules.change_kind(sorted(files), merges)) == "skip"
 
-    return flow_rules.proved_head(m, covers)
+    return covers
+
+
+def proved(slug, m):
+    """The proved head of a mission, "" when there is none. A gate that gate-needed would skip counts as passed."""
+    head = flow_rules.proved_head(m, covers_of(m))
+    return "" if head and built_on_closed(slug, m) else head
 
 
 def fetch_base(m, merged):
@@ -124,7 +152,7 @@ def compose(slug, m, waits):
     """(commit, {awaited id: head}) that holds every awaited mission. {} = all are merged, the commit is the base."""
     kids = {w: state.kid_of(slug, w) for w in waits}
     merged = {w: k for w, k in kids.items() if state.is_merged(k)}
-    heads = {w: proved(k) if k else "" for w, k in kids.items() if w not in merged}
+    heads = {w: proved(slug, k) if k else "" for w, k in kids.items() if w not in merged}
     not_yet = [w for w, head in heads.items() if not head]
     if not_yet:
         raise Stop(WAIT, f"waits: {', '.join(not_yet)} not proved")
@@ -142,9 +170,17 @@ def entry(ref, heads, head):
 
 
 def bind(m):
-    """Before each command of a mission with a stack: the branch exists, and the worktree has its mark."""
+    """Before each command of a mission: with a stack the branch exists and the worktree has its mark. Without one there
+    is no mark: another command can have written it again from a state that it read before the stack was left."""
     st, wt = m.get("stack") or {}, worktree_of(m)
-    if not st.get("ref") or not wt:
+    if not wt or not (st.get("ref") or state.flow_on(m, "stack")):
+        return
+    if not st.get("ref"):
+        ref, past = quality_gates.stack_mark(wt)
+        if ref:
+            quality_gates.write_stack_mark(wt, "", past)
+            if holds(wt, "HEAD", f"refs/heads/{ref}"):  # nothing is lost
+                git(wt, "branch", "-D", ref)
         return
     if not sha_of(wt, f"refs/heads/{st['ref']}"):
         if not sha_of(wt, st.get("head") or "-"):
@@ -156,8 +192,14 @@ def bind(m):
 
 
 def live_workers(m):
-    settled = m.get("settled") or []
-    return [d for d in m.get("dispatches") or [] if d not in settled]
+    """The dispatches that can still work. A worker that stopped without worker_done is never settled, but its lane ended."""
+    over = set(m.get("settled") or [])
+    for e in m.get("events") or []:
+        lane = e.get("lane") if isinstance(e, dict) else None
+        if isinstance(lane, dict) and lane.get("dispatch"):
+            (over.add if lane.get("phase") == "end" else over.discard)(lane["dispatch"])
+    over |= set(m.get("settled") or [])
+    return [d for d in m.get("dispatches") or [] if d not in over]
 
 
 def closed_waits(slug, m):
@@ -194,14 +236,94 @@ def idle_worktree(m):
     return wt
 
 
+def keep_local_files(wt, commit):
+    """git overwrites a file that .gitignore names without a word. Stop before that."""
+    new = git(wt, "-c", "core.quotepath=off", "diff", "--no-renames", "--name-only", "--diff-filter=A", "HEAD", commit).stdout.splitlines()
+    here = [p for p in new if os.path.lexists(os.path.join(wt, p))]
+    if here:
+        known = {p.lower() for p in git(wt, "-c", "core.quotepath=off", "ls-files").stdout.splitlines()}  # a new case of a name
+        here = [p for p in here if p.lower() not in known]
+    if here:
+        raise Stop(REFUSED, f"{len(here)} local file(s) that git does not track would be overwritten: {some(here)}")
+
+
+# ---------- a dropped mission that is merged after all ----------
+def blob(where, tree, path):
+    return git(where, "rev-parse", "-q", "--verify", f"{tree}:{path}", check=False).stdout.strip()
+
+
+def is_lost(wt, path, before, ours, theirs, touched):
+    """Is the change of `path` from before to theirs missing in ours? touched = the child solved this file itself."""
+    if ours == theirs or theirs == before:
+        return False
+    if ours == before:
+        return True
+    if before and ours and theirs:
+        r = git(wt, "merge-file", "--object-id", ours, before, theirs, check=False)
+        if r.returncode == 0:
+            return r.stdout.strip() != ours
+    return not touched  # both changed the same lines: only a person can say, and only after the merge
+
+
+def removed(m, wt, theirs):
+    """({dropped id: [its files that the branch takes out of theirs]}, [ids that are back]).
+    stack-restart keeps the old commits in the history. When the dropped mission is merged later, git thinks that this
+    branch has its work already and deleted it on purpose: a merge has no conflict and the pull request removes the work."""
+    lost, back = {}, []
+    waiting = {w: d for w, d in (m.get("dropped") or {}).items() if holds(wt, theirs, d["head"])}
+    if not waiting:
+        return lost, back
+    ours, conflicts = "HEAD", []
+    if not holds(wt, "HEAD", theirs):
+        r = git(wt, "merge-tree", "--write-tree", "--name-only", "--no-messages", "HEAD", theirs, check=False)
+        if r.returncode not in (0, 1):
+            raise Stop(REFUSED, f"git merge-tree: {(r.stderr + r.stdout).strip()}")
+        ours, *conflicts = r.stdout.splitlines()
+    for w, d in waiting.items():
+        came = ""  # the child's commit before the merge that brought the work in
+        for line in git(wt, "rev-list", "--reverse", "--first-parent", "--merges", "--parents", f"{d['at']}..HEAD").stdout.splitlines():
+            _, first, *others = line.split()
+            if any(holds(wt, p, d["head"]) for p in others):
+                came = first
+                break
+        paths = git(wt, "-c", "core.quotepath=off", "diff", "--no-renames", "--name-only", f"{d['at']}^2...{d['head']}").stdout.splitlines()
+        gone = []
+        for p in paths:
+            touched = bool(came) and blob(wt, "HEAD", p) != blob(wt, came, p)
+            if p in conflicts:
+                bad = not came
+            else:
+                bad = is_lost(wt, p, blob(wt, d["at"], p), blob(wt, ours, p), blob(wt, theirs, p), touched)
+            gone += [p] if bad else []
+        if gone:
+            lost[w] = gone
+        elif came:
+            back.append(w)
+    return lost, back
+
+
+def check_removed(slug, mid, m, wt, theirs):
+    """Stop with the way of a conflict while a merge of theirs would remove a merged mission. Forgets those that are back."""
+    lost, back = removed(m, wt, theirs)
+    if back:
+        def forget(x):
+            x["dropped"] = {w: d for w, d in (x.get("dropped") or {}).items() if w not in back}
+        store(slug, mid, forget, f"the work of {', '.join(back)} is back")
+    if lost:
+        base = f"origin/{m['base_branch']}"
+        said = "; ".join(f"{w} is merged, but this branch removes its work in {some(p)}" for w, p in lost.items())
+        raise Conflict(f"conflict with {base}: {said}. After the merge bring that work back from {base} and keep your own changes")
+
+
 def merge_into_child(wt, ref):
     """Merge the stack into the branch of the child. A conflict is found before the worktree is touched."""
     if holds(wt, "HEAD", ref):
         return
     try:
-        merge_tree(wt, "HEAD", ref)
+        tree = merge_tree(wt, "HEAD", ref)
     except Conflict as e:
         raise Stop(CONFLICT, f"conflict with {ref} in {e}")
+    keep_local_files(wt, tree)
     r = git(wt, "merge", "--no-ff", "--no-edit", ref, check=False)
     if r.returncode != 0:
         git(wt, "merge", "--abort", check=False)
@@ -227,12 +349,15 @@ def start(slug, mid, m):
         raise Stop(REFUSED, "the switch stack is off for this mission")
     if worktree_of(m):
         raise Stop(REFUSED, "the mission has a worktree already: stack-sync")
-    if not m.get("waits_for") or not m.get("repo") or not m.get("base_branch"):
+    st, waits = m.get("stack") or {}, m.get("waits_for") or []
+    if not (waits or st) or not m.get("repo") or not m.get("base_branch"):
         raise Stop(REFUSED, "the mission waits for nothing, or has no repo or base_branch")
     repo, ref = m["repo"], f"stack/{mid}"
-    if (m.get("stack") or {}).get("ref") == ref and sha_of(repo, f"refs/heads/{ref}"):
+    if st and set(st.get("on") or {}) <= set(waits) and sha_of(repo, f"refs/heads/{ref}"):
         return 0, ref  # run again after a restart: the worktree can exist already, so the branch must not move
-    tip, heads = compose(slug, m, m["waits_for"])
+    if st:  # a wait was dropped: the old stack holds that mission
+        drop(slug, mid, m)
+    tip, heads = compose(slug, m, waits)
     if not heads:
         return 0, f"origin/{m['base_branch']}"
     git(repo, "branch", "-f", "--no-track", ref, tip)
@@ -244,6 +369,8 @@ def sync(slug, mid, m):
     """Bring in what is new: a passed commit of an awaited mission, or the base after all of them are merged."""
     st = m.get("stack") or {}
     if not st.get("ref"):
+        if m.get("dropped"):
+            check_removed(slug, mid, m, idle_worktree(m), fetch_base(m, {}))
         return 0, "no stack"
     closed = closed_waits(slug, m)
     if closed:
@@ -257,7 +384,7 @@ def sync(slug, mid, m):
     new, on, base = head, dict(st.get("on") or {}), st.get("base") or ""
     if len(merged) < len(kids):
         for w, k in kids.items():
-            passed = "" if w in merged else proved(k)
+            passed = "" if w in merged else proved(slug, k)
             if not passed:
                 continue
             if holds(wt, new, passed):
@@ -276,6 +403,7 @@ def sync(slug, mid, m):
         git(wt, "branch", "-f", "--no-track", ref, new)
     if (on, new, base) != (st.get("on") or {}, st.get("head"), st.get("base") or ""):
         store(slug, mid, lambda x: x["stack"].update(on=on, head=new, base=base), f"{ref} moved to {new[:10]}")
+    check_removed(slug, mid, m, wt, new)
     merge_into_child(wt, ref)
     if base:
         leave(slug, mid, wt, ref, new)
@@ -299,10 +427,28 @@ def gh(*args):
     return r.stdout
 
 
+def check_ready(slug, mid, m):
+    """The owner may merge what is ready: every gate saw this commit, GitHub has it, and it removes no merged mission."""
+    if m.get("stack"):
+        raise Stop(REFUSED, "still built on missions that are not merged: the PR stays a draft")
+    wt, branch = worktree_of(m), part(m, "worktree", "branch")
+    if not wt or not branch:
+        raise Stop(REFUSED, "the mission has no worktree or branch")
+    head, seen = sha_of(wt, "HEAD"), proved(slug, m)
+    # the review runs again after every change that counts, so when it does not, no gate does
+    if not seen or (seen != head and not covers_of(m)("review", seen, head)):
+        raise Stop(REFUSED, f"a gate did not pass {head[:10]}: gate-needed says which one must run; the PR stays a draft")
+    remote = git(wt, "ls-remote", "origin", f"refs/heads/{branch}").stdout.split()
+    if not remote or remote[0] != head:
+        raise Stop(REFUSED, f"{head[:10]} is not pushed; the PR stays a draft")
+    if m.get("dropped"):
+        check_removed(slug, mid, m, wt, fetch_base(m, {}))
+
+
 def pr(slug, mid, m, ready=False):
     """Point the pull request to its right base. It touches no worktree, so a worker can run."""
-    if ready and m.get("stack"):
-        raise Stop(REFUSED, "still built on missions that are not merged: the PR stays a draft")
+    if ready:
+        check_ready(slug, mid, m)
     number, repo, base = str(part(m, "pr", "number")), m.get("owner_repo") or "", pr_target(slug, m)
     if not number:
         return 0, "no pull request yet"
@@ -355,6 +501,7 @@ def restart(slug, mid, m):
         stages["ui_review"]["status"] = "pending"
         stages["handoff"].update(status="pending", decision=None)
 
+    keep_local_files(wt, new)
     store(slug, mid, forget, f"start again without {', '.join(closed)}")
     git(wt, "merge", "-q", "--ff-only", new)
     if heads:
@@ -368,6 +515,10 @@ def restart(slug, mid, m):
         x.pop("stack", None)
         if heads:
             x["stack"] = entry(ref, heads, tip)
+        x["restarted"] = new
+        x["dropped"] = {**(x.get("dropped") or {}), **{w: {"head": st["on"][w], "at": new} for w in closed if (st.get("on") or {}).get(w)}}
+        x["stage"] = "recheck"  # E5 comes next, also when the coordinator stops here
+        x["stages"].setdefault("recheck", {})["status"] = "pending"
 
     store(slug, mid, change, f"started again without {', '.join(closed)}")
     return 0, ref if heads else f"origin/{m['base_branch']}"

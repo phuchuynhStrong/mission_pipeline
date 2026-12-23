@@ -2192,13 +2192,13 @@ def is_merged(m):
     return bool(m) and (m.get("merged") is True or m.get("stage") == "merged")
 
 
-def wait_is_met(child, awaited):
+def wait_is_met(slug, child, awaited):
     """A merge meets a wait. With the switch `stack` of the child, also a mission that passed all its gates."""
     if is_merged(awaited) or not awaited or not flow_on(child, "stack"):
         return is_merged(awaited)
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I drops the script folder
     import stack
-    return bool(stack.proved(awaited))
+    return bool(stack.proved(slug, awaited))
 
 
 def open_epics():
@@ -2609,12 +2609,12 @@ def cmd_epic(a):
             planner = m.get("choices_planner")
             if m.get("choices_pending") or (planner and planner not in (m.get("settled") or [])):
                 continue
-            if all(wait_is_met(m, kid_of(a.slug, w)) for w in m.get("waits_for") or []):
+            if all(wait_is_met(a.slug, m, kid_of(a.slug, w)) for w in m.get("waits_for") or []):
                 print(c)
     elif act == "stacked":
         for c in load_epic(a.slug, a.eid)["children"]:
             m = kid_of(a.slug, c)
-            if m and m.get("stack") and m.get("stage") not in TERMINAL:
+            if m and (m.get("stack") or m.get("dropped")) and not is_merged(m) and m.get("stage") not in TERMINAL:
                 print(c)
     elif act == "blocked":
         epic = load_epic(a.slug, a.eid)
