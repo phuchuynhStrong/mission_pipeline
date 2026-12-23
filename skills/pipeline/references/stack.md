@@ -121,13 +121,14 @@ Only `stages.pr.greptile_draft=true` is left (`draft=false`) → skip the comman
 - Exit 3 → no risk gate. `a gate did not pass <sha>` → run the gates that `gate-needed` names (8b), `... is not pushed` → `push`; then `stack-pr --ready` again. Any other
   line, or the same line a second time → a notice; try again at the next Binding or on the user's word.
 
-A PR that was closed (`pr_closed=true`) and is open again → `pr_closed=null`, on the user's word. Until then `stack-sync` of each mission that is built on it says `pr-closed`, and it is not proved.
+A PR that was closed (`pr_closed=true`) and is open again, on the user's word → `state.py pr-reopened <slug> <id>`, then E4. The command clears the field and ends the wait of each mission that waits for
+it: its `epic_wait` card, its `attention`, and the event `epic wait over <awaited>`. Exit 4 = an answer is on its way: run it again after that answer. Until then `stack-sync` of a child says `pr-closed`.
 The PR of a child shows as `CLOSED` right after the branch of its awaited mission was deleted → do not set `pr_closed`: tell the user that GitHub
 closed PR #<n> with the branch, and wait for their word.
 
 ## Closed: an awaited mission is aborted, its PR is closed, or it started again
 
-`stack-sync` exit 7 names it. No event `epic wait <awaited>` on the child, or an event `started again on ...` is newer than it → `events+="epic wait <awaited>"`,
+`stack-sync` exit 7 names it. No event `epic wait <awaited>` on the child that counts (as in E4) → `events+="epic wait <awaited>"`,
 `attention.reason="built on <TICKET>, which is <stage> without a merge"`, a notice, and one inbox item. Start no new worker of the child before the answer.
 (A child still in the queue: `epic blocked`, as in E4.) The first option says what happens:
 - The child has an open PR → `state.py escalate <slug> <id> --station epic_wait --question '<the reason>' --option 'Start again: new branch and new PR, the old PR
@@ -180,7 +181,7 @@ Every command here can run again. For each mission points 0 and 1 of "Restart" i
 For each building epic: E4, then for each id that `epic stacked` prints `stack-pr` and `stack-sync`.
 - `stage=queue` with `stack` and no `stages.worktree.path` → `stack-start` again (it prints the same ref), then step 5.
 - The field `restart` is there → `stack-restart` stopped in the middle: run it again before anything else. It does the rest of the same plan.
-- `stack-sync` exit 7 and the event `answer: start again` is newer than the last `epic wait` → `stack-restart` again.
+- `stack-sync` exit 7 and the event `answer: start again` is newer than the last `epic wait` and than the last `epic wait over` → `stack-restart` again.
 - `stage=recheck`, `stages.recheck.status=pending` → E5: `stack-restart` was the last step. Never a fix request of the old branch.
 - `stage=ready`, `stages.handoff.status=pending`, stacked → the hold above, not a missing owner page.
 - With `flow.wave` on, `wave.md` (Restart) takes the place of the next line.

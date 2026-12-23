@@ -603,6 +603,118 @@ class TwoMovesTest(OlderDefectTest):
         self.assertEqual(self.base_run(VC_01="pass", VC_02="fail", VC_03="fail"), "ok")
 
 
+class OpenAgainTest(JoinedCase):
+    """The pull request of an awaited mission was closed and is open again: one command ends the wait of each child."""
+
+    def wait_for(self, mid, awaited, station="epic_wait"):
+        """What the coordinator does for a line of epic blocked, or for exit 7 of stack-sync."""
+        self.run_script("state.py", "set", "app", mid, f"events+=epic wait {awaited}",
+                        f"attention.reason=built on T-{awaited}, which is pr-closed without a merge")
+        r = self.run_script("state.py", "escalate", "app", mid, "--station", station, "--question", "q", "--option", "Abort mission")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip()
+
+    def item(self, iid):
+        for d, _, names in os.walk(self.root):
+            if f"{iid}.json" in names:
+                with open(os.path.join(d, f"{iid}.json")) as f:
+                    return json.load(f)["status"]
+
+    def open_again(self, mid="a", code=0):
+        r = self.run_script("state.py", "pr-reopened", "app", mid)
+        self.assertEqual(r.returncode, code, r.stdout + r.stderr)
+        return r.stdout
+
+    def texts(self, mid):
+        return [e["text"] for e in self.load(mid)["events"]]
+
+    def test_a_stacked_child_goes_on(self):
+        self.proved("a")
+        self.child_of("a", live=False)
+        self.change("a", pr_closed=True)
+        self.assertIn("a pr-closed", self.ops("stack-sync", "c", code=7))
+        iid = self.wait_for("c", "a")
+        self.assertIn("c", self.open_again())
+        m = self.load("c")
+        self.assertEqual((self.load("a")["pr_closed"], m["attention"], self.item(iid)), (None, None, "closed"))
+        self.assertEqual(self.texts("c")[-1], "epic wait over a")
+        self.ops("stack-sync", "c")
+        before = m
+        self.open_again()  # a second run changes nothing
+        self.assertEqual(self.load("c")["events"], before["events"])
+        self.change("a", stage="aborted")  # later it is closed for good: exit 7, and the newest event says that nobody was asked yet
+        self.ops("stack-sync", "c", code=7)
+        self.assertEqual(self.texts("c")[-1], "epic wait over a")
+        self.open_again(code=3)
+        self.wait_for("c", "a")
+        self.assertEqual([x for x in self.texts("c") if x.startswith("epic wait")], ["epic wait a", "epic wait over a", "epic wait a"])
+
+    def test_a_child_in_the_queue_with_all_switches_off(self):
+        self.child("a", stack=False)
+        self.child("k", "a", stack=False)
+        self.child("other", stack=False)
+        for mid in ("a", "k", "other"):
+            m = self.load(mid)
+            m.pop("flow")
+            self.write(self.path(mid), json.dumps(m))
+        self.change("a", pr_closed=True)
+        iid = self.wait_for("k", "a")
+        other = self.load("other")
+        self.open_again()
+        self.assertEqual((self.load("k")["attention"], self.item(iid), self.load("k")["stage"]), (None, "closed", "queue"))
+        self.assertEqual(self.load("other"), other)
+
+    def test_only_the_card_and_the_attention_of_this_wait(self):
+        self.child("a", stack=False)
+        self.child("k", "a", stack=False)
+        self.child("never", "a", stack=False)
+        self.change("a", pr_closed=True)
+        iid = self.wait_for("k", "a")
+        mine = self.run_script("state.py", "escalate", "app", "k", "--station", "question", "--question", "q").stdout.strip()
+        self.change("k", attention={"terminal": "t1", "reason": "a builder failed"})
+        never = self.load("never")
+        self.open_again()
+        self.assertEqual((self.load("k")["attention"]["reason"], self.item(iid), self.item(mine)), ("a builder failed", "closed", "open"))
+        self.assertEqual(self.load("never"), never)  # nobody was asked about it
+
+    def test_two_awaited_missions_were_closed(self):
+        for mid in ("a", "b"):
+            self.child(mid, stack=False)
+            self.change(mid, pr_closed=True)
+        self.child("k", "a", "b", stack=False)
+        self.wait_for("k", "a")
+        self.wait_for("k", "b")  # the same card
+        self.open_again()
+        self.assertEqual(self.texts("k")[-2:], ["epic wait over a", "epic wait over b"])  # so the next E4 asks about b alone
+        self.assertIsNone(self.load("k")["attention"])
+
+    def test_an_answer_that_is_on_its_way_and_a_wait_that_was_dropped(self):
+        self.child("a", stack=False)
+        self.child("k", "a", stack=False)
+        self.child("dropped", stack=False)
+        self.change("a", pr_closed=True)
+        iid = self.wait_for("k", "a")
+        self.wait_for("dropped", "a")
+        path = next(os.path.join(d, f"{iid}.json") for d, _, names in os.walk(self.root) if f"{iid}.json" in names)
+        item = json.loads(self.read(path))
+        self.write(path, json.dumps({**item, "status": "sending", "updated": "2099-01-01T00:00:00+00:00"}))
+        before = self.load("k"), self.load("dropped")
+        self.assertIn(f"skipped {iid}", self.open_again(code=4))
+        self.assertEqual((self.load("k"), self.load("dropped")), before)
+        self.write(path, json.dumps({**item, "status": "answered"}))
+        self.open_again()  # the same command does the rest
+        self.assertEqual(self.texts("k")[-1], "epic wait over a")
+
+    def test_a_wait_of_the_old_branch_is_over_already(self):
+        self.child("a", stack=False)
+        self.child("k", "a", stack=False)
+        self.wait_for("k", "a")
+        self.run_script("state.py", "set", "app", "k", "events+=started again on feature/k-r2", "attention=null")
+        before = self.load("k")
+        self.open_again()
+        self.assertEqual(self.load("k"), before)
+
+
 class NewTextAfterAMoveTest(OlderDefectTest):
     test_the_fix_comes_in_together_with_the_merge = test_a_dropped_loop_runs_the_precheck_and_the_page_again = None
     test_a_stop_after_the_state_is_repaired_by_the_same_command = None
@@ -622,6 +734,29 @@ class NewTextAfterAMoveTest(OlderDefectTest):
         self.assertIn("VC-02", self.ops("base-needed", "c"))
         self.assertEqual(self.base_run(VC_01="fail", VC_02="fail"), "ok")
         self.assertEqual(self.code("base-needed"), 4)
+
+
+class UnreadResultTest(JoinedCase):
+    def test_a_result_of_the_older_stack_for_a_case_with_a_new_text(self):
+        self.proved("a")
+        self.child_of("a")
+        self.stages("c", pr={"number": 9, "draft": True})
+        self.base_run(VC_01="fail", VC_02="fail", VC_03="fail")
+        self.live_loop()
+        self.stages("c", build={"live": ""}, preflight={"writer": "wrong", "named": "VC-02", "status": "active", "rewrite": "done"})
+        p = self.files("c", "cases.md")
+        text = self.read(p)
+        at = text.index("### VC-02")
+        self.write(p, text[:at] + text[at:].replace("base: fails", "base: passes", 1))
+        self.ops("freeze-cases", "c")
+        self.stages("c", preflight={"writer": "done", "named": ""})
+        self.assertEqual(self.ops("base-needed", "c"), "run: VC-02")
+        self.ops("base-worktree", "c")
+        part = self.result("base-part.json", VC_02="fail")
+        self.parent_fix()
+        self.ops("stack-sync", "c")
+        self.assertTrue(self.ops("base-verdict", "c", "--from", part, code=7).startswith("again: VC-02"))
+        self.assertEqual(self.ops("base-needed", "c"), "run: VC-02")
 
 
 class RiskGateTest(JoinedCase):
@@ -677,7 +812,7 @@ class RiskGateTest(JoinedCase):
         self.assertEqual(self.gate()[0], 0)
         self.commit(self.wt("c"), "lib/c_service.dart", "late\n")
         code, said = self.gate()
-        self.assertEqual((code, "review" in said, "precheck" in said, "owner_page" in said), (3, True, True, False), said)
+        self.assertEqual((code, "review" in said, "precheck" in said, "owner_page" in said), (3, True, True, True), said)  # that page was of older code
         self.ops("gate-needed", "c", "--gate", "owner_page")  # a new page starts
         self.assertNotIn("page_failed", self.load("c")["stages"]["handoff"])
 

@@ -42,6 +42,7 @@
   state.py epic apply-order <slug> <eid> (<order.json> | --serial)   # exit 3 + one reason line on a bad order
   state.py escalate-close <slug> <id> [--reason R] [--item ITEM]  # open/delivery_failed items (and "sending" ones
                     # not updated for 60 s) of the mission -> closed; prints count; --item: that one item only
+  state.py pr-reopened <slug> <id>  # its closed PR is open again: clears pr_closed and ends the epic_wait card of each mission that waits for it
 
 `run` exits 3 when coordinator.json is corrupt or has no run_id. `owner` exits 3 when
 no open mission (or open epic's order.dispatches, printed `<slug> <eid> epic-live|epic-settled`) lists the Dispatch, 4 when two do; any other non-zero exit is a failure.
@@ -1235,12 +1236,11 @@ def cmd_escalate(a):
     print(iid)
 
 
-def cmd_escalate_close(a):
-    is_general = bool(getattr(a, "general", False)) or (a.slug in (None, "-") and a.id in (None, "-"))
+def close_items(wanted, reason):
+    """(how many, [ids that could not be locked]) of the closable items that `wanted` takes."""
     count, skipped = 0, []
     for p, item in read_items():
-        matched = (item.get("mission") is None) if is_general else of_mission(item, a.slug, a.id)
-        if not matched or (a.item and item.get("id") != a.item) or not closable(item):
+        if not wanted(item) or not closable(item):
             continue
         lock = lock_item(p)
         if lock is None:
@@ -1251,7 +1251,7 @@ def cmd_escalate_close(a):
                 item = json.load(f)  # read again under the lock: the server may have claimed it
             if closable(item):
                 item["status"] = "closed"
-                item["closed_reason"] = a.reason
+                item["closed_reason"] = reason
                 item["updated"] = now()
                 write_item(p, item)
                 count += 1
@@ -1262,7 +1262,77 @@ def cmd_escalate_close(a):
                 os.remove(lock)
             except OSError:
                 pass
+    return count, skipped
+
+
+def cmd_escalate_close(a):
+    is_general = bool(getattr(a, "general", False)) or (a.slug in (None, "-") and a.id in (None, "-"))
+
+    def wanted(item):
+        matched = (item.get("mission") is None) if is_general else of_mission(item, a.slug, a.id)
+        return matched and (not a.item or item.get("id") == a.item)
+
+    count, skipped = close_items(wanted, a.reason)
     print(count)
+    for iid in skipped:
+        print(f"skipped {iid}")
+    if skipped:
+        sys.exit(4)
+
+
+EPIC_WAIT_REASON = re.compile(r"^(?:built on|waits for) .+, which is .+ without a merge$")  # SKILL.md E4, stack.md "Closed"
+
+
+def asked_waits(m):
+    """The awaited missions that the owner was asked about: the event `epic wait <id>` counts until `epic wait over <id>`, or a
+    start on a new branch, comes after it."""
+    asked = {}
+    for e in m.get("events") or []:
+        text = str(e.get("text") or "") if isinstance(e, dict) else ""
+        if text.startswith("started again on "):
+            asked = {}
+        elif text.startswith("epic wait over "):
+            asked.pop(text[len("epic wait over "):], None)
+        elif text.startswith("epic wait "):
+            asked[text[len("epic wait "):]] = True
+    return list(asked)
+
+
+def cmd_pr_reopened(a):
+    """The pull request of a mission was closed and is open again: clear pr_closed, and end the wait of each mission that waits for it
+    (its card, its attention, the event). Run it again after a stop or after exit 4: it does the rest."""
+    try:
+        m = load(a.slug, a.id)
+    except (OSError, ValueError):
+        print(f"refused: no readable mission {path_of(a.slug, a.id)}", file=sys.stderr)
+        sys.exit(3)
+    if m.get("stage") in TERMINAL:
+        print(f"refused: {a.id} is {m['stage']}", file=sys.stderr)
+        sys.exit(3)
+    if m.get("pr_closed"):
+        m["pr_closed"] = None
+        save(a.slug, a.id, m)
+    print(f"open again: {a.id}")
+    skipped = []
+    for name in sorted(os.listdir(os.path.join(ROOT, a.slug))):
+        mid = name[:-len(".json")]
+        kid = kid_of(a.slug, mid) if name.endswith(".json") else None
+        if not kid or kid.get("stage") in TERMINAL or a.id not in (kid.get("waits_for") or []) or a.id not in asked_waits(kid):
+            continue
+        card = lambda item, mid=mid: of_mission(item, a.slug, mid) and item.get("station") == "epic_wait"
+        _, locked = close_items(card, f"{a.id}: the pull request is open again")
+        locked += [i.get("id") for _, i in read_items() if card(i) and i.get("status") == "sending"]  # his answer is on its way
+        if locked:
+            skipped += locked
+            continue
+        kid = load(a.slug, mid)
+        if EPIC_WAIT_REASON.match(str((kid.get("attention") or {}).get("reason") or "")):
+            kid["attention"] = None
+        # one card stands for every wait of this mission: the others are asked again by the next E4, when they are still closed
+        for w in [a.id] + [w for w in asked_waits(kid) if w != a.id]:
+            kid.setdefault("events", []).append({"at": now(), "text": f"epic wait over {w}"})
+        save(a.slug, mid, kid)
+        print(f"goes on: {mid}")
     for iid in skipped:
         print(f"skipped {iid}")
     if skipped:
@@ -2711,6 +2781,7 @@ def main():
     ec = sub.add_parser("escalate-close"); ec.add_argument("slug", nargs="?"); ec.add_argument("id", nargs="?")
     ec.add_argument("--general", action="store_true"); ec.add_argument("--reason")
     ec.add_argument("--item"); ec.set_defaults(fn=cmd_escalate_close)
+    ro = sub.add_parser("pr-reopened"); ro.add_argument("slug"); ro.add_argument("id"); ro.set_defaults(fn=cmd_pr_reopened)
     ch = sub.add_parser("chat"); chs = ch.add_subparsers(dest="action", required=True)
     for cname in ("post", "reply"):
         cp = chs.add_parser(cname)

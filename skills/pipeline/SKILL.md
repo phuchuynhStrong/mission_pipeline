@@ -418,7 +418,7 @@ default does not touch a running mission. A mission without `flow` has all switc
      any) is answered. `CLOSED` without merge: `note="PR #<n> closed
      unmerged"`, `attention=null` (with `epic`: also `pr_closed=true`, then Epics E4), and in the same step `state.py escalate-close <repo-basename>
      <id> --reason 'PR #<n> closed unmerged'` (a Greptile item may still be open), tell the user
-     and wait for their word. They go on and the PR is open again → `pr_closed=null` (with `epic`), and arm the watcher again. Exit 2 (6 h without a
+     and wait for their word. They go on and the PR is open again → `state.py pr-reopened <repo-basename> <id>` (with `epic`, then Epics E4), and arm the watcher again. Exit 2 (6 h without a
      result): re-arm the watcher.
 8b. **Precheck, UI/UX review, owner page, risk gate** (stage `ready`, one after the other; the merge
    watcher keeps running). A mission with no ticket skips 1 (both precheck methods need a ticket) and starts at 1c.
@@ -816,7 +816,7 @@ For each:
   `base_branch`), then E5 before step 6.
 Then `state.py epic blocked <repo-basename> <eid>` (`<stage>` is `aborted`, `done`, `pr-closed` or
 `missing`): each line `<waiter> <awaited> <stage>` whose
-waiter has no event `epic wait <awaited>` yet → `events+="epic wait <awaited>"`,
+waiter has no event `epic wait <awaited>` yet (one that is older than `epic wait over <awaited>` or `started again on …` does not count) → `events+="epic wait <awaited>"`,
 `attention.reason="waits for <TICKET>, which is <stage> without a merge"`, a notice, and the inbox item
 `state.py escalate <repo-basename> <waiter> --station epic_wait --question '<the reason>' --option
 'Drop the wait' --option 'Abort mission'` (`events+="inbox item <id>"`). "Drop the wait" →

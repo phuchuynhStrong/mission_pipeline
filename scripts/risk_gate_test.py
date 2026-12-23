@@ -246,7 +246,7 @@ class WholeWayTest(JoinedCase):
         if kind[4] == "closed and open again":
             self.change("c", pr_closed=True)
             self.assertIn("an open pull request", self.gate(3))
-            self.change("c", pr_closed=None)  # SKILL.md step 8, CLOSED: he says go on, and it is open again
+            self.assertEqual(self.run_script("state.py", "pr-reopened", "app", "c").returncode, 0)  # SKILL.md step 8, CLOSED: he says go on, and it is open again
             self.checks()
         self.page_and_draft()
         if kind[2] == "skipped":  # a later commit that no gate has to see
