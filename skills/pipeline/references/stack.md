@@ -90,6 +90,7 @@ The fix round merges `stack/<id>` (a plain `git merge stack/<id>`), never `origi
   `stages.handoff.status=pending` (leave `skipped` as it is) `note="ready: proved; waits for the merge of <TICKET>, ..."`, then E4 (its own children can start now), end the
   turn. No inbox item and no "merge when you like". The `set` of 8b.2 that records `stages.handoff.risk` also says `stages.handoff.line='<the line of RISK:>'`: after the merges the page
   is skipped, and `<line>` of the card in 8b.3 comes from this field. `state.py escalate --station risk_gate` refuses (exit 3) while the mission is stacked.
+- After the merges `risk-gate` (Flow switches in `SKILL.md`) comes before the card or the note, also when the PR was opened after the last merge and was never a draft.
 - With `flow.wave` on, `wave.md` drives the checks: the PR opens in W1, the scripts write `stages.pr.draft` and `stages.pr.greptile_draft`, and W8 leaves out its `pr-ready` while
   the mission is stacked. The hold and the last two lines before it are the same.
 

@@ -120,6 +120,7 @@ default does not touch a running mission. A mission without `flow` has all switc
 - `flow.live_cases` → `references/live-cases.md`, from the spec on: test cases from the ticket before the build, a base run beside the build, and a live loop that ends the build only when they pass.
 - `flow.wave` → `references/wave.md`, from the end of the build (with live cases: of the live loop) on: all checks at once, then one card or one fix round (steps 7, 8 and 8b).
 - `flow.stack` → `references/stack.md`, from the queue of an epic on: a child builds on awaited missions that are proved, but not merged yet. Read it also for a mission that a child with this switch waits for.
+- `flow.live_cases`, `flow.wave` or `flow.stack` on → for each risk level, before step 8b.3 and before each note that says "merge when you like" (also the one of the fast lane): `mission_ops.py risk-gate <repo-basename> <id>`. Exit 0 → go on. Exit 3 names what is missing → no card and no note: run it (`gate-needed` and 8b; with a wave W1), then the command again; the same line a second time → a notice, wait for the user's word. `state.py escalate --station risk_gate` refuses in the same way. The owner page failed → `stages.handoff.page_failed=true` first: then only the page may be missing. He declines a Greptile finding → `gate-pass --gate greptile`.
 
 ## Loop
 

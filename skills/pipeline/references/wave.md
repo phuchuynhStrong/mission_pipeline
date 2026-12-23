@@ -205,7 +205,7 @@ running: a notice. Then the result line, and arm `wave-watch` again while a chec
    It is silent again → the wave passes, and `pr-ready` prints `ready`. (`stages.pr.greptile_draft` remembers it: the scripts write it, not you.) Tell the user one time, with a notice: `Greptile wrote nothing on a draft;
    wave-config draft_pr=off opens a normal PR`. Exit 3 with `... is not pushed` → `push`, then `pr-ready` again. Any other exit 3 → `wave-result`. Any other exit → GitHub: a notice, wait for the user's word.
 3. `state.py set <slug> <id> stage=ready stages.pr.status=done note="ready: all checks passed" events+="wave passed"`.
-4. `base-check`, then points 2 and 3 of step 8b: owner page (with its own `gate-needed` and `gate-pass`) and risk gate. A fix that he asks for there goes
+4. `base-check`, then points 2 and 3 of step 8b: owner page (with its own `gate-needed` and `gate-pass`), `risk-gate` and risk gate. A fix that he asks for there goes
    through step 8c with gate `risk_gate`; after that build → W1.
 
 **The mission has a `stack`** (it is built on missions that are not merged): `pr-ready` refuses, so leave out point 2 and stop before the

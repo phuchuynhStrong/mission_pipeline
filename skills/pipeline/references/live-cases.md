@@ -21,7 +21,7 @@ python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py gate <slug> <id> cases  
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py freeze-cases <slug> <id>         # stores the hash and a copy of cases.md; --check: exit 0 the frozen file, 5 changed; --restore: puts the frozen text back
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py base-worktree <slug> <id>        # -> {"path","warnings"}: the old code, detached; --remove at the end: removed: / kept: <path> (<why>); exit 5 = one was kept
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py base-needed <slug> <id>          # exit 0 "run: <ids>", 4 "skip"; --again: also the ones that could not run
-python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py base-verdict <slug> <id> --from <result file> --dispatch <its dispatchId>   # exit 0 ok, 3 refused (also: that prover was replaced), 5 "rewrite: <ids>", 6 "bench: <ids>"; --timeout: the prover was stopped at its limit
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py base-verdict <slug> <id> --from <result file> --dispatch <its dispatchId>   # exit 0 ok, 3 refused (also: that prover was replaced), 5 "rewrite: <ids>", 6 "bench: <ids>", 7 "again: <ids>"; --timeout: the prover was stopped at its limit
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py live-watch <slug> <id> --role <prover|writer> --dispatch <dispatchId>   # background: exit 0 it ended, 2 "TIMEOUT: ..."
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py live-drop <slug> <id> --why '<why>'   # go on without the loop: exit 0 nothing was frozen, 5 "kept: ...": the cases stay
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py live-note <slug> <id> --line '<line>'   # one line for the list of what was not checked; it stays there
@@ -120,7 +120,8 @@ at the end of L2 and at the end of step 5; the later of the two starts it. It ne
      script never prints this word again, and a case that the writer kept is "failed before" (it does not block, and the owner sees it).
    - `bench` → `stages.preflight.status=done` and the bench card (below). The build goes on.
    - exit 3 (the result cannot be read, or that prover got another list), or a `failed` outcome: `prover_try` is 1 → start it again, `prover_try=2`; the second time →
-     `base-verdict --from <files>/base-part.json --timeout`, and as `bench`.
+     `base-verdict --from <files>/base-part.json --timeout --dispatch <dispatchId>`, and as `bench`.
+   - `again` (exit 7: these cases ran on an older commit than the one that the mission is built on now) → `stages.preflight.prover=""`, then point 1: only they run again.
 
 **The bench card** (one for each mission; not a stop: no `attention`, no wait, and the advisor does not get it):
 `state.py escalate <slug> <id> --station bench --question 'The test setup is broken: <line>. The build goes on.' --option 'I repaired it, run again'
@@ -214,9 +215,9 @@ The same table is the way on after `stack-restart` (`stack.md`), when E5 is over
 | `writer` is not `done` | `first`: `gate … cases`, exit 0 → L2. Any other task, or another exit → start the same task again, with the ids in `stages.preflight.named` |
 | `preflight.choices` set | L5 |
 | `writer=done`, `prover` not `active`, `preflight.status=active` | L3 |
-| `prover=active` | `base-verdict --from <files>/base-part.json`, then L3 point 1: only the cases with no result run |
+| `prover=active` | `base-verdict --from <files>/base-part.json --dispatch <its dispatchId>`, then L3 point 1: only the cases with no result run |
 | `preflight.status=done`, `build.status=done`, `done == tasks`, `build.live` empty | L4 |
-| `writer=done`, `build.live=active` | `live-verdict`: exit 0 → L4 point 3; else L4 point 2, the count goes on |
+| `writer=done`, `build.live=active` | `live-verdict --dispatch <dispatchId of its builder>`: exit 0 → L4 point 3; else L4 point 2, the count goes on |
 | `build.live=failed` | the open card of the stop; none → write it again |
 
 Each command can run two times: a second run gives the same answer and counts nothing twice.

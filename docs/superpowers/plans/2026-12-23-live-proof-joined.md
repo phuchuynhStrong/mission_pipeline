@@ -15,7 +15,7 @@ Tests: `scripts/flow_joined_test.py` (the parts together), `scripts/flow_switche
 | 3 | Cases: form, freeze | L2 | `preflight.writer, named` | `cases_hash`, `preflight.writer=done` | `gate cases` 0, 1 again or drop |
 | 4 | Queue, release on proved missions | E2 to E4, stack: Release | `waits_for`, the awaited missions | `stack`, `queue` | `stack-start` 0, 4 wait, 5 conflict |
 | 5 | Worktree from `stack/<id>`, plan re-check | SKILL 5, E5 | `stack.ref` | `worktree`, `recheck` | |
-| 6 | Base run on the commit of `{base_ref}`, beside the build | L3 | `cases_hash`, `stack` | `preflight.commit, worktree, status`, `base-run.json` | `base-needed` 0, 4; `base-verdict` 0, 5 rewrite, 6 bench |
+| 6 | Base run on the commit of `{base_ref}`, beside the build | L3 | `cases_hash`, `stack` | `preflight.commit, worktree, status`, `base-run.json` | `base-needed` 0, 4; `base-verdict` 0, 5 rewrite, 6 bench, 7 again |
 | 7 | Build tasks | SKILL 6 | `plan` | `build.done, status` | |
 | 8 | Bring in a new commit of an awaited mission | stack: The point | `build.live`, `wave`, the awaited missions | `stack`, `preflight.commit, status`, `build.live` | `stack-sync` 0, 4 not now, 5 conflict, 6, 7 closed |
 | 9 | Live loop | L4, L6 | `choices_pending`, `preflight`, `base-run.json` | `build.live, live_passed_head`, `live-run.json` | `live-start` 0, 4 skip, 5; `live-verdict` 0, 5 stop, 6 bench |
@@ -26,11 +26,11 @@ Tests: `scripts/flow_joined_test.py` (the parts together), `scripts/flow_switche
 | 14 | One card, or one fix round → 7 (fix), 8, 9, 10, 11 | W6, W7, SKILL 8c | `wave.results` | `wave.end=fix`, `build.status`, `build.live=""` | `wave-fix` 0 |
 | 15 | All passed: step 8 again, then the PR text | W8 0, 1 | `stack`, `wave` | as 8 | `wave-result` 0, 7 old → 11 |
 | 16 | Owner page with the proof table | W8 4, SKILL 8b.2, L7 | `cases_hash`, `precheck-cases.json` | `handoff` | `gate-needed` 0, 4 |
-| 17 | Hold: proved, not merged. Its own children start | stack: The pull request, E4 | `proved_head` | `handoff.status=pending` | |
+| 17 | Hold: proved, not merged. Its own children start | stack: The pull request, E4 | `proved_head` | `handoff.status=pending`, `handoff.line` (the line of the RISK answer; there was no field for it: without a stack it goes from the answer into the card at once) | |
 | 18 | The awaited missions are merged | stack: An awaited mission is merged | `merged, merge_sha` | `stack` gone | `stack-pr` 0; `stack-sync` 0 |
 | 19 | Only the review again, then the draft ends | W1, W8 2 | `wave`, `stack`, the remote branch | `pr.draft=false`, `wave.end=pass` | `pr-ready` 0 |
 | 20 | Greptile was silent on the draft: it alone runs again | W8 2, W1 5 | `pr.greptile_draft` | `pr.greptile_draft=false` | `pr-ready` 0 |
-| 21 | Risk gate, merge by the owner, Finish with clean up | SKILL 8b.3, 9 | `handoff` | `merged` | `base-worktree --remove`, `precheck-worktree-remove` 0, 5 kept |
+| 21 | Risk gate, merge by the owner, Finish with clean up | SKILL Flow switches, 8b.3, 9 | the fields of `proved_head`, `handoff.page_failed, line` | `merged` | `risk-gate` 0, 3 names what is missing; `base-worktree --remove`, `precheck-worktree-remove` 0, 5 kept |
 
 A mission is **proved** (`flow_rules.proved_head`) when all of this is true for one head: each gate passed on it or on an older one that the change since
 then cannot touch; no gate and no check of a wave runs; with live cases the loop is over, its head is covered in the same way, and the precheck and the owner page
@@ -108,6 +108,15 @@ because the list is new, also when the fix changed no file of the app. In an ope
 | 24 | `pr-ready`, `wave-accept` and `precheck-worktree` saved an old copy of the mission: a message of that moment was lost | bdb6be1 |
 | 25 | `stack-start` moved a branch `stack/<id>` that it did not make; a check worktree with a commit or a branch of its own was used again or removed | bdb6be1 |
 | 26 | An awaited mission with `merged` and no `merge_sha` was taken as merged into the base | bdb6be1 |
+| 27 | During a fix round of a stacked mission the last wave, which has no end, still said "pass" | 0eab2a6 |
+| 28 | The three texts named different orders after a restart; a fix round whose builder died was lost | d9d2124 |
+| 29 | `stack-sync` was asked for while a new spec or plan was not committed; a stopped worker was not always settled; a stop before L3 after a wrong case was not visible (texts) | d9d2124 |
+| 30 | The line of the risk answer was lost at the hold | d9d2124 |
+| 31 | Two moves of the stack without a base run between them: the base run never ended | a31da3d |
+| 32 | A base run counted for a newer commit than the one that it ran on | a31da3d |
+| 33 | Without a wave the result of a replaced precheck was taken | a31da3d |
+| 34 | A UI check whose file left the change kept the mission unproved | a31da3d |
+| 35 | The risk card, and "merge when you like" for risk Low, asked no script if the head is proved | a31da3d |
 
 Points that held already and got only a test: the base run of a stacked child starts on the stack; a late verdict of an old wave writes nothing; no worktree has the name of the branch.
 
