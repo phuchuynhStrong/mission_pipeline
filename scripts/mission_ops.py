@@ -1459,7 +1459,7 @@ def base_moved(a):
         gone = [c["id"] for c in cases if c["id"] in rows and (not os.path.exists(live_file(a, LIVE_RUN)) or c["id"] in older)]
         waits = [cid for cid in stage(m, "preflight", "again") or {} if cid not in rows]  # an earlier move, and no result since
         # a base run that is not read yet can still bring rows of the older commit
-        unread = [c["id"] for c in cases if c["id"] not in rows] if stage(m, "preflight", "status") == "active" else []
+        unread = [c["id"] for c in cases if c["id"] not in live_cases.valid(rows, cases)] if stage(m, "preflight", "status") == "active" else []
         again = dict.fromkeys([*gone, *waits, *unread], now)
 
         def moved(stages):  # one write: base_rows leaves the old rows out from here on

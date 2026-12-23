@@ -245,7 +245,7 @@ def needed_gates(m):
 def missing_gates(m, head, covers=None, page_may_fail=False, ui=None):
     """What is not proved on this head, as names; [] = everything. covers(gate, seen, head) says that a pass on `seen` is still valid
     on `head` (gate-needed skips that gate); without it only a pass on the same head counts. page_may_fail: an owner page that
-    failed (stages.handoff.page_failed) is not missing, because the owner then gets the card without it. ui: does the change have a
+    failed on this code (stages.handoff.page_failed, started_head) is not missing, because the owner then gets the card without it. ui: does the change have a
     UI file now (ui-changed)? A stored "skipped" can be of an older round. None = nobody asked: the stored word counts."""
     m = m if isinstance(m, dict) else {}
     stages, wave, out = m.get("stages") or {}, m.get("wave") or {}, []
@@ -274,7 +274,7 @@ def missing_gates(m, head, covers=None, page_may_fail=False, ui=None):
         st = of(stage)
         same_list = gate not in CASE_GATES or not frozen or st.get("cases_hash") == frozen
         passed[gate] = not st.get(prefix + "started_head") and same_list and fits(gate, st.get(prefix + "passed_head"))
-        excused = gate == "owner_page" and page_may_fail and st.get("page_failed") is True
+        excused = gate == "owner_page" and page_may_fail and st.get("page_failed") is True and fits(gate, st.get("started_head"))
         if not excused and not passed[gate] and gate not in optional and (gate in needed or st.get(prefix + "started_head")):
             out.append(gate)
     # no UI file changed; or the pictures passed; or there was no new picture and the check from the code passed
