@@ -796,7 +796,7 @@ def cmd_precheck_verdict(a, m):
         failed = [c for c in cases if c["id"] in live_failures(a, cases) and kept.get(c["id"], {}).get("result") not in ("pass", "fail")]
         if failed and isinstance(doc, dict):  # no newer result: it is still failed
             ids = {c["id"] for c in failed}
-            doc = {**doc, "cases": [r for r in doc.get("cases") or [] if not (isinstance(r, dict) and flow_rules.vc_of(r) in ids)] + [
+            doc = {**doc, "cases": [r for r in doc.get("cases") or [] if not (isinstance(r, dict) and flow_rules.vc_of(r, flow_rules.title_counts(doc["cases"])) in ids)] + [
                 {"vc": c["id"], "title": f"{c['id']} {c['title']} (in the live run)", "result": "failed"} for c in failed]}
         v = flow_rules.precheck_verdict(doc, frozen, older_defects(a, cases))
     else:
@@ -1224,8 +1224,10 @@ def result_rows(a, cases, commit):
 
 def live_config_cmd(a):
     """Print the config; with options write it first. No mission."""
-    if a.repo or a.app or a.role or a.shared or a.driver:
-        cfg = {"repo": a.repo or "", "app": (a.app or "").strip("/"), "shared": a.shared or [], "roles": a.role or [], "driver": a.driver or ""}
+    if a.repo or a.app or a.role or a.shared or a.driver or a.prover_minutes is not None or a.writer_minutes is not None:
+        cfg = {"repo": a.repo or "", "app": (a.app or "").strip("/"), "shared": a.shared or [], "roles": a.role or [], "driver": a.driver or "",
+               **{f"{role}_minutes": minutes if given is None else given
+                  for (role, minutes), given in zip(live_cases.MINUTES.items(), (a.prover_minutes, a.writer_minutes))}}
         problem = live_cases.write_problem(cfg)
         if problem:
             raise Refused(problem)
@@ -1277,12 +1279,35 @@ def cmd_base_worktree(a, m):
     commit = stage(m, "preflight", "commit") or \
         git(wt, "merge-base", "HEAD", quality_gates.base_ref(wt, m["base_branch"])).stdout.strip()
     if not os.path.isdir(p):
-        git(wt, "worktree", "prune")
-        git(wt, "worktree", "add", "-q", "--detach", p, commit)
+        make_base_worktree(wt, p, commit)
     elif git(p, "rev-parse", "HEAD", check=False).stdout.strip() != commit:
         raise Refused(f"{p} is there, but not at {commit[:10]}")
     live_store(a, lambda s: s.setdefault("preflight", {}).update(commit=commit, worktree=p))
     print(p)
+
+
+def cmd_live_watch(a, m):
+    """A background watch, as merge-watch: a prover or a case writer that hangs must not hold a finished build. Exit 0:
+    the worker ended. Exit 2: its time is over. The time counts from the start of its lane, also for a watch that starts again."""
+    cfg = live_cases.read_config(state.ROOT) or {}
+    minutes = cfg.get(f"{a.role}_minutes", live_cases.MINUTES[a.role])
+    began = next((state.ms_of(e.get("at") or "") for e in m.get("events") or [] if (e.get("lane") or {}).get("dispatch") == a.dispatch), None)
+    deadline = (began / 1000 if began else time.time()) + minutes * 60
+    while True:
+        m = state.load(a.slug, a.id)
+        if a.dispatch in m.get("settled", []) or m.get("stage") in state.TERMINAL:
+            print(f"over: the {a.role} ended")
+            return 0
+        if time.time() >= deadline:
+            print(f"TIMEOUT: the {a.role} ({a.dispatch}) of {a.id} runs longer than {minutes} min")
+            return 2
+        time.sleep(a.interval)
+
+
+def make_base_worktree(wt, path, commit):
+    """The one place that makes the worktree of the base run (files that git ignores and a build needs come here later)."""
+    git(wt, "worktree", "prune")
+    git(wt, "worktree", "add", "-q", "--detach", path, commit)
 
 
 def cmd_base_needed(a, m):
@@ -1291,6 +1316,9 @@ def cmd_base_needed(a, m):
     if cases is None:
         print(CHANGED_CASES)
         return 5
+    if stage(m, "preflight", "timed_out"):
+        print("skip: the base run used its time limit; the live run and the precheck run every case")
+        return 4
     have = live_cases.valid(base_rows(a), cases)
     ids = [c["id"] for c in cases if c["id"] not in have or (a.again and have[c["id"]]["result"] == "blocked")]
     if ids:
@@ -1300,20 +1328,27 @@ def cmd_base_needed(a, m):
 
 
 def cmd_base_verdict(a, m):
-    """Join the result of the prover into base-run.json and say what happens next: ok (0), rewrite (5) or bench (6)."""
+    """Join the result of the prover into base-run.json and say what happens next: ok (0), rewrite (5) or bench (6).
+    --timeout: the prover was stopped at its limit. What it wrote counts, the rest could not run, and no base run comes after it."""
     cases = frozen_cases(a, m)
     if cases is None:
         print(CHANGED_CASES)
         return 5
-    commit, rows = stage(m, "preflight", "commit"), base_rows(a)
+    commit, rows, late = stage(m, "preflight", "commit"), base_rows(a), bool(stage(m, "preflight", "timed_out")) or a.timeout
+    if a.timeout:
+        live_store(a, lambda s: s.setdefault("preflight", {}).update(timed_out=True))
     if a.src:
-        rows = {**rows, **result_rows(a, cases, commit)}
+        try:
+            rows = {**rows, **result_rows(a, cases, commit)}
+        except Refused:
+            if not a.timeout:  # a stopped worker can leave half a file, or none
+                raise
         state.write_json(live_file(a, "base-run.json"), {"commit": commit, "cases_hash": m["cases_hash"], "cases": rows})
-    t = live_cases.base_table(cases, rows, stage(m, "preflight", "rewrite") == "done")
+    t = live_cases.base_table(cases, rows, late or stage(m, "preflight", "rewrite") == "done")
     if t["bench"]:
         have = live_cases.valid(rows, cases)
         state.write_text(live_file(a, "base-gaps.md"), "# Cases that could not run on the code before the change\n\n" + "".join(
-            f"- {c['id']} {c['title']} (login {c['login']}): {have.get(c['id'], {}).get('reason') or 'no result'}\n"
+            f"- {c['id']} {c['title']} (login {c['login']}): {have.get(c['id'], {}).get('reason') or ('no result before the time limit' if late else 'no result')}\n"
             for c in cases if c["id"] in t["bench"]))
     word = "rewrite" if t["rewrite"] else "bench" if t["bench"] else "ok"
     said = f"{len(t['ok'])} as expected, {len(t['before'])} failed before, {len(t['already'])} passed before the change, {len(t['bench'])} could not run"
@@ -1438,7 +1473,7 @@ def cmd_live_verdict(a, m):
     head = live_worktree(m)[1]
     live_store(a, lambda s: s.setdefault("build", {}).update(live_passed_head=head))
     old = sum(1 for c in cases if c["id"] in before and have[c["id"]]["result"] == "fail")
-    print(f"done: {len(cases) - len(open_) - old} passed, {len(open_)} not checked, {old} failed before")
+    print(f"done: {len(cases) - len(open_) - old} passed, {len(open_)} not checked, {old} failed before AND after")
     return 0
 
 
@@ -1517,11 +1552,12 @@ CHECK_ROWS = "precheck-cases.json"
 def store_check_rows(a, m, cases, doc):
     """Keep the precheck row of each frozen case for the proof table; {id: row} that is valid now."""
     p = live_file(a, CHECK_ROWS)
-    mine = [c for c in doc.get("cases") or [] if isinstance(c, dict) and flow_rules.vc_of(c) in {x["id"] for x in cases}] \
-        if isinstance(doc, dict) else []
+    every = [c for c in doc.get("cases") or [] if isinstance(c, dict)] if isinstance(doc, dict) else []
+    by_title = flow_rules.title_counts(every)
+    mine = [c for c in every if flow_rules.vc_of(c, by_title) in {x["id"] for x in cases}]
     rows = live_cases.read_json(p) if stage(m, "precheck", "walk") == "changed" else {}
     if mine:
-        rows.update(live_cases.rows_of({"cases": mine}, cases, os.path.dirname(os.path.abspath(a.src)), stage(m, "precheck", "started_head")))
+        rows.update(live_cases.rows_of({"cases": mine, "walks": doc.get("walks")}, cases, os.path.dirname(os.path.abspath(a.src)), stage(m, "precheck", "started_head")))
     state.write_json(p, rows)
     return live_cases.valid(rows, cases)
 
@@ -1546,13 +1582,16 @@ def cmd_proof_table(a, m):
 LIVE_COMMANDS = (("live-needed", cmd_live_needed), ("live-names", cmd_live_names), ("base-worktree", cmd_base_worktree),
                  ("base-needed", cmd_base_needed), ("base-verdict", cmd_base_verdict), ("live-start", cmd_live_start),
                  ("live-round", cmd_live_round), ("live-verdict", cmd_live_verdict), ("live-wrong", cmd_live_wrong),
-                 ("proof-table", cmd_proof_table), ("live-drop", cmd_live_drop))
+                 ("proof-table", cmd_proof_table), ("live-drop", cmd_live_drop),
+                 ("live-watch", cmd_live_watch))
 
 
 def add_live_commands(sub, cmds):
     c = sub.add_parser("live-config")  # no mission
     for flag in ("--repo", "--app", "--driver"):
         c.add_argument(flag)
+    for flag in ("--prover-minutes", "--writer-minutes"):
+        c.add_argument(flag, type=int)
     for flag in ("--shared", "--role"):
         c.add_argument(flag, action="append")
     for name, fn in LIVE_COMMANDS:
@@ -1565,6 +1604,10 @@ def add_live_commands(sub, cmds):
     cmds["base-worktree"][1].add_argument("--remove", action="store_true")
     cmds["base-needed"][1].add_argument("--again", action="store_true")
     cmds["base-verdict"][1].add_argument("--from", dest="src")
+    cmds["base-verdict"][1].add_argument("--timeout", action="store_true")
+    cmds["live-watch"][1].add_argument("--role", choices=list(live_cases.MINUTES), required=True)
+    cmds["live-watch"][1].add_argument("--dispatch", required=True)
+    cmds["live-watch"][1].add_argument("--interval", type=float, default=30)
     cmds["live-round"][1].add_argument("--from", dest="src", required=True)
     cmds["live-wrong"][1].add_argument("--case", required=True)
     cmds["live-wrong"][1].add_argument("--why", required=True)

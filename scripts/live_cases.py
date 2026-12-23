@@ -24,10 +24,11 @@ CONFIG = "live-cases.json"
 CASES = "cases.md"
 FROZEN = "cases-frozen.md"  # the script's own copy of the last frozen list
 CASES_MAX, CASES_MAX_FAST = 24, 6
+MINUTES = {"prover": 45, "writer": 20}  # how long a build can wait for them; the config can say another number
 
 
 def read_config(root):
-    """{"repo", "app", "shared", "roles", "driver"} or None: no file, a bad file or no repo, app or role."""
+    """{"repo", "app", "shared", "roles", "driver", "prover_minutes", "writer_minutes"} or None: no file, a bad file or no repo, app or role."""
     try:
         with open(os.path.join(root, CONFIG), encoding="utf-8") as f:
             raw = json.load(f)
@@ -39,6 +40,9 @@ def read_config(root):
     word = lambda key: raw.get(key) if isinstance(raw.get(key), str) else ""
     cfg = {"repo": word("repo"), "app": word("app").strip("/"), "shared": names("shared"), "roles": names("roles"),
            "driver": word("driver")}
+    for role, minutes in MINUTES.items():
+        value = raw.get(f"{role}_minutes")
+        cfg[f"{role}_minutes"] = value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else minutes
     return cfg if cfg["repo"] and cfg["app"] and cfg["roles"] else None
 
 
@@ -54,6 +58,8 @@ def write_problem(cfg):
         return "--app wants the folder of the app in the repo"
     if not cfg["roles"] or not all(re.fullmatch(r"[a-z][a-z0-9-]*", r) for r in cfg["roles"]):
         return "--role wants one or more names of logins (a-z, 0-9, -)"
+    if any(cfg[f"{role}_minutes"] < 1 for role in MINUTES):
+        return "a time limit is one minute or more"
     return ""
 
 
@@ -193,13 +199,16 @@ def rows_of(doc, cases, folder, commit):
     if not isinstance(rows, list) or not rows or not all(isinstance(r, dict) for r in rows):
         raise BadResult('want {"cases": [{"case": "VC-01", "result": "pass|fail|blocked", "reason": "..."}]}')
     keys, out = {c["id"]: gates.case_key(c) for c in cases}, {}
+    walks = [w for w in doc.get("walks") or [] if isinstance(w, dict) and w.get("id")]  # the first precheck tool has its shots there
+    by_title = flow_rules.title_counts(rows)
     for r in rows:
-        cid = flow_rules.vc_of(r)
+        cid = flow_rules.vc_of(r, by_title)
+        walk = next((w for w in walks if w["id"] in (r.get("id"), cid)), {})
         if cid not in keys:
             raise BadResult(f"{cid or 'a row with no case id'} is not a frozen case")
         row = {"key": keys[cid], "result": result_word(r.get("result")), "commit": commit,
                "reason": str(r.get("reason") or r.get("error") or ""), "records": r.get("records") or [],
-               "picture": picture_of(r, folder)}
+               "picture": picture_of(r, folder) or picture_of(walk, folder)}
         if cid not in out or ORDER[row["result"]] > ORDER[out[cid]["result"]]:
             out[cid] = row
     return out
@@ -223,7 +232,8 @@ def read_json(path):
 # ---------- base run ----------
 def base_table(cases, rows, rewritten):
     """{"ok", "rewrite", "already", "before", "bench"} -> case ids (design: table of the base run).
-    rewritten = the case writer had its one chance: a case that still passes is only named on the owner page."""
+    A result that is not what the `base` line says goes to the case writer one time: the case or its line can be wrong.
+    rewritten = it had that chance: then the case is only named on the owner page."""
     out = {"ok": [], "rewrite": [], "already": [], "before": [], "bench": []}
     have = valid(rows, cases)
     for c in cases:
@@ -233,7 +243,7 @@ def base_table(cases, rows, rewritten):
         elif c["base"] == "fails":
             kind = "ok" if result == "fail" else "already" if rewritten else "rewrite"
         else:
-            kind = "ok" if result == "pass" else "before"
+            kind = "ok" if result == "pass" else "before" if rewritten else "rewrite"
         out[kind].append(c["id"])
     return out
 
@@ -311,7 +321,7 @@ def thumb(path):
 
 
 def proof_rows(cases, base, live, check):
-    """One dict for each case, the open ones first: a failure, not checked, failed before, passed."""
+    """One dict for each case, the open ones first: a failure, failed before and after, not checked, passed."""
     table = base_table(cases, base, True)
     live, check, out = valid(live, cases), valid(check, cases), []
     for c in cases:
@@ -320,17 +330,21 @@ def proof_rows(cases, base, live, check):
         row = now if now.get("result") in ("pass", "fail") else built if built.get("result") == "fail" else now or built
         result, reason = row.get("result"), row.get("reason") or ""
         if result == "fail":
-            rank, word = (2, "Failed before this change") if cid in table["before"] else (0, "Failed")
+            old = cid in table["before"]
+            rank, word = (1, "Failed before AND after this change") if old else (0, "Failed")
+            if old:
+                reason = (reason + "; " if reason else "") + "an older defect, or the case is wrong"
         elif result == "pass" and row is now:
             rank, word = 3, "Passed"
         else:
-            rank, word = 1, "Not checked"
+            rank, word = 2, "Not checked"
             if built.get("result") == "pass":
                 reason = (reason + "; " if reason else "") + "it passed while the change was built"
         if cid in table["already"]:
             reason = (reason + "; " if reason else "") + "it also passed before the change"
         out.append({"rank": rank, "id": cid, "title": c["title"], "login": c["login"], "state": c["state"], "word": word,
-                    "reason": reason, "commit": (row.get("commit") or "")[:10], "picture": row.get("picture") or built.get("picture") or ""})
+                    "reason": reason, "commit": (row.get("commit") or "")[:10], "picture": now.get("picture") or built.get("picture") or "",
+                    "from": "check" if now.get("picture") else "live" if built.get("picture") else ""})
     return sorted(out, key=lambda r: r["rank"])
 
 
@@ -340,7 +354,10 @@ def proof_html(rows):
         link = thumb(r["picture"]) if size < PAGE_BYTES else ""
         size += len(link)
         shot = f'<img src="{link}" alt="{e(r["title"], quote=True)}">' if link else \
-            "picture too large" if r["picture"] else "no picture"
+            "" if not r["picture"] else "the picture was deleted" if not os.path.isfile(r["picture"]) else "picture too large"
+        if r["from"] != "check":  # only the check is the proof: its worker did not build the change
+            shot += ("<br>" if shot else "") + ("<small>picture from the live run; no picture from the check</small>" if r["from"] == "live"
+                                                else "no picture from the check")
         said = f'<strong>{e(r["word"])}</strong>' + (f'<br>{e(r["reason"][:300])}' if r["reason"] else "") + \
             (f'<br><small>commit {e(r["commit"])}</small>' if r["commit"] else "")
         body.append("<tr>" + "".join(f"<td>{x}</td>" for x in (

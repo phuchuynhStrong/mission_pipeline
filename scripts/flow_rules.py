@@ -97,16 +97,30 @@ def _case_name(c):
     return _line(c.get("title") or c.get("expected") or c.get("id") or "a case", 160)
 
 
-VC_RE = re.compile(r"^(VC-\d+)\b")
+VC_RE = re.compile(r"^(VC-[0-9]+)\b")
 
 
-def vc_of(case):
+def title_counts(rows):
+    """May a title name the frozen case? Only when no row has the field vc: a tool that writes vc says itself which rows are frozen."""
+    return not any(isinstance(r, dict) and r.get("vc") for r in rows or [])
+
+
+def vc_of(case, by_title=True):
     """The id of the frozen case that a result row belongs to, or "": its own field, else the start of its id or title."""
-    for key in ("vc", "case", "id", "title"):
+    for key in ("vc", "case", "id", "title") if by_title else ("vc", "case", "id"):
         m = VC_RE.match(str(case.get(key) or "").strip())
         if m:
             return m.group(1)
     return ""
+
+
+def red_is_older(doc, cases, older):
+    """Is each reason that the tool gives for RED about an older defect, or about a case that did not run (that one is
+    on the list "not checked")? No reasons at all: the older failures are the only failures, so they are the reason."""
+    explained = older + [c for c in cases if _word(c.get("result")) not in PASS + FAIL]
+    names = {str(c.get(k)).strip() for c in explained for k in ("vc", "id", "case", "title") if str(c.get(k) or "").strip()}
+    reasons = [str(r) for r in doc.get("gateReasons") or doc.get("gate_reasons") or []]
+    return all(any(re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", r) for n in names) for r in reasons)
 
 
 def precheck_verdict(doc, frozen=(), failed_before=()):
@@ -119,8 +133,9 @@ def precheck_verdict(doc, frozen=(), failed_before=()):
     doc = doc if isinstance(doc, dict) else {}
     cases = [c for c in doc.get("cases") or [] if isinstance(c, dict)]
     units = [u for u in doc.get("unit") or [] if isinstance(u, dict)]
+    by_title = title_counts(cases)
     failed = [c for c in cases if _word(c.get("result")) in FAIL]
-    older = [c for c in failed if vc_of(c) in failed_before and vc_of(c)]
+    older = [c for c in failed if vc_of(c, by_title) in failed_before and vc_of(c, by_title)]
     failed = [c for c in failed if c not in older]
     passed = [c for c in cases if _word(c.get("result")) in PASS]
     bad_units = [u for u in units if _word(u.get("head")) in FAIL]
@@ -134,17 +149,17 @@ def precheck_verdict(doc, frozen=(), failed_before=()):
             x = _line(x.get("item") or x.get("text") or "") + (f" — {_line(x.get('reason'))}" if x.get("reason") else "")
         if _line(x) and _line(x) not in not_checked:
             not_checked.append(_line(x))
-    seen = {vc_of(c) for c in cases}
+    seen = {vc_of(c, by_title) for c in cases}
     not_checked += [_line(f"{cid} {title}", 160) + " — no result" for cid, title in frozen if cid not in seen]
     live = [c for c in cases if _word(c.get("surface") or c.get("platform")) not in ("unit", "api")]
     counts = f"{len(passed)} passed, {len(failed)} failed, {len(not_checked)} not checked" + \
-        (f", {len(older)} failed before this change" if older else "")
+        (f", {len(older)} failed before AND after this change" if older else "")
     nxt = "stop"
     if failed:
         why = f"{counts}; failed: {_case_name(failed[0])}"
     elif bad_units:
         why = f"{counts}; {len(bad_units)} unit test(s) fail on the head"
-    elif _word(doc.get("gate")) in FAIL and not older:  # RED only for an older defect is not a stop
+    elif _word(doc.get("gate")) in FAIL and not (older and red_is_older(doc, cases, older)):
         why = f"{counts}; the tool says RED"
     elif live and not any(_word(c.get("result")) in PASS for c in live):
         nxt, why = "retry", f"{counts}; not one of {len(live)} live cases ran: {_line(live[0].get('reason') or live[0].get('error') or 'no reason given')}"

@@ -3,7 +3,7 @@
 
 The commands run in this process, on a temp PIPELINE_HOME and a temp git repo.
 """
-import contextlib, io, json, os, subprocess, sys, tempfile, unittest
+import argparse, contextlib, datetime, io, json, os, subprocess, sys, tempfile, unittest
 from unittest import mock
 
 HOME = tempfile.TemporaryDirectory()
@@ -13,7 +13,8 @@ import gates  # noqa: E402
 import live_cases as lc  # noqa: E402
 import mission_ops  # noqa: E402
 
-CFG = {"repo": "app", "app": "apps/one", "shared": ["packages"], "roles": ["technician", "limited"], "driver": ""}
+CFG = {"repo": "app", "app": "apps/one", "shared": ["packages"], "roles": ["technician", "limited"], "driver": "",
+       "prover_minutes": 45, "writer_minutes": 20}
 NAMES = "app: apps/one, packages/ui\nserver: no\n\nscreen: Rows\nroute: /r/<id>\nlabel: Add row"
 
 
@@ -90,9 +91,9 @@ class BaseTableTest(unittest.TestCase):
 
     def test_the_four_rows_of_the_design(self):
         got = rows(self.CASES, VC_01="fail", VC_02="pass", VC_03="pass", VC_04="fail", VC_05="blocked")
-        want = {"ok": ["VC-01", "VC-03"], "rewrite": ["VC-02"], "already": [], "before": ["VC-04"], "bench": ["VC-05", "VC-06"]}
+        want = {"ok": ["VC-01", "VC-03"], "rewrite": ["VC-02", "VC-04"], "already": [], "before": [], "bench": ["VC-05", "VC-06"]}
         self.assertEqual(lc.base_table(self.CASES, got, False), want)
-        self.assertEqual(lc.base_table(self.CASES, got, True), {**want, "rewrite": [], "already": ["VC-02"]})
+        self.assertEqual(lc.base_table(self.CASES, got, True), {**want, "rewrite": [], "already": ["VC-02"], "before": ["VC-04"]})
 
 
 class LoopTest(unittest.TestCase):
@@ -150,14 +151,38 @@ class ProofTest(unittest.TestCase):
         check = rows(self.CASES, VC_01="pass", VC_02="pass", VC_03="fail", VC_04="fail", VC_05="blocked")
         got = lc.proof_rows(self.CASES, base, live, check)
         self.assertEqual([(r["id"], r["word"]) for r in got], [
-            ("VC-04", "Failed"), ("VC-05", "Not checked"), ("VC-03", "Failed before this change"), ("VC-01", "Passed"), ("VC-02", "Passed")])
-        self.assertIn("passed while the change was built", got[1]["reason"])
+            ("VC-04", "Failed"), ("VC-03", "Failed before AND after this change"), ("VC-05", "Not checked"), ("VC-01", "Passed"), ("VC-02", "Passed")])
+        self.assertIn("passed while the change was built", got[2]["reason"])
+        self.assertIn("the case is wrong", got[1]["reason"])
         self.assertIn("also passed before the change", got[4]["reason"])
         page = lc.proof_html(got)
         self.assertIn("&lt;b&gt;x&lt;/b&gt;", page)
         self.assertNotIn("<b>x", page)
         self.assertIn("2 of 5 passed", page)
         self.assertTrue(all(r["word"] == "Not checked" for r in lc.proof_rows(self.CASES, {}, {}, {})))
+
+    def test_the_proof_picture_comes_from_the_walk_of_the_precheck(self):
+        with tempfile.TemporaryDirectory() as t:
+            t = os.path.realpath(t)
+            for n in ("live.png", "shots/1.png", "shots/2.png"):
+                os.makedirs(os.path.dirname(os.path.join(t, n)), exist_ok=True)
+                with open(os.path.join(t, n), "wb") as f:
+                    f.write(b"\x89PNG" + b"x" * 50)
+            doc = {"cases": [{"id": "R1-C1", "vc": "VC-01", "result": "passed"}, {"id": "R1-C2", "vc": "VC-02", "result": "passed"},
+                             {"id": "R1-C3", "vc": "VC-03", "result": "passed"}],
+                   "walks": [{"id": "R1-C1", "steps": [{"shot": "shots/1.png"}, {"shot": "shots/2.png"}, {"action": "back"}]}, {"id": "R1-C9", "steps": "x"}, 7]}
+            check = lc.rows_of(doc, self.CASES, t, "h")
+            self.assertEqual(check["VC-01"]["picture"], os.path.join(t, "shots/2.png"))
+            live = lc.rows_of({"cases": [{"case": "VC-01", "result": "pass", "picture": "live.png"}, {"case": "VC-02", "result": "pass", "picture": "live.png"}]}, self.CASES, t, "h")
+            got = {r["id"]: r for r in lc.proof_rows(self.CASES, {}, live, check)}
+            self.assertEqual([got[i]["from"] for i in ("VC-01", "VC-02", "VC-03")], ["check", "live", ""])
+            cell = lambda cid: lc.proof_html([got[cid]])
+            self.assertNotIn("live run", cell("VC-01"))
+            self.assertIn("no picture from the check", cell("VC-02"))
+            self.assertIn("picture from the live run", cell("VC-02"))
+            self.assertIn("no picture from the check", cell("VC-03"))
+            os.remove(os.path.join(t, "shots/2.png"))
+            self.assertIn("the picture was deleted", cell("VC-01"))
 
     def test_a_picture_is_inside_the_file_or_named_as_missing(self):
         with tempfile.TemporaryDirectory() as t:
@@ -272,6 +297,10 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(lc.read_config(self.root), CFG)
         self.assertEqual(config("--repo", "app", "--app", "apps/two/", "--role", "office"), 0)
         self.assertEqual(lc.read_config(self.root)["app"], "apps/two")
+        self.assertEqual([lc.read_config(self.root)[k] for k in ("prover_minutes", "writer_minutes")], [45, 20])
+        self.assertEqual(config("--repo", "app", "--app", "apps/two", "--role", "office", "--prover-minutes", "30"), 0)
+        self.assertEqual(lc.read_config(self.root)["prover_minutes"], 30)
+        self.assertEqual(config("--repo", "app", "--app", "apps/two", "--role", "office", "--writer-minutes", "0"), 3)
         os.remove(os.path.join(self.root, lc.CONFIG))
         self.assertEqual(config(), 3)
 
@@ -311,6 +340,34 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(self.ops("base-verdict", "--from", self.result(VC_03="pass"))[0], 0)
         self.assertEqual(self.ops("base-verdict", "--from", self.result(VC_09="pass"))[0], 3)
 
+    def test_the_watch_ends_with_the_worker_or_at_the_limit(self):
+        m = self.mission()
+        at = lambda minutes: (datetime.datetime.now().astimezone() - datetime.timedelta(minutes=minutes)).isoformat(timespec="seconds")
+        lane = lambda d, minutes: {"at": at(minutes), "text": "lane", "lane": {"phase": "start", "role": "x", "name": "x", "dispatch": d}}
+        self.save(**{**m, "dispatches": ["old", "new", "over"], "settled": ["over"], "events": [lane("old", 46), lane("new", 21), lane("over", 90)]})
+        watch = lambda role, d: self.ops("live-watch", "--role", role, "--dispatch", d, "--interval", "0.01")
+        self.assertEqual(watch("prover", "over"), (0, "over: the prover ended"))
+        code, said = watch("prover", "old")
+        self.assertEqual((code, said.split(":")[0]), (2, "TIMEOUT"))
+        self.assertEqual(watch("writer", "new")[0], 2)  # the start comes from the lane, so a watch after a restart keeps the limit
+        with mock.patch.object(mission_ops.time, "sleep", side_effect=InterruptedError):
+            with self.assertRaises(InterruptedError):  # 21 minutes: the prover may go on
+                mission_ops.cmd_live_watch(argparse.Namespace(slug="app", id="m1", role="prover", dispatch="new", interval=1), self.mission())
+
+    def test_the_base_run_at_its_time_limit(self):
+        self.freeze(case_text(1), case_text(2), case_text(3), case_text(4, base="passes"))
+        part = self.result("base-part.json", VC_01="fail", VC_02="pass", VC_04="fail")
+        code, said = self.ops("base-verdict", "--from", part, "--timeout")
+        self.assertEqual((code, said.split(" (")[0]), (6, "bench: VC-03"))  # no way back to the writer any more
+        self.assertIn("the time limit", self.read("base-gaps.md"))
+        self.assertEqual(self.ops("base-needed")[0], 4)
+        self.assertEqual(self.ops("base-needed", "--again")[0], 4)  # no build waits for it any more
+        self.assertEqual(self.ops("base-verdict")[0], 6)
+        self.write(part, "half a fi")
+        self.assertEqual(self.ops("base-verdict", "--from", part, "--timeout")[0], 6)
+        os.remove(part)
+        self.assertEqual(self.ops("base-verdict", "--from", part, "--timeout")[0], 6)
+
     def test_the_loop_from_start_to_a_fix_round(self):
         self.freeze(case_text(1), case_text(2), case_text(3, base="passes"))
         self.ops("base-verdict", "--from", self.result(VC_01="fail", VC_02="fail", VC_03="fail"))
@@ -326,7 +383,7 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(self.ops("live-start"), (0, "run all"))  # a restart keeps the count
         self.assertEqual(json.loads(self.read("live-run.json"))["failures"], 1)
         self.assertEqual(self.ops("live-round", "--from", self.result(VC_01="pass", VC_02="blocked", VC_03="fail")), (0, "pass"))
-        self.assertEqual(self.ops("live-verdict"), (0, "done: 1 passed, 1 not checked, 1 failed before"))
+        self.assertEqual(self.ops("live-verdict"), (0, "done: 1 passed, 1 not checked, 1 failed before AND after"))
         self.assertIn("(1)", self.read("not-checked.md").splitlines()[0])
         self.stage("build", live="done")
         self.assertEqual(self.ops("live-start")[0], 4)
@@ -336,7 +393,7 @@ class CommandTest(unittest.TestCase):
         self.assertEqual((code, said.split(":")[0]), (0, "run changed"))
         self.stage("build", live="active")
         self.assertEqual(self.ops("live-round", "--from", self.result(VC_02="pass")), (0, "pass"))
-        self.assertEqual(self.ops("live-verdict"), (0, "done: 2 passed, 0 not checked, 1 failed before"))
+        self.assertEqual(self.ops("live-verdict"), (0, "done: 2 passed, 0 not checked, 1 failed before AND after"))
         self.commit("apps/one/lib/a.dart", "logic\n")
         self.stage("build", live="done")
         self.assertEqual(self.ops("live-start"), (0, "run all"))

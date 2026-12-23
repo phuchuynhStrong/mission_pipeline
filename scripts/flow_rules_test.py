@@ -98,7 +98,14 @@ class PrecheckTest(unittest.TestCase):
         bad = {"id": "VC-02", "result": "failed"}
         self.assertEqual(fr.precheck_verdict({"gate": "RED", "cases": [ok, bad]}, frozen)["next"], "stop")
         v = fr.precheck_verdict({"gate": "RED", "cases": [ok, bad]}, frozen, ["VC-02"])
-        self.assertEqual((v["next"], v["why"]), ("go", "1 passed, 0 failed, 0 not checked, 1 failed before this change"))
+        self.assertEqual((v["next"], v["why"]), ("go", "1 passed, 0 failed, 0 not checked, 1 failed before AND after this change"))
+        for reasons, nxt in ((["VC-02 failed"], "go"), (["case R-C2 failed: the button"], "go"), (["VC-02 failed", "unit U1 fails on head"], "stop"),
+                             (["the app has a crash"], "stop"), (["VC-01 failed"], "stop")):
+            doc = {"gate": "RED", "gateReasons": reasons, "cases": [ok, {"id": "R-C2", "vc": "VC-02", "result": "failed"}]}
+            self.assertEqual(fr.precheck_verdict(doc, frozen, ["VC-02"])["next"], nxt, reasons)
+        extra = {"id": "R-C5", "title": "VC-02 again on tablet", "result": "passed"}
+        self.assertEqual(fr.precheck_verdict({"cases": [ok, extra]}, frozen)["not_checked"], ["VC-02 Button — no result"])
+        self.assertEqual(fr.precheck_verdict({"cases": [extra]}, frozen)["not_checked"], ["VC-01 Row — no result"])  # no row has a vc
         own = {"id": "C9", "title": "A new defect", "result": "failed"}
         self.assertEqual(fr.precheck_verdict({"cases": [ok, bad, own]}, frozen, ["VC-02"])["next"], "stop")
         self.assertEqual([fr.vc_of(c) for c in (ok, bad, own, {"title": "VC-07 x"}, {"id": "VC-1a"})],
