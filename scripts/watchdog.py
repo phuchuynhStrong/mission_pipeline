@@ -238,6 +238,8 @@ def schedule_body(sched):
     if sched.get("provider"):
         lines.append(f"provider: {sched['provider']}")
     lines.append(f"autopilot: {'true' if sched.get('autopilot') else 'false'}")
+    if sched.get("live_cases") is True:
+        lines.append("flow: live_cases=on")  # as launchBody in inbox/lib/schedules.mjs
     return "\n".join(lines)
 
 

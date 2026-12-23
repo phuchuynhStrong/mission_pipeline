@@ -93,7 +93,9 @@ New parts of the flow are off until you switch them on: `live_cases`, `wave` and
 
 - `state.py flow list` prints the defaults for new missions; `state.py flow set <name> on|off` changes one
   (stored in `~/.claude/pipeline/flow.json`).
-- `state.py new ... --flow <name>=on|off` sets one part for one mission only.
+- `state.py new ... --flow <name>=on|off` sets one part for one mission only (also for a bundle). `state.py epic new ... --flow <name>=on` sets
+  it for an epic, and each child gets it.
+- The launch form of the inbox has a checkbox "Live cases". It is off each time the form opens, and it holds for that one start.
 - `live_cases` (needs `mission_ops.py live-config` first): test cases are written from the ticket before the build, and the build is
   done only when they pass on the running app. The owner page shows each case with a picture.
 - `wave`: all checks start together on a draft pull request. You get at most one card for all of them.

@@ -2638,6 +2638,8 @@ body.chat-open #chat-drawer { display: flex; }
       </div>
     </div>
     <label class="chk"><input id="lm-auto" type="checkbox"> Auto-pilot advisor (handles keypoints automatically)</label>
+    <label class="chk"><input id="lm-live" type="checkbox"> Live cases (test the app on a simulator during the build)</label>
+    <p class="lm-help" id="lm-live-help" hidden>Only for screens of the app in the live cases setup. A mission that does not fit runs in the normal way, and you get a notice.</p>
     <label class="chk" id="lm-save-def-wrap" hidden><input id="lm-save-def" type="checkbox"> Save repo &amp; base branch as default for <span id="lm-save-pfx"></span>-* tickets</label>
     <p class="msg err" id="lm-err" hidden></p>
     <div class="mfoot">
@@ -2900,10 +2902,10 @@ body.chat-open #chat-drawer { display: flex; }
     return Math.round(sec / 3600) + "h ago";
   }
 
-  function toast(text, kind = "ok") {
+  function toast(text, kind = "ok", ms = 2800) {
     const el = h("div", { class: "toast " + kind }, text);
     $("toasts").append(el);
-    setTimeout(() => { el.style.opacity = "0"; el.style.transition = "opacity .25s"; setTimeout(() => el.remove(), 260); }, 2800);
+    setTimeout(() => { el.style.opacity = "0"; el.style.transition = "opacity .25s"; setTimeout(() => el.remove(), 260); }, ms);
   }
   async function copyText(text, msg = "Copied to clipboard") {
     try { await navigator.clipboard.writeText(text); toast(msg, "ok"); }
@@ -4262,7 +4264,10 @@ body.chat-open #chat-drawer { display: flex; }
             const r = await api("/api/fleet/queue/" + encodeURIComponent(q.id) + "/assign", {
               method: "POST", body: JSON.stringify({ machine_id: sel.value || undefined }),
             });
-            if (r.ok) { toast("Dispatched queued mission"); load(); }
+            if (r.ok) {
+              toast("Dispatched queued mission"); load();
+              if (liveCasesLost(q.live_cases === true, r.body)) toast(LIVE_LOST, "err", 120000);
+            }
             else toast("Assign failed: " + str(r.body && (r.body.message || r.body.error) || r.status), "err");
           } finally { assignBtn.disabled = false; }
         },
@@ -4278,6 +4283,7 @@ body.chat-open #chat-drawer { display: flex; }
       return h("div", { class: "fleet-q-row" },
         h("span", { class: "repo-b" }, str(q.repo).split("/").pop()),
         h("span", { class: "qt" }, h("b", {}, str(q.ticket || "Prompt") + " "), str(q.prompt || "")),
+        q.live_cases ? h("span", { class: "c2 acc" }, "live cases") : null,
         sel, assignBtn, cancelBtn);
     });
     qbox.replaceChildren(hdr, ...rows);
@@ -5880,6 +5886,7 @@ body.chat-open #chat-drawer { display: flex; }
       h("span", { class: "chips" },
         m.machine_name ? h("span", { class: "c2 mach" + (m.machine_status === "offline" ? " offline" : ""), title: "Machine: " + str(m.machine_name) + " (" + str(m.machine_status || "unknown") + ")" }, str(m.machine_name)) : null,
         m.autopilot ? h("span", { class: "c2 auto" }, "autopilot") : null,
+        m.live_cases ? h("span", { class: "c2 acc" }, "live cases") : null,
         stageChip,
         waits ? h("span", { class: "c2 warn" }, waits) : null,
         nLive ? h("span", { class: "c2 acc" }, nLive + (nLive === 1 ? " agent" : " agents")) : null,
@@ -5925,6 +5932,7 @@ body.chat-open #chat-drawer { display: flex; }
         e.machine_name ? h("span", { class: "c2 mach" + (e.machine_status === "offline" ? " offline" : ""), title: "Machine: " + str(e.machine_name) + " (" + str(e.machine_status || "unknown") + ")" }, str(e.machine_name)) : null,
         h("span", { class: "c2 acc" }, "epic"),
         e.autopilot ? h("span", { class: "c2 auto" }, "autopilot") : null,
+        e.live_cases ? h("span", { class: "c2 acc" }, "live cases") : null,
         h("span", { class: "c2 ok" }, e.merged + "/" + (e.children || []).length + " merged"),
         e.waits ? h("span", { class: "c2 warn" }, e.waits + " waits") : null,
         kidsCount > 0 ? h("button", {
@@ -8474,16 +8482,35 @@ body.chat-open #chat-drawer { display: flex; }
         h("span", { class: "stt" }, h("b", {}, str(label)), h("span", { class: "c2" }, str(sc.repo_slug)),
           h("span", { class: "c2" + (sc.status === "missed" || sc.status === "failed" ? " warn" : "") }, str(sc.status) + " · " + fmtLocal(sc.start_at)),
           sc.mode && sc.mode !== "normal" ? h("span", { class: "c2 acc" }, str(sc.mode)) : null,
-          sc.autopilot ? h("span", { class: "c2 auto" }, "autopilot") : null),
+          sc.autopilot ? h("span", { class: "c2 auto" }, "autopilot") : null,
+          sc.live_cases ? h("span", { class: "c2 acc" }, "live cases") : null),
         h("span", { class: "sacts" }, startBtn, apBtn, cancelBtn));
     }));
   }
 
+  // ---------- live cases choice (pure rules; inbox/test/live_cases_choice.test.mjs runs this block alone) ----------
+  const LIVE_LOST = "Sent without live cases: the inbox server or the Fleet Bridge runs an older version. Restart it. For this start, tell the coordinator \"with live cases\".";
+  /** An older server or bridge drops the choice and answers ok, but it does not send the choice back. */
+  function liveCasesLost(asked, b) {
+    if (!asked) return false;
+    if (b && b.item) return b.item.live_cases !== true || b.item.live_cases_lost === true;
+    if (b && b.queued) return false; // the Mac did not answer yet: not known
+    return !(b && (b.live_cases || (b.schedule && b.schedule.live_cases)));
+  }
+  // ---------- end of live cases choice ----------
+
   let reposLoaded = false, launchMode = "normal", launchProvider = "";
+  function showLmLive() { // a plan only builds nothing, so there is nothing to test
+    if (launchMode === "plan") $("lm-live").checked = false;
+    $("lm-live").disabled = launchMode === "plan";
+    $("lm-live-help").hidden = !$("lm-live").checked;
+  }
+  $("lm-live").addEventListener("change", showLmLive);
   for (const btn of $("lm-mode-ctrl").querySelectorAll("button")) {
     btn.addEventListener("click", () => {
       launchMode = btn.dataset.mode;
       for (const b of $("lm-mode-ctrl").querySelectorAll("button")) b.classList.toggle("on", b === btn);
+      showLmLive();
     });
   }
   if ($("lm-provider-ctrl")) {
@@ -8682,6 +8709,7 @@ body.chat-open #chat-drawer { display: flex; }
   async function openLaunchModal(prefill) {
     $("lm-err").hidden = true; $("lm-err").textContent = "";
     if ($("lm-save-def")) $("lm-save-def").checked = false;
+    $("lm-live").checked = false; showLmLive(); // chosen for one start, never remembered
     if (prefill && prefill.ticket) $("lm-ticket").value = prefill.ticket;
     $("launch-modal").hidden = false;
     updateLmKind();
@@ -8756,6 +8784,7 @@ body.chat-open #chat-drawer { display: flex; }
     const errEl = $("lm-err"); errEl.hidden = true;
     const ticket = $("lm-ticket").value.trim(), group_name = $("lm-group") ? $("lm-group").value.trim() : "", prompt = $("lm-prompt").value.trim(), repo = $("lm-repo").value.trim(), base_branch = $("lm-base").value.trim();
     const autopilot = $("lm-auto").checked;
+    const live_cases = $("lm-live").checked;
     const later = document.querySelector('input[name="lm-when"]:checked').value === "later";
     let start_at = null;
     if (later) {
@@ -8771,7 +8800,7 @@ body.chat-open #chat-drawer { display: flex; }
     }
     $("lm-submit").disabled = true;
     try {
-      const payload = { ticket, group_name, prompt, repo, base_branch, start_at, autopilot, mode: launchMode };
+      const payload = { ticket, group_name, prompt, repo, base_branch, start_at, autopilot, live_cases, mode: launchMode };
       if (launchProvider) payload.provider = launchProvider;
       if (machine_id) payload.machine_id = machine_id;
       const r = await api("/api/launch", { method: "POST", body: JSON.stringify(payload) });
@@ -8785,6 +8814,7 @@ body.chat-open #chat-drawer { display: flex; }
         $("launch-modal").hidden = true;
         $("lm-ticket").value = ""; if ($("lm-group")) $("lm-group").value = ""; $("lm-prompt").value = ""; $("lm-base").value = "";
         toast(later ? "Mission scheduled" : "Sent to pipeline");
+        if (liveCasesLost(live_cases, r.body)) toast(LIVE_LOST, "err", 120000);
         setLmKind(null);
         load();
       }

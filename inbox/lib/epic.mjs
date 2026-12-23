@@ -70,6 +70,7 @@ export function epicView(e, missionViews) {
     updated: e.updated || null,
     terminal: CLOSED.includes(e.status),
     autopilot: e.autopilot === true,
+    live_cases: e.flow?.live_cases === true,
   };
 }
 

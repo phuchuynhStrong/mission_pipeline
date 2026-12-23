@@ -34,7 +34,7 @@
   state.py proposal add --title T --why W [--evidence E]... [--target PATH] [--diff PATH] [--draft-eval PATH] | decide <id> approved|rejected [--note N] | list
   state.py lane <slug> <id> end (--dispatch D | --role R --name N) [--outcome succeeded|failed]
   state.py role list [--json] | get <role> [--json] [--flags]
-  state.py epic new <slug> <eid> --run-id R (--children a,b | --kept-tickets T1,T2 [--joined j1]) [--ticket T --title S --repo P --base-branch B]
+  state.py epic new <slug> <eid> --run-id R (--children a,b | --kept-tickets T1,T2 [--joined j1]) [--ticket T --title S --repo P --base-branch B] [--flow <name>=on|off]...
   state.py epic set <slug> <eid> k=v.. | show | path | list [--all] | status | ready | stacked | blocked <slug> <eid>
                     # status: chunking | waiting <n> | all-planned | all-closed
   state.py epic apply-chunks <slug> <eid> (<chunks.json> | --solo)  # exit 3 + one reason line on bad chunks
@@ -225,6 +225,25 @@ def flow_value(name, value) -> bool:
     return value == "on"
 
 
+def chosen_flow(flow, pairs) -> dict[str, bool]:
+    """`flow` with the `--flow <name>=on|off` options on top."""
+    flow = dict(flow)
+    for pair in pairs or []:
+        name, _, value = pair.partition("=")
+        flow[name] = flow_value(name, value)
+    return flow
+
+
+def epic_flow(slug, eid) -> dict[str, bool]:
+    """Only the switches that were chosen for an epic (`epic new --flow`); {} = nothing was chosen, or no readable epic."""
+    try:
+        with open(epic_path(slug, eid)) as f:
+            flow = json.load(f).get("flow")
+    except (OSError, ValueError, AttributeError):
+        flow = None
+    return {name: flow[name] for name in FLOWS if isinstance(flow.get(name), bool)} if isinstance(flow, dict) else {}
+
+
 def cmd_flow(a):
     flow = read_flow()
     if a.action == "set":
@@ -234,10 +253,7 @@ def cmd_flow(a):
 
 
 def cmd_new(a):
-    flow = read_flow()
-    for pair in a.flow or []:
-        name, _, value = pair.partition("=")
-        flow[name] = flow_value(name, value)
+    flow = chosen_flow({**read_flow(), **(epic_flow(a.slug, a.epic) if a.epic else {})}, a.flow)
     tickets = parse_tickets_arg(a.ticket, getattr(a, "tickets", None))
     primary_ticket = tickets[0] if tickets else ""
     data = {
@@ -2476,11 +2492,12 @@ def cmd_epic(a):
             status = "chunking"
         else:
             sys.exit("no children")
+        flow = {"flow": chosen_flow({}, a.flow)} if a.flow else {}  # each child gets it at `new --epic`
         data = {
             "id": a.eid, "ticket": a.ticket or "", "title": a.title or "", "repo": a.repo or "",
             "repo_slug": a.slug, "base_branch": a.base_branch or "", "run_id": a.run_id,
             "children": children, "status": status,
-            "autopilot": bool(getattr(a, "autopilot", False)),
+            "autopilot": bool(getattr(a, "autopilot", False)), **flow,
             "advisor": {"terminal": "", "dispatches": [], "settled": [], "queue": []},
             "chunks": {
                 "json_path": "", "dispatches": [], "settled": [], "retry": 0, "applied_at": "",
@@ -2835,6 +2852,7 @@ def main():
     en = eps.add_parser("new"); en.add_argument("slug"); en.add_argument("eid"); en.add_argument("--run-id", required=True)
     en.add_argument("--ticket"); en.add_argument("--title"); en.add_argument("--repo"); en.add_argument("--base-branch")
     en.add_argument("--children"); en.add_argument("--kept-tickets"); en.add_argument("--joined"); en.add_argument("--autopilot", action="store_true")
+    en.add_argument("--flow", action="append", metavar="NAME=on|off")
     es_ = eps.add_parser("set"); es_.add_argument("slug"); es_.add_argument("eid"); es_.add_argument("pairs", nargs="+")
     for name in ("show", "path", "status", "ready", "stacked", "blocked", "regroup"):
         x = eps.add_parser(name); x.add_argument("slug"); x.add_argument("eid")
