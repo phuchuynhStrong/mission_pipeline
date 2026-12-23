@@ -235,6 +235,8 @@ step (`recheck` → E5), not with point 1. Then point 2.
 
 **1. The build.** `stages.build.status` is `active` → a build or a fix round runs. Look at its builder (`worker-show`):
 - `attention` is set → its card is open: wait for the answer, start no builder.
+- The newest event `back to build: … #<n>` (one that counts, see below) is newer than the start of the last builder's lane → this round has no builder yet, whatever the last one said:
+  start it with that request, `<files>/fix-request-<n>.md`, as below.
 - It still runs → wait. It ended with a `worker_done` → take that step (step 6, point 4 of W7, or 8c).
 - It ended with nothing → `lane … end --outcome failed`, `settled+=`. Then the newest event `back to build: … #<n>` decides, but only when it is newer than the last event
   `started again on ...` (or there is none of those): the same request again, never a new one: `<files>/fix-request-<n>.md`, as point 3 of step 8c, with no `gate-block` and no `wave-fix`.
