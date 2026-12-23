@@ -526,6 +526,10 @@ walk and release; not its own way to plan cases. It keeps the passwords: never r
   the builder uses the same records. Leave them there.
 - Open the `open:` path with the debug command openRoute(<path>); make a read fail with failReads(<path part>, <status> or offline), and
   failReads(off) after it. The code before the change can lack a command: walk through the menus.
+- After each openRoute and failReads read the answer. The tool shows "Success" also for a refusal: "error" in it = the command did nothing.
+  openRoute "no route fits" → fail, with the reason "no such screen"; "nobody is signed in" → the setup is broken: sign in, then again. openRoute with
+  overlayOpen true → a dialog still covers the screen: close it before the picture. failReads with "error", or an answer whose failedReads stays 0 after
+  the screen was read → the read did not fail and the case is not proved: never pass. Repair the path part, or blocked with the reason.
 - A route or a screen that does not exist yet is the result fail, with the reason "no such screen": the case did run.
 - The setup is broken (login, data, stack, app start) → repair it: start the stack, make the data, take another account of the same
   role. You cannot → blocked, with the exact reason. Never call a setup problem fail.
@@ -564,6 +568,10 @@ passwords: never read or type one. openRoute(<path>) opens a screen; failReads(<
    for it means one more run of step 2.
 Rules:
 - Never change {cases_path}: a script compares it, and a changed file fails the loop. Never write a result that you did not see.
+- After each openRoute and failReads read the answer. The tool shows "Success" also for a refusal: "error" in it = the command did nothing.
+  openRoute "no route fits" → fail, with the reason "no such screen"; "nobody is signed in" → the setup is broken: sign in, then again. openRoute with
+  overlayOpen true → a dialog still covers the screen: close it before the picture. failReads with "error", or an answer whose failedReads stays 0 after
+  the screen was read → the read did not fail and the case is not proved: never pass. Repair the path part, or blocked with the reason.
 - A case that cannot run (login, data, stack) is `blocked` with the reason, never `fail`. Never change the app for a broken test setup.
 - Use the records of {base_run_path}. One is missing or was changed → make a new one, its name starts with "{id}".
 - A case that you think is wrong: do not build it and do not skip it. Commit what you have, release the simulator and finish with
