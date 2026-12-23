@@ -38,6 +38,49 @@ class CheckWorktreeTest(OpsCase):
         self.assertTrue(cw.copy_ignored(self.wt, path, ["app/dev.env"]))
         self.assertEqual(os.listdir(out), [])
 
+    def status(self):
+        return git("-C", self.path, "status", "--porcelain", "--untracked-files=all").stdout
+
+    def test_a_file_that_only_the_source_ignores_is_never_copied(self):
+        self.write(os.path.join(self.wt, "env/.gitignore"), "*\n")  # it ignores itself: git status of the source is clean
+        self.write(os.path.join(self.wt, "env/dev.json"), "token\n")
+        self.assertNotIn("env/", git("-C", self.wt, "status", "--porcelain").stdout)
+        path, warnings = self.make(["env/*.json", "env/.gitignore"])
+        self.assertFalse(os.path.exists(os.path.join(path, "env")))
+        self.assertEqual((self.status(), len(warnings)), ("", 2))
+        self.assertIn("env/dev.json", warnings[0])
+        self.assertNotIn("token", " ".join(warnings))
+
+    def test_a_copied_ignore_file_can_not_uncover_another_copy(self):
+        self.write(os.path.join(self.wt, ".gitignore"), "*.env\nbuild/\n/env/.gitignore\n")
+        git("-C", self.wt, "commit", "-q", "-am", "ignore an ignore file")
+        self.write(os.path.join(self.wt, "env/a.env"), "S\n")
+        self.write(os.path.join(self.wt, "env/.gitignore"), "!never.env\n")
+        self.make(["env/*", "env/.gitignore"])
+        self.write(os.path.join(self.wt, "env/never.env"), "S\n")
+        cw.copy_ignored(self.wt, self.path, ["env/*", "env/.gitignore"])
+        self.assertEqual(self.status(), "")
+
+    def test_a_link_that_leads_outside_and_a_folder_are_left_out(self):
+        self.write(os.path.join(self.home, "real.env"), "S\n")
+        os.symlink(os.path.join(self.home, "real.env"), os.path.join(self.wt, "out.env"))
+        os.symlink(os.path.join(self.wt, "app/dev.env"), os.path.join(self.wt, "back.env"))  # to the mission's own worktree
+        os.symlink("app/dev.env", os.path.join(self.wt, "in.env"))
+        nested = os.path.join(self.wt, "build/nested")
+        git("init", "-q", nested)
+        path, warnings = self.make(["*.env", "app/dev.env", "build/nested", "build/*"])
+        self.assertEqual(sorted(n for n in os.listdir(path) if n.endswith(".env")), ["in.env"])
+        self.assertEqual(self.read(os.path.join(path, "in.env")), "S=1\n")
+        self.assertFalse(os.path.exists(os.path.join(path, "build/nested")))
+        for name in ("out.env", "back.env", "build/nested"):
+            self.assertIn(name, " ".join(warnings))
+
+    def test_copies_of_an_earlier_use_go_first(self):
+        path, _ = self.make(["app/dev.env"])
+        self.write(os.path.join(path, "build/cache"), "x")  # made by a build: it stays
+        self.make([])
+        self.assertEqual((os.path.exists(os.path.join(path, "app/dev.env")), os.path.exists(os.path.join(path, "build/cache"))), (False, True))
+
     def test_use_again_moves_a_clean_one_and_refuses_the_rest(self):
         self.make(commit="HEAD~1")
         self.make()

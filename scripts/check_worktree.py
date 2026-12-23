@@ -6,8 +6,8 @@
 
 Used by the precheck of a wave (wave.py). The base run of the live cases will use make() too.
 A build can need files that git ignores (for example env files). ROOT/check-worktree.json {"copy": ["<glob>", ...]} names them;
-the default is none, and only the owner's words change it. Only files that match AND are ignored by git are copied. They can hold
-secrets: this module never prints the content of a file. Nothing here uses --force: a worktree with work in it stays.
+the default is none, and only the owner's words change it. A file is copied only when it matches and git ignores it in the source AND
+in the new worktree: the files can hold secrets, and an untracked file goes into reports. This module never prints the content of a file. Nothing here uses --force: a worktree with work in it stays.
 """
 import json, os, shutil, subprocess
 
@@ -56,22 +56,62 @@ def is_clean(path):
     return git(path, "status", "--porcelain").stdout.strip() == ""
 
 
+def is_ignored(path, name):
+    return git(path, "check-ignore", "-q", "--", name, check=False).returncode == 0
+
+
+def inside(path, root):
+    return (os.path.realpath(path) + os.sep).startswith(root + os.sep)
+
+
+def copied_file(path):
+    """The list of what was copied, in git's own folder of this worktree: it goes away with the worktree."""
+    return os.path.join(git(path, "rev-parse", "--absolute-git-dir").stdout.strip(), "check-copied.json")
+
+
+def forget_copies(path):
+    """Before a worktree is used again: remove what was copied into it, also what is not in the list any more."""
+    root = os.path.realpath(path)
+    try:
+        with open(copied_file(path), encoding="utf-8") as f:
+            names = json.load(f)
+    except (OSError, ValueError):
+        return
+    for n in names:
+        p = os.path.join(path, n)
+        if inside(os.path.dirname(p), root) and (os.path.islink(p) or os.path.isfile(p)) and is_ignored(path, n):
+            os.remove(p)
+
+
 def copy_ignored(source, path, globs):
-    """Copy the files of the list that git ignores. Returns warnings: names only, never content."""
-    warnings, root = [], os.path.realpath(path)
+    """Copy the files of the list that git ignores in both worktrees. Returns warnings: names only, never content."""
+    warnings, root, todo, copied = [], os.path.realpath(path), [], []
     for g in globs:
         names = [n for n in git(source, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", f":(glob){g}").stdout.split("\0") if n]
         if not names:
             warnings.append(f"not copied: {g}: the mission's worktree has no git-ignored file with this name")
-        for n in names:
-            to = os.path.join(path, n)
-            if not (os.path.realpath(os.path.dirname(to)) + os.sep).startswith(root + os.sep):
-                warnings.append(f"not copied: {n}: its folder is a link to another place")
-                continue
-            os.makedirs(os.path.dirname(to), exist_ok=True)
-            if os.path.lexists(to):  # from an earlier use; a link would lead the copy to its target
-                os.remove(to)
-            shutil.copy2(os.path.join(source, n), to, follow_symlinks=False)
+        todo += [n for n in names if n not in todo]
+    state.write_json(copied_file(path), todo)  # before the first copy: a stop in the middle leaves no unknown file
+    for n in todo:
+        have, to = os.path.join(source, n), os.path.join(path, n)
+        link = os.path.islink(have)
+        why = "it is a folder" if os.path.isdir(have) and not link else \
+            "its folder is a link to another place" if not inside(os.path.dirname(to), root) else \
+            "it is a link that leads outside" if link and not inside(os.path.join(os.path.dirname(to), os.readlink(have)), root) else \
+            "there is a folder with this name" if os.path.isdir(to) and not os.path.islink(to) else \
+            "git does not ignore it in the new worktree" if not is_ignored(path, n) else ""
+        if why:
+            warnings.append(f"not copied: {n}: {why}")
+            continue
+        os.makedirs(os.path.dirname(to), exist_ok=True)
+        if os.path.lexists(to):  # a link would lead the copy to its target
+            os.remove(to)
+        shutil.copy2(have, to, follow_symlinks=False)
+        copied.append(n)
+    for n in copied:  # a copied ignore file can change the rules for the others
+        if not is_ignored(path, n):
+            os.remove(os.path.join(path, n))
+            warnings.append(f"not copied: {n}: git does not ignore it in the new worktree")
     return warnings
 
 
@@ -80,6 +120,7 @@ def make(repo, source, path, commit, copy=None):
     if os.path.lexists(path):
         if not is_worktree(repo, path) or not is_clean(path):
             raise NotClean(path)
+        forget_copies(path)
         git(path, "checkout", "-q", "--detach", commit)
     else:
         if is_worktree(repo, path):  # its folder was deleted by hand: git still knows it
