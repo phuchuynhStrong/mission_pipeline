@@ -121,7 +121,9 @@ Health reads the metrics log (`~/.claude/pipeline/metrics.jsonl`): the coordinat
 line after each merge (Finish). It shows 6 numbers for the last 30 days, the failures and
 disagreements grouped by station and cause, the eval scores from `~/brain/evals` (or
 `EVALS_DIR`), and the log lines, where you set your risk level, the validate verdict and
-reverts. Improve lists the changes that `/factory-weekly` proposes; you start that command by
+reverts. One tile shows the share of merged missions whose lines
+needed a later fix within 14 days (`mission_ops.py later-fixes`, after each merge); a click lists the fixes, and
+`later-fixes --not-a-defect <sha>` takes one out of the count. Improve lists the changes that `/factory-weekly` proposes; you start that command by
 hand. Approve or reject each one; approving only records the decision.
 
 - Start it with `/inbox`. It opens an Orca terminal titled "Factory inbox" that runs

@@ -90,6 +90,15 @@ A lane event is a mission event with a `lane` key:
   `risk.agent`, `risk.phuc`: Low|Medium|High|null · `validate.result`: clear|paused|null · `validate.phuc_verdict`: right|wrong|null ·
   `reverted`: {at, sha, note} or null · `tokens`: integer ≥ 0 or null · `precheck.qa_escapes`: integer ≥ 0 or null (bugs QA found after the merge that the precheck missed; the fold creates `precheck` on an older line). Readers fold rows in file order and skip bad rows.
 
+## Later fixes — scripts/later_fixes.py
+- File: `<PIPELINE_HOME>/later-fixes.json`, written only by `mission_ops.py later-fixes [--days 14] [--no-fetch] | --not-a-defect <sha>` (under `later-fixes.lock`, by replace):
+  `{"updated", "not_a_defect":[sha], "lines":{<metrics line id>:{days, merged_at, complete, error: null|text, fixes:[{sha, title, at (time it landed on the base), lines, mission: id|null (outside the factory)}]}}}`.
+- The fixes come from `origin/<base>` and the default branch, for each of them that has the merge; a cherry-pick to both is one fix. `at` = its first landing.
+  The command fetches into `refs/later-fixes/<branch>` of the clone and changes no other ref.
+- `complete` = the window has passed and both branches are new enough; such a line is not read again (only when `--days` differs). `error` = the mission cannot be read now; it is in no count.
+- `readLaterFixes(home) → doc|null`, `laterFixesSummary(lines, doc) → {complete, with_fix, open, unreadable, detail (the text of the tile), pct|null (null below 10 complete missions), days|null, updated|null, rows:[{line_id, mission|null, complete, fixes:[... + url|null]}]}`.
+  `not_a_defect` commits are in no count and in no row. All merges count, no 30-day window. The hub has no `later_fixes`: the page then shows no tile.
+
 ## Precheck A/B — scripts/state.py
 - Mission `stages.precheck`: `{status, method: ""|"autogate"|"wb-ai-check", worker, path, gate, post, metrics: {}}`.
 - `state.py precheck-pick <slug> <id> [--method M]`: prints the method. A mission with a method keeps it (no cursor move). Else `--method`, or the round-robin cursor `precheck_rr` in coordinator.json (unset → autogate, then it flips each pick). `--method` never moves the cursor. Exit 3: no mission.
@@ -104,14 +113,14 @@ A lane event is a mission event with a `lane` key:
 - `readMetrics(home) → lines` (oldest first), `setMetric(home, id, field, value) → line` (NOT_FOUND / BAD_VALUE), `failuresOf(line) → [{station, cause}]`,
   `summarize(lines, nowMs) → {n, total, enough (n ≥ 20), window_days: 30, strip:[{key,label,value|null,unit,detail,series}], failures:[{station,cause,count,line_ids,last}]}`,
   `readEvals(dir = EVALS_DIR or ~/brain/evals) → [{name, runs:[{run,passed,total,pct}]}]` (newest run first; a run's score is its last "X/Y = N%"),
-  `listProposals(home)`, `decideProposal(home, id, decision, note)` (NOT_FOUND / NOT_DECIDABLE / BAD_VALUE), `health({home, evals, now}) → {lines (newest first), summary, evals, gate_blocks, precheck_ab}`.
+  `listProposals(home)`, `decideProposal(home, id, decision, note)` (NOT_FOUND / NOT_DECIDABLE / BAD_VALUE), `health({home, evals, now}) → {lines (newest first), summary, evals, gate_blocks, precheck_ab, later_fixes}`.
 - `precheckAbSummary(lines) → {methods, by_surface:{field|web|both: methods}, by_kind:{bug|feature: methods}, by_filter:{"<all|field|web|both>|<all|bug|feature>": methods}, rows:[{id, at, mission, method, gate, surface, kind, duration_sec, bugs_found, ui_defects_found, false_positives, qa_escapes, expecteds_covered_pct}]}`.
   Every line whose `precheck_method` is autogate or wb-ai-check counts (all time, no 30-day window). `methods` = `{autogate: S, "wb-ai-check": S}`; `methodSummary(lines) → S` =
   `{runs, median_duration_sec, median_phase_sec:{setup_build, unit_tdd, e2e_walk, report}, bugs_found, avg_bugs_per_run, ui_defects_found, false_positives, qa_escapes (null when no line has one), median_coverage_pct, green_rate, red_rate, blocked_rate, human_interrupt_rate, bugs_per_hour}`.
   Rates are whole percents of runs from `precheck_gate` (GREEN or skipped = green; human interrupt = any gate but GREEN/skipped, as SKILL.md 8b stops the mission then). `bugs_per_hour` = bugs of the timed runs / their hours. Same numbers as `state.py precheck-compare`.
 
 ## Routes (phase 2)
-- `GET /api/health` (adds `precheck_ab`; the older keys are unchanged), `GET /api/proposals` (token like other GETs).
+- `GET /api/health` (adds `precheck_ab` and `later_fixes`; the older keys are unchanged), `GET /api/proposals` (token like other GETs).
 - `POST /api/metrics/<id>/set {field, value}` → 200 {line} | 400 | 404. `POST /api/proposals/<id>/decide {decision, note, dispatch?, repo?, base_branch?, autopilot?, machine_id?, queue?}` → 200 {proposal, dispatch?} | 400 | 404 | 409. `POST /api/health/weekly-audit {days?, repo?, machine_id?}` → 200 {ok, days, message_id} | 409 | 502.
 
 ## Review UX Extensions (Plannotator-inspired)

@@ -76,6 +76,8 @@ The coordinator text of each part goes in its own file (`references/live-cases.m
 - A later fix is a commit on `origin/<base>` that came after the merge and inside the window, is not a merge and not a
   commit of this mission, has the word fix, hotfix, bug, regression or revert in its title, and changes or deletes one or
   more product lines that `git blame` gives to the mission. Tests, docs and generated files do not count.
+- When the merge commit of a mission is also on the default branch of its repo, the later fixes are read from `origin/<base>` and from the
+  default branch (a commit, or its cherry-pick, that is on both counts once), because after the merge of an integration branch its fixes land on either one.
 - It writes `ROOT/later-fixes.json`: for each metrics line the fixes (sha, title, lines, other mission or outside) and
   `complete` (the window has passed). A line that is complete is not computed again.
 - `later-fixes --not-a-defect <sha>` takes one commit out of the count (a new wish, not a defect).

@@ -30,6 +30,7 @@
   mission_ops.py patterns-add <slug> <id> --stage S --key K [--class C]
   mission_ops.py patterns-escaped <slug> <id> --ticket T
   mission_ops.py patterns-repeat [--min 2] [--notice]  # keys seen in <min> or more missions, one JSON line each
+  mission_ops.py later-fixes [--days 14] [--no-fetch] | --not-a-defect <sha>   # all missions -> ROOT/later-fixes.json; prints the counts
 
 Each one reads the mission with state.load and touches only its repo, worktree,
 branch and files folder (ROOT/files/<slug>/<id>/). Exit codes: 0 ok, 3 refused or
@@ -46,6 +47,7 @@ import gates  # noqa: E402
 import quality_gates  # noqa: E402
 import flow_rules  # noqa: E402
 import stack  # noqa: E402
+import later_fixes  # noqa: E402
 
 GIT_STATE = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
 
@@ -1118,6 +1120,17 @@ def patterns_repeat(a):
     return 0
 
 
+def cmd_later_fixes(a):
+    try:
+        if a.not_a_defect is not None:
+            print(later_fixes.not_a_defect(a.not_a_defect))
+        else:
+            print(json.dumps({**later_fixes.summary(later_fixes.run(a.days, fetch=not a.no_fetch)), "path": later_fixes.OUT}))
+    except later_fixes.Refused as e:
+        raise Refused(e)
+    return 0
+
+
 def main():
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -1125,6 +1138,10 @@ def main():
     pr = sub.add_parser("patterns-repeat")
     pr.add_argument("--min", type=int, default=2)
     pr.add_argument("--notice", action="store_true")
+    lf = sub.add_parser("later-fixes")
+    lf.add_argument("--days", type=int, default=14)
+    lf.add_argument("--no-fetch", action="store_true")
+    lf.add_argument("--not-a-defect", metavar="SHA")
     cmds = {}
     for name, fn in (("docs-commit", cmd_docs_commit), ("prep-commit", cmd_prep_commit),
                      ("prep-status", cmd_prep_status), ("remove-old-plan", cmd_remove_old_plan),
@@ -1180,9 +1197,9 @@ def main():
         except Refused as e:
             print(f"refused: {e}", file=sys.stderr)
             return 3
-    if a.cmd == "patterns-repeat":  # across missions: no mission argument
+    if a.cmd in ("patterns-repeat", "later-fixes"):  # across missions: no mission argument
         try:
-            return patterns_repeat(a)
+            return patterns_repeat(a) if a.cmd == "patterns-repeat" else cmd_later_fixes(a)
         except Refused as e:
             print(f"refused: {e}", file=sys.stderr)
             return 3
