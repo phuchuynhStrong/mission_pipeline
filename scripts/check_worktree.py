@@ -2,12 +2,13 @@
 """A detached worktree for a check that builds the app, so that it does not disturb the mission's own worktree.
 
   make(repo, source, path, commit)  -> (path, warnings)   a clean worktree on `commit`
-  remove(repo, path)                -> True when it is gone, False when it stays (it is not clean)
+  remove(repo, path)                -> "" when it is gone, else why it stays
 
 Used by the precheck of a wave (wave.py) and by the base run of the live cases (mission_ops.py base-worktree): one list for both.
 A build can need files that git ignores (for example env files). ROOT/check-worktree.json {"copy": ["<glob>", ...]} names them;
 the default is none, and only the owner's words change it. A file is copied only when it matches and git ignores it in the source AND
-in the new worktree: the files can hold secrets, and an untracked file goes into reports. This module never prints the content of a file. Nothing here uses --force: a worktree with work in it stays.
+in the new worktree: the files can hold secrets, and an untracked file goes into reports. This module never prints the content of a file. Nothing here uses --force: a worktree with work in it stays, also when the work is a commit
+or a branch: only a detached worktree on a commit that make() put there is used again or removed.
 """
 import json, os, shutil, subprocess
 
@@ -17,7 +18,7 @@ CONFIG = os.path.join(state.ROOT, "check-worktree.json")
 
 
 class NotClean(Exception):
-    """The path holds something that nobody may throw away."""
+    """The path holds something that nobody may throw away. The text says what."""
 
 
 def git(where, *args, check=True):
@@ -63,6 +64,30 @@ def is_worktree(repo, path):
 
 def is_clean(path):
     return git(path, "status", "--porcelain").stdout.strip() == ""
+
+
+def commit_file(path):
+    return os.path.join(git(path, "rev-parse", "--absolute-git-dir").stdout.strip(), "check-commit.json")
+
+
+def remember_commits(path, commits):
+    state.write_json(commit_file(path), commits)
+
+
+def why_kept(repo, path):
+    """What only this path holds, "" when make() may use it again and remove() may take it away."""
+    if not is_worktree(repo, path):
+        return "no worktree of this repo"
+    if not is_clean(path):
+        return "not clean"
+    if git(path, "symbolic-ref", "-q", "HEAD", check=False).returncode == 0:
+        return "on a branch"
+    try:
+        with open(commit_file(path), encoding="utf-8") as f:
+            mine = json.load(f)
+    except (OSError, ValueError):
+        return "not made by this script"
+    return "" if git(path, "rev-parse", "HEAD").stdout.strip() in mine else "on a commit of its own"
 
 
 def is_ignored(path, name):
@@ -127,18 +152,26 @@ def copy_ignored(source, path, globs):
 def make(repo, source, path, commit, copy=None):
     """A detached worktree of `repo` on `commit` at `path`. One that is there is used again only when it is clean."""
     if os.path.lexists(path):
-        if not is_worktree(repo, path) or not is_clean(path):
-            raise NotClean(path)
+        why = why_kept(repo, path)
+        if why:
+            raise NotClean(why)
         forget_copies(path)
+        remember_commits(path, [git(path, "rev-parse", "HEAD").stdout.strip(), commit])  # before the move: a stop leaves it on one of the two
         git(path, "checkout", "-q", "--detach", commit)
+        remember_commits(path, [commit])
     else:
         if is_worktree(repo, path):  # its folder was deleted by hand: git still knows it
             git(repo, "worktree", "remove", path)
         git(repo, "worktree", "add", "-q", "--detach", path, commit)
+        remember_commits(path, [git(path, "rev-parse", "HEAD").stdout.strip()])
     return path, copy_ignored(source, path, read_copy() if copy is None else copy)
 
 
 def remove(repo, path):
-    if not is_worktree(repo, path):
-        return not os.path.lexists(path)
-    return git(repo, "worktree", "remove", path, check=False).returncode == 0
+    if not os.path.lexists(path):
+        return ""
+    why = why_kept(repo, path)
+    if why:
+        return why
+    r = git(repo, "worktree", "remove", path, check=False)
+    return "" if r.returncode == 0 else " ".join((r.stderr or "git did not remove it").split())

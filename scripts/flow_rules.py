@@ -240,8 +240,10 @@ def proved_head(m, covers=None):
     if m.get("stage") in ("build", "done", "aborted") or m.get("pr_closed") or m.get("choices_pending"):
         return ""
     stages, wave = m.get("stages") or {}, m.get("wave") or {}
-    if wave.get("open") and not wave.get("end"):  # a check of the wave still runs
-        return ""
+    if wave and wave.get("end") in (None, "", "fix"):  # a check still runs, or one result, also a wish of the owner, is no pass
+        words = [r.get("verdict") for r in (wave.get("results") or {}).values()]
+        if wave.get("open") or wave.get("end") == "fix" or not set(words) <= {"pass", "skipped", "none", "unknown", "accepted"}:
+            return ""
     build, frozen = stages.get("build") or {}, ""
     if (m.get("flow") or {}).get("live_cases") is True:
         if build.get("live") not in ("done", "skipped"):

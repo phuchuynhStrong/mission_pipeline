@@ -90,21 +90,34 @@ class CheckWorktreeTest(OpsCase):
             self.make()
         self.assertEqual(self.read(os.path.join(self.path, "app/a.txt")), "changed")
 
+    def test_a_branch_a_commit_and_a_worktree_of_somebody_else_stay(self):
+        self.make()
+        git("-C", self.path, "switch", "-q", "-c", "work")
+        self.assertEqual(cw.remove(self.repo, self.path), "on a branch")
+        git("-C", self.path, "checkout", "-q", "--detach", "HEAD~1")
+        self.assertEqual(cw.remove(self.repo, self.path), "on a commit of its own")
+        with self.assertRaises(cw.NotClean):
+            self.make()
+        git("-C", self.path, "checkout", "-q", "--detach", "work")  # back where make() put it
+        self.assertEqual(cw.remove(self.repo, self.path), "")
+        git("-C", self.repo, "worktree", "add", "-q", "--detach", self.path, "main")
+        self.assertEqual(cw.remove(self.repo, self.path), "not made by this script")
+
     def test_a_folder_that_is_no_worktree_is_left_alone(self):
         self.write(os.path.join(self.path, "x"), "x")
         with self.assertRaises(cw.NotClean):
             self.make()
-        self.assertFalse(cw.remove(self.repo, self.path))
+        self.assertTrue(cw.remove(self.repo, self.path))  # why it stays
         self.assertTrue(os.path.exists(os.path.join(self.path, "x")))
 
     def test_remove_without_force(self):
         self.make(["**/*.env"])
         self.write(os.path.join(self.path, "new.txt"), "x")
-        self.assertFalse(cw.remove(self.repo, self.path))
+        self.assertTrue(cw.remove(self.repo, self.path))  # why it stays
         os.remove(os.path.join(self.path, "new.txt"))
-        self.assertTrue(cw.remove(self.repo, self.path))
+        self.assertEqual(cw.remove(self.repo, self.path), "")
         self.assertFalse(os.path.exists(self.path))
-        self.assertTrue(cw.remove(self.repo, self.path))  # again: nothing to do
+        self.assertEqual(cw.remove(self.repo, self.path), "")  # again: nothing to do
 
     def test_a_folder_deleted_by_hand_can_be_made_again(self):
         self.make()

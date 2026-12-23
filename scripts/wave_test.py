@@ -637,12 +637,12 @@ class PartsTest(WaveCase):
 
         part(1, ["VC-01", "VC-03", "VC-05"], 4, frozen)
         joined = part(2, ["VC-02", "VC-04"], 0, frozen)[len("joined: "):]
-        self.run_ops("precheck-verdict", "--from", joined, code=0)
+        self.run_ops("precheck-verdict", "--head", self.state()["wave"]["head"], "--from", joined, code=0)
         rows = json.loads(self.read(os.path.join(self.files, "precheck-cases.json")))
         self.assertEqual({c: os.path.basename(os.path.dirname(r["picture"])) for c, r in rows.items()},
                          {"VC-01": "run1", "VC-02": "run2", "VC-03": "run1", "VC-04": "run2", "VC-05": "run1"})
         part(1, ["VC-01", "VC-03", "VC-05"], 0, "another")  # only the first part read another list
-        self.assertIn("another list", self.run_ops("precheck-verdict", "--from", joined, code=5))
+        self.assertIn("another list", self.run_ops("precheck-verdict", "--head", self.state()["wave"]["head"], "--from", joined, code=5))
 
     def split(self):
         return json.loads(self.run_ops("precheck-split", code=0))["parts"]
@@ -669,7 +669,7 @@ class PartsTest(WaveCase):
         out = self.part(2, ["VC-02", "VC-04"], 0)
         joined = json.loads(self.read(out[len("joined: "):]))
         self.assertEqual((joined["gate"], len(joined["cases"])), ("GREEN", 5))
-        self.assertEqual(self.run_ops("precheck-verdict", "--from", out[len("joined: "):], code=0), "go: 5 passed, 0 failed, 0 not checked")
+        self.assertEqual(self.run_ops("precheck-verdict", "--head", self.state()["wave"]["head"], "--from", out[len("joined: "):], code=0), "go: 5 passed, 0 failed, 0 not checked")
         self.store("precheck", "go", "--json", out[len("joined: "):], "--report", out[len("joined: "):], code=4)  # no one worker: --head
 
     def test_a_part_that_never_comes_and_a_broken_part(self):
@@ -780,7 +780,7 @@ class CheckWorktreeTest(WaveCase):
         self.run_ops("wave-end", "--reason", "merged")
         self.write(os.path.join(b, "left.txt"), "x")
         out = self.run_ops("precheck-worktree-remove", code=5)
-        self.assertEqual((out, os.path.exists(a), os.path.exists(b)), (f"removed: {a}\nkept: {b}", False, True))
+        self.assertEqual((out, os.path.exists(a), os.path.exists(b)), (f"removed: {a}\nkept: {b} (not clean)", False, True))
         os.remove(os.path.join(b, "left.txt"))
         self.run_ops("precheck-worktree-remove", code=0)
         self.assertTrue(os.path.exists(self.wt))

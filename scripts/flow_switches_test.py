@@ -40,7 +40,9 @@ class EachCombinationTest(JoinedCase):
             {"id": "e1", "repo_slug": "app", "status": "building", "children": ["a", "c"], "events": []}))
         self.assertEqual(self.run_script("state.py", "epic", "ready", "app", "e1").stdout.split(), ["c"] if stack else [])
         self.assertEqual(self.code("stack-start"), 0 if stack else 3)
-        if not stack:
+        if stack:
+            self.ops("stack-drop", "c")  # child_of begins again with a new state
+        else:
             self.merge("a")
         self.child_of("a", live=live, wave=wave, stack=stack) if stack else self.child_of(live=live, wave=wave, stack=False)
         self.write(self.files("c", "cases.md"), self.read(self.files("c", "cases.md")) if live else "")

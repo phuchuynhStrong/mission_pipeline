@@ -114,6 +114,7 @@ class StackCase(unittest.TestCase):
         head, m = git(self.wt(mid), "rev-parse", "HEAD"), self.load(mid)
         for stage, field in HEADS:
             m["stages"].setdefault(stage, {})[field] = head
+            m["stages"][stage].pop(field.replace("passed", "started"), None)  # as gate-pass
         self.change(mid, stage="ready", stages=m["stages"])
         return head
 
@@ -218,6 +219,8 @@ class MarkTest(StackCase):
         self.change("b", stages=m["stages"])
         self.assertEqual(self.needed("b"), ["precheck"])  # the stack is gone and nobody knows what that merge was
         quality_gates.write_stack_mark(self.wt("b"), "", [new])
+        self.assertEqual(self.needed("b"), ["precheck"])  # it started and did not pass
+        self.change("b", stages=m["stages"])
         self.assertEqual(self.needed("b"), [])
 
     def test_the_conflict_check_looks_at_the_stack(self):

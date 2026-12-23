@@ -24,6 +24,7 @@ import state
 CONFIG = "live-cases.json"
 CASES = "cases.md"
 FROZEN = "cases-frozen.md"  # the script's own copy of the last frozen list
+NEXT = "cases-frozen-next.md"  # a new copy, until the state has its hash
 CASES_MAX, CASES_MAX_FAST = 24, 6
 MINUTES = {"prover": 45, "writer": 20}  # how long a build can wait for them; the config can say another number
 PROVER_TOTAL = 120  # minutes of all provers of one mission together

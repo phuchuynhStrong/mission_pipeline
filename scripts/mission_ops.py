@@ -792,7 +792,13 @@ def cmd_base_check(a, m):
 
 
 def cmd_precheck_verdict(a, m):
-    """go (0), retry (6) or stop (5) from the JSON of a dev precheck; writes <files>/not-checked.md."""
+    """go (0), retry (6) or stop (5) from the JSON of a dev precheck; writes <files>/not-checked.md. With a wave it refuses (10),
+    before it writes anything, what wave-store would refuse: the result of a worker that was replaced."""
+    if state.flow_on(m, "wave"):
+        why = wave.not_wanted(m, wave.wave_of(m, sys.modules[__name__]), "precheck", a.dispatch, a.head, sys.modules[__name__])
+        if why:
+            print(f"not stored: precheck: {why}")
+            return 10
     try:
         with open(a.src, encoding="utf-8") as f:
             doc = json.load(f)
@@ -838,6 +844,12 @@ def gate_fields(m, gate):
     return st, prefix + "started_head", prefix + "passed_head"
 
 
+def pass_list(st):
+    """The gate passed: the list of cases of its start is the one that it passed on."""
+    if "started_cases" in st:
+        st["cases_hash"] = st.pop("started_cases")
+
+
 def store_gate(a, change):
     """Load the mission again right before the save and change only this gate's fields: gate-needed runs git for a
     while, and another command can save the mission in that time."""
@@ -874,7 +886,7 @@ def cmd_gate_needed(a, m):
     if not wt:
         raise Refused("mission has no worktree path")
     head = git(wt, "rev-parse", "HEAD").stdout.strip()
-    st, _, passed = gate_fields(m, a.gate)
+    st, started, passed = gate_fields(m, a.gate)
     seen, files, by_hand = st.get(passed) or "", set(), set()
     if not seen:
         rule, said = "all", "it has not passed yet"
@@ -893,9 +905,11 @@ def cmd_gate_needed(a, m):
         if a.gate == "precheck" and rule != "all":
             cases = live_frozen(a, m) or []
             have = live_cases.valid(live_cases.read_json(live_file(a, CHECK_ROWS)), cases)
-            new_text = [c["id"] for c in cases if c["id"] not in have]
+            new_text = [c["id"] for c in cases if have.get(c["id"], {}).get("result") != "pass"]
         said = f"the frozen cases changed since it passed; {said}"
         rule = "changed" if a.gate == "precheck" and rule != "all" else "all"
+    if rule == "skip" and st.get(started) and any((m.get("flow") or {}).values()):  # a start is no pass, whatever the reason was
+        rule, said = "all", "it started and did not pass"
     if rule == "skip":
         print(f"skip: {said}")
         return 4
@@ -903,7 +917,7 @@ def cmd_gate_needed(a, m):
     def begin(fresh, started_at, _):
         fresh[started_at] = head
         if cases_now:
-            fresh["cases_hash"] = cases_now
+            fresh["started_cases"] = cases_now  # cases_hash is the list of the last pass
         if a.gate == "precheck":
             fresh["walk"] = rule  # precheck-verdict: a run of all cases starts a new list of what was not checked
 
@@ -912,7 +926,7 @@ def cmd_gate_needed(a, m):
         p = os.path.join(files_dir(a), f"changed-since-{a.gate}.md")
         state.write_text(p, f"# Changed since {a.gate} passed at {seen[:10]}\n\n{said}\n\n" + "".join(
             f"- {f}{' (merge conflict, resolved by hand)' if f in by_hand else ''}\n" for f in sorted(files | by_hand)) +
-            (f"\nCases with a new text, walk them too: {', '.join(new_text)}\n" if new_text else ""))
+            (f"\nCases with a new text or no pass, walk them too: {', '.join(new_text)}\n" if new_text else ""))
         said += f"; {p}"
     print(f"run {rule}: {said}")
     return 0
@@ -926,6 +940,7 @@ def cmd_gate_pass(a, m):
 
     def end(fresh, started_at, passed_at):
         fresh[passed_at] = fresh.pop(started_at, st[started])
+        pass_list(fresh)
 
     store_gate(a, end)
     print(st[started])
@@ -1059,9 +1074,11 @@ def cmd_freeze_cases(a, m):
     if block is None or not cases:
         raise Refused("cases.md has no case in a cases block" if live else "the spec has no case in a cases block")
     if live:
-        shutil.copyfile(p, live_file(a, live_cases.FROZEN))
+        shutil.copyfile(p, live_file(a, live_cases.NEXT))
     m["cases_hash"] = gates.cases_hash(block)
     state.save(a.slug, a.id, m)
+    if live:
+        last_frozen(a, m)
     print(m["cases_hash"])
 
 
@@ -1216,7 +1233,12 @@ def frozen_cases(a, m):
 
 
 def last_frozen(a, m):
-    """The cases of the last freeze, from the script's own copy."""
+    """The cases of the last freeze, from the script's own copy. A new copy waits beside it until the state has its hash: a stop
+    between the two leaves one of them right."""
+    waiting = live_file(a, live_cases.NEXT)
+    block = gates.parse_cases(gates.read_text(waiting) or "")[0]
+    if block is not None and gates.cases_hash(block) == m.get("cases_hash"):
+        os.replace(waiting, live_file(a, live_cases.FROZEN))
     block, cases = gates.parse_cases(gates.read_text(live_file(a, live_cases.FROZEN)) or "")[:2]
     if block is None or gates.cases_hash(block) != m.get("cases_hash"):
         raise Refused(f"{live_file(a, live_cases.FROZEN)} is not the frozen list")
@@ -1248,7 +1270,22 @@ CHANGED_CASES = "stop: cases.md changed after it was frozen"
 
 
 def base_rows(a):
-    return live_cases.read_json(live_file(a, "base-run.json")).get("cases") or {}
+    """The rows of the base run. preflight.again = {id: commit}: this case must run on a newer commit, so an older row says nothing."""
+    again = stage(state.load(a.slug, a.id), "preflight", "again") or {}
+    rows = live_cases.read_json(live_file(a, "base-run.json")).get("cases") or {}
+    return {cid: r for cid, r in rows.items() if not again.get(cid) or (isinstance(r, dict) and r.get("commit") == again[cid])}
+
+
+def replaced(m, dispatch):
+    """Did a newer worker take the place of this one? The newest lane with its role and name says so."""
+    lanes = [e["lane"] for e in m.get("events") or [] if isinstance(e, dict) and (e.get("lane") or {}).get("phase") == "start"]
+    mine = next((x for x in reversed(lanes) if x.get("dispatch") == dispatch), None)
+    return bool(dispatch and mine) and next(x for x in reversed(lanes) if (x.get("role"), x.get("name")) == (mine.get("role"), mine.get("name"))) is not mine
+
+
+def newest_worker(m, dispatch):
+    if replaced(m, dispatch):
+        raise Refused(f"the worker {dispatch} was replaced: its result is not wanted, nothing was written")
 
 
 def older_defects(a, cases):
@@ -1337,9 +1374,9 @@ def cmd_base_worktree(a, m):
         if runs:
             raise Refused("a prover still runs")
         there = [p for p in sorted(paths) if os.path.lexists(p)]
-        gone = {p: check_worktree.remove(repo, p) for p in there}
-        print("\n".join(f"{'removed' if gone[p] else 'kept'}: {p}" for p in there) or "no worktree of a base run")
-        return 0 if all(gone.values()) else 5
+        kept = {p: check_worktree.remove(repo, p) for p in there}
+        print("\n".join(f"kept: {p} ({kept[p]})" if kept[p] else f"removed: {p}" for p in there) or "no worktree of a base run")
+        return 5 if any(kept.values()) else 0
     if runs and os.path.isdir(paths[0]):  # a restart: its worker can be at work in it
         print(json.dumps({"path": paths[0], "warnings": []}))
         return 0
@@ -1350,8 +1387,8 @@ def cmd_base_worktree(a, m):
         try:
             _, warnings = check_worktree.make(repo, wt, path, commit)
             break
-        except check_worktree.NotClean:
-            kept.append(f"kept, not clean: {path}")
+        except check_worktree.NotClean as e:
+            kept.append(f"kept, {e}: {path}")
     else:
         raise Refused("; ".join(kept))
 
@@ -1387,28 +1424,38 @@ def base_moved(a):
     """After stack-sync: the code before the change is the stack, and it can have new code of an awaited mission. Before the live
     loop every case must run on it again; after it only the older defects, because only they excuse a failure of today."""
     m = state.load(a.slug, a.id)
-    old, wt = stage(m, "preflight", "commit"), stage(m, "worktree", "path")
-    if not (m.get("stack") and frozen_hash(m) and old and wt):
+    old, wt, left = stage(m, "preflight", "commit"), stage(m, "worktree", "path"), stage(m, "preflight", "left_stack")
+    if not (frozen_hash(m) and old and wt):
         return ""
-    now = git(wt, "merge-base", "HEAD", m["stack"]["ref"]).stdout.strip()
+    cases = last_frozen(a, m)
+    # without a stack only one time, right after the stack was left: a later merge of the base moves nothing
+    now = git(wt, "merge-base", "HEAD", quality_gates.base_ref(wt, m["base_branch"])).stdout.strip() if m.get("stack") or left else old
     files = git(wt, "diff", "--name-only", old, now).stdout.splitlines() if now != old else []
-    if flow_rules.change_kind(files) not in ("ui", "logic"):
+    if flow_rules.change_kind(files) in ("ui", "logic"):
+        rows, older = base_rows(a), older_defects(a, cases)
+        gone = [c["id"] for c in cases if c["id"] in rows and (not os.path.exists(live_file(a, LIVE_RUN)) or c["id"] in older)]
+
+        def moved(stages):  # one write: base_rows leaves the old rows out from here on
+            pre, live = stages["preflight"], (stages.get("build") or {}).get("live")
+            pre["commit"] = now
+            pre.pop("left_stack", None)
+            if gone:
+                pre.update(status="active", prover="", again={**(pre.get("again") or {}), **{cid: now for cid in gone}})
+                if live == "done":
+                    stages["build"]["live"] = ""
+            if live == "skipped" and set(gone) & set(older):  # no loop looks at it: the precheck and the page excused this failure
+                for name in ("precheck", "handoff"):
+                    (stages.get(name) or {}).pop("passed_head", None)
+
+        live_store(a, moved)
+    elif left:
+        live_store(a, lambda s: s["preflight"].pop("left_stack", None))
+    m = state.load(a.slug, a.id)
+    if stage(m, "preflight", "status") != "active":
         return ""
-    doc, cases = live_cases.read_json(live_file(a, "base-run.json")), last_frozen(a, m)
-    rows = doc.get("cases") or {}
-    gone = [c["id"] for c in cases if c["id"] in rows and (not os.path.exists(live_file(a, LIVE_RUN)) or c["id"] in older_defects(a, cases))]
-    if gone:  # the file first: after a stop here the same command does the rest
-        state.write_json(live_file(a, "base-run.json"), {**doc, "commit": now, "cases": {k: r for k, r in rows.items() if k not in gone}})
-
-    def moved(stages):
-        stages["preflight"]["commit"] = now
-        if gone:
-            stages["preflight"].update(status="active", prover="")
-            if (stages.get("build") or {}).get("live") == "done":
-                stages["build"]["live"] = ""
-
-    live_store(a, moved)
-    return f"; base run again: {', '.join(gone)}" if gone else ""
+    have = base_rows(a)
+    waits = [cid for cid in stage(m, "preflight", "again") or {} if cid not in have and cid in {c["id"] for c in cases}]
+    return f"; base run again: {', '.join(waits)}" if waits else ""  # until it is over, so a stop before this line was read loses nothing
 
 
 def cmd_base_needed(a, m):
@@ -1441,6 +1488,7 @@ def cmd_base_verdict(a, m):
     if cases is None:
         print(CHANGED_CASES)
         return 5
+    newest_worker(m, a.dispatch)
     commit, rows, late = stage(m, "preflight", "commit"), base_rows(a), bool(stage(m, "preflight", "timed_out")) or a.timeout
     if a.timeout:
         live_store(a, lambda s: s.setdefault("preflight", {}).update(timed_out=True))
@@ -1538,6 +1586,7 @@ def cmd_live_round(a, m):
     if cases is None:
         print(CHANGED_CASES)
         return 5
+    newest_worker(m, a.dispatch)
     wt, head = live_worktree(m)
     p = live_file(a, LIVE_RUN)
     run = live_cases.read_json(p)
@@ -1574,6 +1623,7 @@ def cmd_live_verdict(a, m):
     if cases is None:
         print(CHANGED_CASES)
         return 5
+    newest_worker(m, a.dispatch)
     run = live_cases.read_json(live_file(a, LIVE_RUN))
     word, ids = loop_now(a, m, cases, run)
     if word not in ("pass", "bench"):
@@ -1685,6 +1735,9 @@ def cmd_live_remove(a, m):
     """The owner takes a case out; no worker does it. Exit 0: removed and frozen again. Exit 5: it was the only case."""
     removed = stage(m, "preflight", "removed") or []
     if a.case in {r["id"] for r in removed}:
+        if m.get("cases_hash"):  # after a stop the file can still have the case
+            last_frozen(a, m)
+            shutil.copyfile(live_file(a, live_cases.FROZEN), live_file(a, live_cases.CASES))
         print(f"removed: {a.case}")
         return 0 if m.get("cases_hash") else 5
     cases = frozen_cases(a, m)
@@ -1707,13 +1760,16 @@ def cmd_live_remove(a, m):
         block, left = gates.parse_cases(text)[:2]
         if block is None or [gates.case_key(c) for c in left] != [gates.case_key(c) for c in cases if c is not case]:
             raise Refused(f"{a.case} cannot be cut out of the file")
-        for path in (p, live_file(a, live_cases.FROZEN)):
-            state.write_text(path, text)
+        state.write_text(live_file(a, live_cases.NEXT), text)
         fresh["cases_hash"] = gates.cases_hash(block)
         check = fresh["stages"].get("precheck") or {}
-        if check.get("cases_hash") == m["cases_hash"]:  # the rest of the list is as the precheck saw it
-            check["cases_hash"] = fresh["cases_hash"]
+        for key in ("cases_hash", "started_cases"):
+            if check.get(key) == m["cases_hash"]:  # the rest of the list is as the precheck saw it
+                check[key] = fresh["cases_hash"]
     state.save(a.slug, a.id, fresh)
+    if len(cases) > 1:
+        last_frozen(a, fresh)
+        shutil.copyfile(live_file(a, live_cases.FROZEN), p)
     print(f"removed: {a.case}" + ("; no case is left" if len(cases) == 1 else ""))
     return 5 if len(cases) == 1 else 0
 
@@ -1820,6 +1876,8 @@ def add_live_commands(sub, cmds):
     cmds["live-watch"][1].add_argument("--dispatch", required=True)
     cmds["live-watch"][1].add_argument("--interval", type=float, default=30)
     cmds["live-round"][1].add_argument("--from", dest="src", required=True)
+    for name in ("base-verdict", "live-round", "live-verdict"):
+        cmds[name][1].add_argument("--dispatch", default="")
     cmds["live-wrong"][1].add_argument("--case", required=True)
     cmds["live-wrong"][1].add_argument("--why", required=True)
     cmds["live-wrong"][1].add_argument("--dispatch", required=True)
@@ -1894,6 +1952,8 @@ def main():
     cmds["diff-check"][1].add_argument("--check-only", action="store_true")
     cmds["doc-check"][1].add_argument("path")
     cmds["precheck-verdict"][1].add_argument("--from", dest="src", required=True)
+    cmds["precheck-verdict"][1].add_argument("--dispatch", default="")
+    cmds["precheck-verdict"][1].add_argument("--head", default="")
     for name in ("gate-pass", "gate-needed"):
         cmds[name][1].add_argument("--gate", choices=list(flow_rules.GATE_STAGES), required=True)
     cmds["ticket-pack"][1].add_argument("--refresh", action="store_true")

@@ -323,7 +323,7 @@ class CommandTest(unittest.TestCase):
         self.git("merge", "-q", "--no-edit", "main")
         self.assertEqual((self.base_worktree()["path"], self.git("rev-parse", "HEAD", at=p)), (p, self.start))
         self.write(os.path.join(p, "left.txt"), "x")
-        self.assertEqual(self.ops("base-worktree", "--remove"), (5, f"kept: {p}"))  # never forced
+        self.assertEqual(self.ops("base-worktree", "--remove"), (5, f"kept: {p} (not clean)"))  # never forced
         os.remove(os.path.join(p, "left.txt"))
         self.assertEqual(self.ops("base-worktree", "--remove"), (0, f"removed: {p}"))
         self.assertFalse(os.path.exists(p))
@@ -357,7 +357,7 @@ class CommandTest(unittest.TestCase):
         out = self.base_worktree()
         self.assertEqual((out["path"], self.git("rev-parse", "HEAD", at=out["path"])), (first + "-2", self.start))
         self.assertIn(f"kept, not clean: {first}", out["warnings"])
-        self.assertEqual(self.ops("base-worktree", "--remove"), (5, f"kept: {first}\nremoved: {first}-2"))
+        self.assertEqual(self.ops("base-worktree", "--remove"), (5, f"kept: {first} (not clean)\nremoved: {first}-2"))
 
     def test_a_changed_case_runs_the_precheck_and_the_owner_page_again(self):
         self.freeze(case_text(1), case_text(2))

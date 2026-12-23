@@ -91,9 +91,18 @@ class JoinedCase(StackCase):
                 r = self.store(gate, {"precheck": "go", "greptile": greptile}.get(gate, "APPROVED"))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    def precheck(self, **results):
-        return self.run_script("mission_ops.py", "precheck-verdict", "app", "c", "--from",
+    def precheck(self, *who, **results):
+        m = self.load("c")
+        who = who or (("--head", m["wave"]["head"]) if m["flow"]["wave"] else ())
+        return self.run_script("mission_ops.py", "precheck-verdict", "app", "c", *who, "--from",
                                self.result("precheck.json", **(results or dict(VC_01="pass", VC_02="pass", VC_03="pass"))))
+
+    def code(self, *args, mid="c"):
+        return self.run_script("mission_ops.py", args[0], "app", mid, *args[1:]).returncode
+
+    def lane(self, dispatch, at, role="precheck", name="gate", phase="start"):
+        row = {"at": at, "text": "", "lane": {"phase": phase, "role": role, "name": name, "dispatch": dispatch, "outcome": None}}
+        self.change("c", events=[*self.load("c")["events"], row])
 
     def page(self):
         self.ops("gate-needed", "c", "--gate", "owner_page")
@@ -214,7 +223,9 @@ class ParentFixTest(JoinedCase):
         self.assertEqual(self.ops("base-needed", "c"), "run: VC-01, VC-02, VC-03")
         out = json.loads(self.ops("base-worktree", "c"))
         self.assertEqual(git(out["path"], "rev-parse", "HEAD"), self.ref("stack/c"))
-        self.assertNotIn("base run again", self.ops("stack-sync", "c"))  # one time
+        self.assertIn("base run again", self.ops("stack-sync", "c"))  # it says so until the base run is over
+        self.base_run(VC_01="fail", VC_02="fail", VC_03="fail")
+        self.assertNotIn("base run again", self.ops("stack-sync", "c"))
 
     def test_after_the_loop_only_an_older_defect_is_looked_at_again(self):
         self.freeze(cases_text(3).replace("base: fails", "base: passes", 1))
@@ -385,6 +396,288 @@ class EndOfDraftTest(JoinedCase):
         r = self.run_script("mission_ops.py", name, "app", *args)
         self.assertEqual((r.returncode, "pr ready 9 --repo o/r" in self.gh()), (3, False))
         return r.stderr
+
+
+class StartIsNoPassTest(JoinedCase):
+    """What a gate stores when it starts is no proof: started and not passed = it runs again."""
+
+    def ready(self):
+        self.child_of()
+        self.whole_way()
+        git(self.wt("c"), "push", "-q", "origin", "feature/c")
+        self.assertEqual(self.ops("pr-ready", "c"), "ready")
+        self.stages("c", preflight={"writer": "wrong", "named": "VC-02"})
+        text = self.read(self.files("c", "cases.md"))
+        at = text.index("expected: ", text.index("### VC-02")) + len("expected: ")
+        self.write(self.files("c", "cases.md"), text[:at] + "now " + text[at:])
+        self.ops("freeze-cases", "c")
+        self.stages("c", preflight={"writer": "done", "named": ""}, build={"live": ""})
+        self.ops("live-start", "c")
+        self.stages("c", build={"live": "active"})
+        self.ops("live-round", "c", "--from", self.result("live-part.json", VC_02="pass"))
+        self.ops("live-verdict", "c")
+        self.stages("c", build={"live": "done"})
+
+    def test_a_precheck_that_failed_on_the_new_list_runs_again(self):
+        self.ready()
+        self.assertEqual(self.wave()["open"], ["precheck"])
+        self.assertEqual(self.precheck(VC_01="pass", VC_02="fail", VC_03="pass").returncode, 5)
+        self.store("precheck", "stop", "--line", "VC-02 failed")
+        self.ops("wave-fix", "c")
+        self.commit(self.wt("c"), "test/c_test.dart", "t\n", "test: c")
+        self.assertIn("precheck", self.wave()["open"])
+        self.assertIn("VC-02", self.read(self.files("c", "changed-since-precheck.md")))
+        self.precheck()
+        self.wave_passes()
+        self.assertEqual(self.code("gate-needed", "--gate", "precheck"), 4)
+
+    def test_a_second_start_with_nothing_between_says_the_same(self):
+        self.ready()
+        for gate in ("precheck", "owner_page"):
+            first = self.ops("gate-needed", "c", "--gate", gate)
+            self.assertEqual(self.ops("gate-needed", "c", "--gate", gate), first)
+        self.assertEqual(self.wave()["open"], ["precheck"])
+        self.ops("gate-pass", "c", "--gate", "owner_page")
+        self.assertEqual(self.code("gate-needed", "--gate", "owner_page"), 4)
+
+    def test_a_start_whose_reason_is_gone_still_runs(self):
+        self.child_of(live=False)
+        head = git(self.wt("c"), "rev-parse", "HEAD")
+        for flow, want in ((True, 0), (False, 4)):  # with all switches off the answer is the one of before
+            self.change("c", flow={"live_cases": False, "wave": flow, "stack": False})
+            self.stages("c", review={"passed_head": head, "started_head": head})
+            self.assertEqual(self.code("gate-needed", "--gate", "review"), want)
+
+
+class LateResultTest(JoinedCase):
+    """The result of a worker that was replaced writes nothing, also no file."""
+
+    def snapshot(self):
+        return {n: self.read(self.files("c", n)) for n in sorted(os.listdir(self.files("c"))) if n != "precheck.json"}, self.load("c")
+
+    def test_a_late_precheck(self):
+        self.child_of()
+        self.base_run(VC_01="fail", VC_02="fail", VC_03="fail")
+        self.live_loop()
+        self.stages("c", pr={"number": 9})
+        self.wave()
+        self.lane("ctx_old", "2026-01-01T00:00:00+00:00")
+        self.lane("ctx_new", "2099-01-01T00:00:00+00:00")
+        self.assertEqual(self.precheck("--dispatch", "ctx_new", VC_01="pass", VC_02="pass", VC_03="blocked").returncode, 0)
+        before = self.snapshot()
+        for who in (("--dispatch", "ctx_old"), ("--head", "another")):
+            self.assertEqual(self.precheck(*who).returncode, 10)
+        self.assertEqual(self.run_script("mission_ops.py", "precheck-verdict", "app", "c", "--from", self.files("c", "precheck.json")).returncode, 3)
+        self.assertEqual(self.snapshot(), before)
+        self.store("precheck", "go")
+        self.assertEqual(self.precheck("--dispatch", "ctx_new").returncode, 10)  # it has its verdict
+        self.assertEqual(self.snapshot()[0], before[0])
+
+    def test_a_late_base_run_and_a_late_live_loop(self):
+        self.child_of(wave=False)
+        self.ops("base-needed", "c")
+        self.ops("base-worktree", "c")
+        self.lane("p1", "2026-01-01T00:00:00+00:00", "prover", "base run")
+        self.lane("p2", "2026-01-01T01:00:00+00:00", "prover", "base run")
+        part = self.result("base-part.json", VC_01="fail", VC_02="fail", VC_03="fail")
+        before = self.snapshot()
+        self.assertEqual(self.code("base-verdict", "--from", part, "--dispatch", "p1"), 3)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.code("base-verdict", "--from", part, "--dispatch", "p2"), 0)
+        self.stages("c", preflight={"status": "done", "prover": "done"})
+        self.ops("live-start", "c")
+        self.stages("c", build={"live": "active"})
+        self.lane("l1", "2026-01-01T02:00:00+00:00", "live", "loop")
+        self.lane("l2", "2026-01-01T03:00:00+00:00", "live", "loop")
+        part = self.result("live-part.json", VC_01="pass", VC_02="pass", VC_03="pass")
+        before = self.snapshot()
+        self.assertEqual(self.code("live-round", "--from", part, "--dispatch", "l1"), 3)
+        self.assertEqual(self.code("live-verdict", "--dispatch", "l1"), 3)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.code("live-round", "--from", part, "--dispatch", "l2"), 0)
+        self.assertEqual(self.code("live-verdict", "--dispatch", "l2"), 0)
+
+
+class OlderDefectTest(JoinedCase):
+    """VC-01 must pass before the change, but it fails there: a defect of the awaited mission a."""
+
+    def setUp(self):
+        super().setUp()
+        self.proved("a")
+        self.child_of("a")
+        self.stages("c", pr={"number": 9, "draft": True})
+        self.freeze(cases_text(3).replace("base: fails", "base: passes", 1))
+        self.stages("c", preflight={"rewrite": "done"})
+        self.base_run(VC_01="fail", VC_02="fail", VC_03="fail")
+
+    def test_the_fix_comes_in_together_with_the_merge(self):
+        self.live_loop(VC_01="fail", VC_02="pass", VC_03="pass")
+        self.parent_fix()
+        self.merge("a")
+        said = self.ops("stack-sync", "c")
+        self.assertIn("all awaited missions are merged", said)
+        self.assertIn("base run again: VC-01", said)
+        self.assertIn("base run again: VC-01", self.ops("stack-sync", "c"))  # a stop before the line was read
+        self.assertEqual(self.load("c")["stages"]["build"]["live"], "")
+        self.assertEqual(self.base_run(VC_01="pass"), "ok")
+        out = json.loads(self.ops("base-worktree", "c"))
+        self.assertEqual(git(out["path"], "rev-parse", "HEAD"), git(self.repo, "rev-parse", "origin/main"))
+        self.assertEqual(self.ops("live-start", "c").split(":")[0], "run changed")
+        # a later merge of the base is no reason
+        up = os.path.join(self.t, "server")
+        self.commit(up, "lib/other.dart", "x\n")
+        git(up, "push", "-q", "origin", "main")
+        git(self.wt("c"), "fetch", "-q", "origin")
+        git(self.wt("c"), "merge", "-q", "--no-edit", "origin/main")
+        self.assertEqual(self.ops("stack-sync", "c"), "no stack")
+
+    def test_a_dropped_loop_runs_the_precheck_and_the_page_again(self):
+        self.ops("live-drop", "c", "--why", "x", code=5)
+        self.wave()
+        self.assertEqual(self.precheck(VC_01="fail", VC_02="pass", VC_03="pass").returncode, 0)
+        self.wave_passes()
+        self.page()
+        self.parent_fix()
+        self.assertIn("base run again", self.ops("stack-sync", "c"))
+        self.base_run(VC_01="pass", VC_02="fail", VC_03="fail")
+        self.assertIn("precheck", self.wave()["open"])
+        self.assertEqual(self.precheck(VC_01="fail", VC_02="pass", VC_03="pass").returncode, 5)
+        self.assertEqual(self.code("gate-needed", "--gate", "owner_page"), 0)
+        self.child("d", "c")
+        self.ops("stack-start", "d", code=4)
+
+    def test_a_stop_after_the_state_is_repaired_by_the_same_command(self):
+        self.live_loop(VC_01="fail", VC_02="pass", VC_03="pass")
+        rows = self.read(self.files("c", "base-run.json"))
+        self.parent_fix()
+        self.ops("stack-sync", "c")
+        self.assertEqual(self.read(self.files("c", "base-run.json")), rows)  # one write, the state: there is no middle
+        self.assertIn("base run again: VC-01", self.ops("stack-sync", "c"))
+        self.assertEqual(self.ops("base-needed", "c"), "run: VC-01")
+
+
+class StopBetweenTwoWritesTest(JoinedCase):
+    def interrupted(self, *args):
+        """The command, killed at its state.save (before = the save did not happen) or right after it."""
+        code = ("import sys; sys.path.insert(0, sys.argv.pop(1)); when = sys.argv.pop(1)\nimport mission_ops, state\nreal = state.save\n"
+                "def save(*a):\n    if when == 'after': real(*a)\n    raise KeyboardInterrupt\nstate.save = save\nmission_ops.main()\n")
+        import subprocess
+        for when in ("before", "after"):
+            yield when, lambda: subprocess.run([sys.executable, "-c", code, HERE, when, *args], capture_output=True,
+                                               env={**os.environ, "PIPELINE_HOME": self.root})
+
+    def test_freeze_and_remove(self):
+        for command in (("freeze-cases", "app", "c"), ("live-remove", "app", "c", "--case", "VC-03")):
+            for when, run in self.interrupted(*command):
+                with self.subTest(command=command[0], when=when):
+                    self.tearDown()
+                    self.setUp()
+                    self.child_of(wave=False)
+                    if command[0] == "freeze-cases":
+                        self.stages("c", preflight={"writer": "wrong", "named": "VC-02"})
+                        p = self.files("c", "cases.md")
+                        self.write(p, self.read(p).replace("### VC-02", "### VC-02 changed", 1))
+                    self.assertNotEqual(run().returncode, 0)
+                    self.ops(command[0], *command[2:])
+                    self.assertEqual(self.ops("freeze-cases", "c", "--check"), "same")
+                    self.assertEqual(self.read(self.files("c", "cases.md")), self.read(self.files("c", "cases-frozen.md")))
+                    self.assertEqual("VC-02 changed" in self.read(self.files("c", "cases.md")), command[0] == "freeze-cases")
+                    self.assertEqual("### VC-03" in self.read(self.files("c", "cases.md")), command[0] == "freeze-cases")
+                    self.assertEqual(self.code("live-drop", "--why", "x"), 5)
+
+
+class OwnerTest(JoinedCase):
+    """Words of the owner, and branches and worktrees of the owner."""
+
+    def test_a_wish_in_an_open_wave_takes_the_proof_away(self):
+        self.proved("a")
+        self.child_of("a", live=False)
+        self.stages("c", pr={"number": 9, "draft": True})
+        self.wave()
+        self.wave_passes()
+        self.page()
+        self.parent_fix()
+        self.ops("stack-sync", "c")
+        self.assertEqual(self.wave()["open"], ["review"])
+        self.run_script("mission_ops.py", "wave-store", "app", "c", "--gate", "user_review", "--verdict", "fix", "--line", "x", "--user-text", "y")
+        self.store("review", "APPROVED")
+        self.change("c", stage="ready")
+        self.child("d", "c")
+        self.ops("stack-start", "d", code=4)
+        self.ops("wave-fix", "c")
+        self.ops("stack-start", "d", code=4)  # also before the build has started
+
+    def test_a_message_that_comes_during_a_command_is_kept(self):
+        self.child_of(live=False, stack=False)
+        self.stages("c", pr={"number": 9, "draft": True})
+        real_git, real_gh = [os.path.join(self.t, "bin", n) for n in ("git", "gh")]
+        import shutil
+        say = (f'if [ -e "{self.t}/say" ]; then rm "{self.t}/say"; "{sys.executable}" -I "{HERE}/state.py" mission-reply app c --role user --text "$SAY" >/dev/null; fi\n')
+        self.write(real_git, f'#!/bin/sh\ncase "$*" in *"$SAY_AT"*) {say} ;; esac\nexec "{shutil.which("git")}" "$@"\n')
+        self.write(real_gh, self.read(real_gh).replace("#!/bin/sh\n", f"#!/bin/sh\n{say}", 1))
+        for p in (real_git, real_gh):
+            os.chmod(p, 0o755)
+
+        def during(word, at, *command, code=0):
+            self.write(os.path.join(self.t, "say"), "")
+            os.environ.update(SAY=word, SAY_AT=at)
+            try:
+                self.assertEqual(self.run_script("mission_ops.py", command[0], "app", "c", *command[1:]).returncode, code, word)
+            finally:
+                del os.environ["SAY"], os.environ["SAY_AT"]
+            self.assertFalse(os.path.exists(os.path.join(self.t, "say")), word)
+            self.assertIn(word, json.dumps(self.load("c")), word)
+
+        during("in-start", "rev-parse HEAD", "wave-start")
+        during("in-tree", "worktree add", "precheck-worktree")
+        self.change("c", stage="pr")
+        for gate, word in (("review", "APPROVED"), ("greptile", "GREPTILE_OK:"), ("precheck", "stop")):
+            self.store(gate, word)
+        during("in-accept", "rev-parse HEAD", "wave-accept")
+        git(self.wt("c"), "push", "-q", "origin", "feature/c")
+        during("in-ready", "no such call", "pr-ready")
+        self.assertEqual((self.load("c")["stages"]["pr"]["draft"], self.load("c")["wave"]["end"]), (False, "pass"))
+
+    def test_a_branch_with_the_name_of_the_stack(self):
+        self.proved("a")
+        self.child("c", "a")
+        git(self.repo, "branch", "stack/c", "main")
+        before = self.ref("stack/c")
+        self.assertIn("stack/c", self.run_script("mission_ops.py", "stack-start", "app", "c").stderr)
+        self.assertEqual((self.ref("stack/c"), "stack" in self.load("c")), (before, False))
+        git(self.repo, "branch", "-D", "stack/c")
+        self.assertEqual(self.ops("stack-start", "c"), "stack/c")
+        git(self.repo, "branch", "-D", "stack/c")  # a stop between the state and the branch
+        self.assertEqual(self.ops("stack-start", "c"), "stack/c")
+        self.assertTrue(self.ref("stack/c"))
+
+    def test_worktrees_with_work_that_only_they_hold(self):
+        self.child_of(stack=False)
+        self.stages("c", pr={"number": 9})
+        mine = os.path.join(self.t, "wt", "c-base")
+        git(self.repo, "worktree", "add", "-q", "-b", "my-work", mine, "main")
+        out = json.loads(self.ops("base-worktree", "c"))
+        self.assertEqual(out["path"], mine + "-2")
+        self.assertIn(mine, " ".join(out["warnings"]))
+        self.assertEqual(git(mine, "branch", "--show-current"), "my-work")
+        self.assertEqual(self.ops("base-worktree", "c", "--remove", code=5).splitlines()[1], f"removed: {mine}-2")
+        self.assertTrue(os.path.isdir(mine))
+        self.stages("c", build={"live": "skipped"})
+        self.wave()
+        tree = json.loads(self.ops("precheck-worktree", "c"))["path"]
+        self.commit(tree, "lib/work.dart", "work\n", "work of a worker")
+        self.store("precheck", "failed")
+        self.assertIn(f"kept: {tree}", self.ops("precheck-worktree-remove", "c", code=5))
+        self.assertTrue(os.path.exists(os.path.join(tree, "lib/work.dart")))
+        self.ops("wave-again", "c", "--gate", "precheck", code=4)
+        self.assertNotEqual(json.loads(self.ops("precheck-worktree", "c"))["path"], tree)
+
+    def test_a_merge_with_no_commit_is_refused(self):
+        self.proved("a")
+        self.child_of("a", live=False, wave=False)
+        self.change("a", stage="merged", merged=True)
+        self.assertIn("merge_sha", self.run_script("mission_ops.py", "stack-sync", "app", "c").stderr)
+        self.assertTrue(os.path.exists(os.path.join(self.wt("c"), "lib/a.dart")))
 
 
 if __name__ == "__main__":

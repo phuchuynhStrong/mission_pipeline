@@ -240,6 +240,7 @@ def set_pass(m, gate, head, ops):
     st, started, passed = ops.gate_fields(m, gate)
     st.pop(started, None)
     st[passed] = head
+    ops.pass_list(st)
 
 
 def said(wave, gates):
@@ -383,6 +384,16 @@ def put_back(wave):
     return False
 
 
+def not_wanted(m, wave, gate, dispatch, head, ops):
+    """Why the result of this worker (or for this commit) has no place in the wave, "" when it has one."""
+    if bool(dispatch) == bool(head):
+        raise ops.Refused("give --dispatch <id> of the worker, or --head <sha> for a result without a worker")
+    since = (wave["gates"].get(gate) or wave).get("at")
+    return "this wave is over" if wave.get("end") else \
+        "it is for another commit, or its worker was replaced" if (head and head != wave["head"]) or (dispatch and not belongs(m, since, dispatch)) else \
+        f"{gate} has a verdict or does not run in this wave" if gate not in wave["open"] else ""
+
+
 def cmd_store(a, _, ops):
     try:
         verdict = verdict_of(a.gate, a.verdict)
@@ -399,12 +410,7 @@ def cmd_store(a, _, ops):
             close_gate(wave, a.gate, verdict, a.report, a.line, "\n".join(x for x in (before, a.user_text) if x))
             state.save(a.slug, a.id, m)
             return show(a, m, ops)
-        if bool(a.dispatch) == bool(a.head):
-            raise ops.Refused("give --dispatch <id> of the worker, or --head <sha> for a result without a worker")
-        since = (wave["gates"].get(a.gate) or wave).get("at")
-        why = "this wave is over" if wave.get("end") else \
-            "it is for another commit, or its worker was replaced" if (a.head and a.head != wave["head"]) or (a.dispatch and not belongs(m, since, a.dispatch)) else \
-            f"{a.gate} has a verdict or does not run in this wave" if a.gate not in wave["open"] else ""
+        why = not_wanted(m, wave, a.gate, a.dispatch, a.head, ops)
         if why:
             print(f"not stored: {a.gate}: {why}")
             return EXIT["not stored"]
@@ -460,10 +466,11 @@ def accepted_line(wave, gate):
 def cmd_accept(a, _, ops):
     """The owner accepts what the card shows. A review without its own yes goes to the build with his words, as today."""
     with locked(a, ops) as m:
-        wave = wave_of(m, ops)
-        word, gates = outcome(wave, head_of(m, ops))
+        word, gates = outcome(wave_of(m, ops), head_of(m, ops))
         if word != "card":
             return show(a, m, ops)
+        m = state.load(a.slug, a.id)  # git ran: another command, not of the wave, can have saved
+        wave = m["wave"]
         if wave["results"].get("review", {}).get("verdict") == "failed":
             raise ops.Refused("the review has no verdict: run it again (wave-again --gate review)")
         for g in gates:
@@ -493,6 +500,8 @@ def cmd_again(a, _, ops):
             st, started, passed = ops.gate_fields(m, g)
             st.pop(passed, None)
             st[started] = wave["head"]
+            if g in flow_rules.CASE_GATES and ops.frozen_hash(m):
+                st["started_cases"] = ops.frozen_hash(m)
             wave["gates"].pop(g, None)
         wave["gates"][a.gate] = {"at": state.now()}
         wave["open"] = [g for g in ORDER if g in wave["open"] + gates]
@@ -685,13 +694,14 @@ def cmd_tree(a, _, ops):
             try:
                 _, warnings = check_worktree.make(m["repo"], wt, path, wave["head"])
                 break
-            except check_worktree.NotClean:
-                kept.append(f"kept, not clean: {path}")
+            except check_worktree.NotClean as e:
+                kept.append(f"kept, {e}: {path}")
         else:
             raise ops.Refused("; ".join(kept))
         with contextlib.suppress(FileNotFoundError):
             os.remove(fixes)  # of an earlier precheck
-        trees[str(a.part)] = {"path": path, "fixes": fixes}
+        m = state.load(a.slug, a.id)  # git ran for a while
+        m["wave"]["gates"]["precheck"].setdefault("trees", {})[str(a.part)] = {"path": path, "fixes": fixes}
         warnings += check_worktree.tell_empty_list(m["stages"])
         state.save(a.slug, a.id, m)
         print(json.dumps({"path": path, "fixes_path": fixes, "warnings": kept + warnings}))
@@ -710,9 +720,9 @@ def cmd_tree_remove(a, _, ops):
             path = line[len("worktree "):] if line.startswith("worktree ") else ""
             if not start or not re.fullmatch(re.escape(os.path.realpath(start)) + r"\d+", os.path.realpath(path) if path else ""):
                 continue
-            gone = check_worktree.remove(m["repo"], path)
-            print(f"{'removed' if gone else 'kept'}: {path}")
-            code = code if gone else 5
+            kept = check_worktree.remove(m["repo"], path)
+            print(f"kept: {path} ({kept})" if kept else f"removed: {path}")
+            code = 5 if kept else code
         return code
 
 
@@ -843,12 +853,14 @@ def cmd_pr_ready(a, _, ops):
             raise ops.Refused(str(e))
         if pr.get("draft"):
             gh(ops, "pr", "ready", n, "--repo", m.get("owner_repo") or "")
-            pr["draft"] = False
+        m = state.load(a.slug, a.id)  # GitHub took a while
+        pr = m["stages"]["pr"]
+        pr["draft"] = False
         # true until Greptile has had its turn on the ready PR, so a restart says the same
         ask_again = bool(pr.get("greptile_draft"))
         if ask_again:
             pr.pop("passed_head", None)
-        wave["end"] = "pass"
+        m["wave"]["end"] = "pass"
         state.save(a.slug, a.id, m)
         print("greptile: the PR is ready; Greptile wrote nothing on the draft: run wave-start" if ask_again else "ready")
 

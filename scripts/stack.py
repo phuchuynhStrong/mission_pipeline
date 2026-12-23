@@ -138,7 +138,9 @@ def fetch_base(m, merged):
     git(repo, "fetch", "-q", "origin", base)
     tip = sha_of(repo, f"refs/remotes/origin/{base}")
     for w, k in merged.items():
-        if k.get("merge_sha") and not holds(repo, tip, k["merge_sha"]):
+        if not k.get("merge_sha"):
+            raise Stop(REFUSED, f"{w} is merged, but its state has no merge_sha: nobody can say if origin/{base} has its work")
+        if not holds(repo, tip, k["merge_sha"]):
             raise Stop(REFUSED, f"{w} is merged, but its merge commit is not in origin/{base}")
     return tip
 
@@ -296,13 +298,15 @@ def start(slug, mid, m):
     repo, ref = m["repo"], f"stack/{mid}"
     if st and set(st.get("on") or {}) <= set(waits) and not closed_waits(slug, m) and sha_of(repo, f"refs/heads/{ref}"):
         return 0, ref  # run again after a restart: the worktree can exist already, so the branch must not move
+    if not st and sha_of(repo, f"refs/heads/{ref}"):
+        raise Stop(REFUSED, f"the branch {ref} is there, but not from this mission: it stays. Give it another name first")
     if st:  # a wait was dropped, or an awaited mission started again: the old stack holds the old work
         drop(slug, mid, m)
     tip, heads = compose(slug, m, waits)
     if not heads:
         return 0, f"origin/{m['base_branch']}"
-    git(repo, "branch", "-f", "--no-track", ref, tip)
     store(slug, mid, lambda x: x.update(stack=entry(ref, heads, tip)), f"built on {', '.join(heads)}, not merged yet")
+    git(repo, "branch", "-f", "--no-track", ref, tip)  # after the state: a branch that the state does not know belongs to somebody else
     return 0, ref
 
 
@@ -357,7 +361,13 @@ def leave(slug, mid, wt, ref, head):
     """The state goes last: after a crash before it, the same command does the rest."""
     quality_gates.write_stack_mark(wt, "", quality_gates.stack_mark(wt)[1] + [head])
     git(wt, "branch", "-D", ref)
-    store(slug, mid, lambda x: x.pop("stack", None), f"{ref} is gone")
+
+    def change(x):
+        x.pop("stack", None)
+        if ((x.get("stages") or {}).get("preflight") or {}).get("commit"):  # the base run looks one last time what the stack brought in
+            x["stages"]["preflight"]["left_stack"] = True
+
+    store(slug, mid, change, f"{ref} is gone")
 
 
 def gh(*args):
@@ -449,7 +459,7 @@ def forget_passes(x):
     """First: no child of this mission may start on a pass of the old branch."""
     stages = x.setdefault("stages", {})
     for stage, prefix in flow_rules.GATE_STAGES.values():
-        for key in (prefix + "started_head", prefix + "passed_head"):
+        for key in (prefix + "started_head", prefix + "passed_head", "started_cases", "cases_hash"):
             stages.setdefault(stage, {}).pop(key, None)
 
 
