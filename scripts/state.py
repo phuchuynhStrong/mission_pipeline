@@ -2614,7 +2614,7 @@ def cmd_epic(a):
     elif act == "stacked":
         for c in load_epic(a.slug, a.eid)["children"]:
             m = kid_of(a.slug, c)
-            if m and (m.get("stack") or m.get("dropped")) and not is_merged(m) and m.get("stage") not in TERMINAL:
+            if m and m.get("stack") and m.get("stage") not in TERMINAL:
                 print(c)
     elif act == "blocked":
         epic = load_epic(a.slug, a.eid)

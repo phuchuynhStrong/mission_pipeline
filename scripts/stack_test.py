@@ -20,7 +20,9 @@ FAKE_GH = """#!/bin/sh
 echo "$*" >> "$GH_LOG"
 case "$1 $2" in
   "pr create") echo https://github.com/o/r/pull/9;;
-  "pr view") echo '{"baseRefName": "'$(sed -n 's/.*pr edit.*--base \\([^ ]*\\).*/\\1/p' "$GH_LOG" | tail -1)'"}';;
+  "pr close") echo '{"state": "CLOSED"}' > "$GH_LOG.state";;
+  "pr view") case "$*" in *"--json state"*) cat "$GH_LOG.state" 2>/dev/null || echo '{"state": "OPEN"}'; exit;; esac
+    echo '{"baseRefName": "'$(sed -n 's/.*pr edit.*--base \\([^ ]*\\).*/\\1/p' "$GH_LOG" | tail -1)'"}';;
 esac
 """
 
@@ -129,14 +131,15 @@ class StackCase(unittest.TestCase):
             subprocess.run(["git", "clone", "-q", self.origin, up], check=True)
             for k, v in (("user.email", "o@o"), ("user.name", "o"), ("commit.gpgsign", "false")):
                 git(up, "config", k, v)
-        git(self.wt(mid), "push", "-q", "-f", "origin", f"feature/{mid}")
+        branch = self.load(mid)["stages"]["worktree"]["branch"]
+        git(self.wt(mid), "push", "-q", "-f", "origin", branch)
         git(up, "fetch", "-q", "origin")
         git(up, "reset", "-q", "--hard", "origin/main")
         if squash:
-            git(up, "merge", "-q", "--squash", f"origin/feature/{mid}")
+            git(up, "merge", "-q", "--squash", f"origin/{branch}")
             git(up, "commit", "-q", "-m", f"squash {mid}")
         else:
-            git(up, "merge", "-q", "--no-ff", "-m", f"merge {mid}", f"origin/feature/{mid}")
+            git(up, "merge", "-q", "--no-ff", "-m", f"merge {mid}", f"origin/{branch}")
         git(up, "push", "-q", "origin", "main")
         self.change(mid, stage="merged", merged=True, merge_sha=git(up, "rev-parse", "HEAD"))
 
@@ -373,6 +376,7 @@ class SyncTest(StackCase):
         self.proved("a")
         self.built("c", "a")
         self.prove("c")
+        first = self.load("c")["stack"]
         self.commit(self.wt("a"), "lib/a.dart", "a 1 fixed\na 2\na 3\n", "fix: a")
         self.change("a", stage="build")
         head = git(self.wt("c"), "rev-parse", "HEAD")
@@ -384,9 +388,7 @@ class SyncTest(StackCase):
         self.assertEqual(self.own("c"), ["lib/c.dart"])
         self.assertEqual(self.load("c")["stack"]["on"], {"a": new})
         self.assertEqual(self.needed("c"), ["review"])
-        m = self.load("c")  # a stop after the branch moved and before the state was written
-        m["stack"].update(on={"a": "old"}, head="old")
-        self.change("c", stack=m["stack"])
+        self.change("c", stack=first)  # a stop after the branch moved and before the state was written
         self.ops("stack-sync", "c")
         self.assertEqual((self.load("c")["stack"]["on"], self.load("c")["stack"]["head"]), ({"a": new}, new))
 
@@ -600,6 +602,22 @@ class PullRequestTest(StackCase):
         self.ops("stack-pr", "c", "--ready", code=3)
         self.assertNotIn("pr ready", self.gh())
 
+    def test_ready_of_a_fast_mission(self):
+        m = self.load("c")
+        m.pop("stack")
+        self.write(self.path("c"), json.dumps({**m, "risk_tier": "fast"}))
+        self.prove("c")
+        self.number()
+        git(self.wt("c"), "push", "-q", "origin", "feature/c")
+        m = self.load("c")
+        m["stages"]["pr"]["passed_head"] = git(self.wt("c"), "rev-parse", "HEAD")
+        m["stages"]["handoff"] = {"status": "pending"}
+        self.change("c", stages=m["stages"])
+        self.ops("stack-pr", "c", "--ready", code=3)
+        m["stages"]["handoff"]["status"] = "skipped"  # step 8b.2 writes this first (stack.md, End of the draft)
+        self.change("c", stages=m["stages"])
+        self.ops("stack-pr", "c", "--ready")
+
     def test_ready_needs_every_gate_and_a_pushed_head(self):
         self.commit(self.wt("c"), "lib/c.dart", "c\n")
         self.prove("c")
@@ -651,133 +669,186 @@ class RestartTest(StackCase):
         m["stages"]["build"] = {"status": "done", "done": 3}
         self.change("c", stages=m["stages"])
 
-    def test_start_again_keeps_the_spec_and_the_plan_and_the_other_mission(self):
-        self.change("a", stage="aborted")
-        head = git(self.wt("c"), "rev-parse", "HEAD")
-        self.assertEqual(self.ops("stack-restart", "c"), "stack/c")
-        self.assertEqual(self.own("c"), ["docs/plan.md", "docs/spec.md"])
-        have = lambda x: os.path.exists(os.path.join(self.wt("c"), x))
-        self.assertEqual((have("lib/a.dart"), have("lib/b.dart"), have("lib/c.dart")), (False, True, False))
-        self.assertEqual(git(self.wt("c"), "merge-base", head, "HEAD"), head)  # no history is rewritten: no force push
-        m = self.load("c")
-        self.assertEqual((m["waits_for"], list(m["stack"]["on"]), m["stages"]["build"]["done"]), (["b"], ["b"], 0))
-        self.assertEqual((m["stage"], m["stages"]["recheck"]["status"]), ("recheck", "pending"))  # not the hold: E5 comes next
-        self.assertEqual(len(self.needed("c")), 5)
+    def gh(self):
+        if not os.path.exists(self.gh_log):
+            return ""
+        with open(self.gh_log) as f:
+            return f.read()
+
+    def restarted(self):
+        """a is closed, c starts again from the base alone and is built and proved."""
+        self.change("a", pr_closed=True)
+        self.change("b", stage="aborted")
+        self.assertEqual(self.ops("stack-restart", "c"), "origin/main")
         self.commit(self.wt("c"), "lib/c.dart", "c again\n")
+        self.prove("c")
+
+    def on_main(self):
+        return git(self.origin, "ls-tree", "-r", "--name-only", "main").split()
+
+    def test_start_again_on_a_new_branch_with_the_other_mission(self):
+        git(self.wt("c"), "push", "-q", "origin", "feature/c")
+        self.change("a", stage="aborted")
+        old, a_head = git(self.wt("c"), "rev-parse", "HEAD"), git(self.wt("a"), "rev-parse", "HEAD")
+        self.assertEqual(self.ops("stack-restart", "c"), "stack/c")
+        m, wt = self.load("c"), self.wt("c")
+        self.assertEqual((git(wt, "branch", "--show-current"), m["stages"]["worktree"]["branch"]), ("feature/c-r2", "feature/c-r2"))
+        self.assertEqual((self.ref("feature/c"), git(self.origin, "rev-parse", "feature/c")), (old, old))  # the old branch stays
+        self.assertEqual(self.own("c"), ["docs/plan.md", "docs/spec.md"])
+        self.assertEqual(git(wt, "rev-list", "--count", "stack/c..HEAD"), "1")
+        for commit in (old, a_head):  # nothing of the closed mission is in the history
+            self.assertNotEqual(git(wt, "merge-base", "--is-ancestor", commit, "HEAD", check=False).returncode, 0)
+        have = lambda x: os.path.exists(os.path.join(wt, x))
+        self.assertEqual((have("lib/a.dart"), have("lib/b.dart"), have("lib/c.dart")), (False, True, False))
+        self.assertEqual((m["waits_for"], list(m["stack"]["on"])), (["b"], ["b"]))
+        self.assertEqual((m["stage"], m["stages"]["recheck"]["status"]), ("recheck", "pending"))  # E5 comes next
+        self.assertEqual(self.gh(), "")  # there was no pull request
+        self.commit(wt, "lib/c.dart", "c again\n")
         self.merge("b", squash=True)
         self.ops("stack-sync", "c")
         self.assertEqual(self.own("c"), ["docs/plan.md", "docs/spec.md", "lib/c.dart"])
+        self.assertEqual((self.ref("stack/c"), "stack" in self.load("c")), ("", False))
 
-    def test_start_again_from_the_base_alone(self):
+    def test_a_name_that_is_taken_is_not_used(self):
+        git(self.repo, "branch", "feature/c-r2", "main")
+        git(self.repo, "push", "-q", "origin", "main:refs/heads/feature/c-r3")
+        self.restarted()
+        self.assertEqual(self.load("c")["stages"]["worktree"]["branch"], "feature/c-r4")
+
+    def test_every_field_of_the_old_branch_is_reset(self):
+        m = self.load("c")
+        m["stages"]["build"].update(live="done", workers=["w"])
+        m["stages"]["review"].update(status="done", verdict="APPROVED", rounds=2)
+        m["stages"]["pr"].update(number=9, url="u", greptile="5/5", draft=True, greptile_draft=True, status="done")
+        m["stages"]["precheck"].update(status="done", method="autogate", walk="changed", gate="GREEN", path="p", post="url", retried=True)
+        m["stages"]["ui_review"].update(status="done", verdict="APPROVED", code_verdict="APPROVED")
+        m["stages"]["handoff"].update(status="done", decision="merge", risk="Low")
+        self.change("c", stages=m["stages"], wave={"head": "x", "open": [], "results": {}}, pr_closed=True)
         self.change("a", stage="aborted")
-        self.change("b", stage="ready", pr_closed=True)
-        self.assertEqual(self.ops("stack-restart", "c"), "origin/main")
-        self.assertEqual(self.own("c"), ["docs/plan.md", "docs/spec.md"])
-        self.assertEqual((self.ref("stack/c"), self.load("c")["waits_for"], "stack" in self.load("c")), ("", [], False))
+        self.ops("stack-restart", "c")
+        m = self.load("c")
+        st = m["stages"]
+        self.assertEqual(st["build"], {"status": "pending", "workers": ["w"], "done": 0})
+        self.assertEqual(st["review"], {"status": "pending", "verdict": "", "rounds": 2})  # the reports of the old rounds stay
+        self.assertEqual(st["pr"], {"status": "pending", "number": 0, "url": "", "greptile": "", "worker": ""})
+        self.assertEqual(st["precheck"], {"status": "pending", "method": "autogate"})
+        self.assertEqual((st["ui_review"], st["handoff"], st["recheck"]), ({"status": "pending"},) * 3)
+        self.assertEqual([k for k in ("wave", "pr_closed", "restart") if k in m], [])
 
-    def test_a_stop_in_the_middle_of_a_restart(self):
+    def test_the_old_pull_request_is_closed_with_one_plain_comment(self):
+        import mission_ops
+        m = self.load("c")
+        m["stages"]["pr"]["number"] = 9
+        self.change("c", stages=m["stages"])
+        self.change("a", stage="aborted")
+        self.ops("stack-restart", "c")
+        closes = [x for x in self.gh().splitlines() if x.startswith("pr close")]
+        self.assertEqual(len(closes), 1)
+        self.assertTrue(closes[0].startswith("pr close 9 --repo o/r --comment ") and "feature/c-r2" in closes[0], closes)
+        self.assertIsNone(mission_ops.BANNED.search(closes[0]))
+
+    def test_a_merged_pull_request_is_no_restart(self):
+        m = self.load("c")
+        m["stages"]["pr"]["number"] = 9
+        self.change("c", stages=m["stages"])
+        self.change("a", stage="aborted")
+        self.write(self.gh_log + ".state", '{"state": "MERGED"}')
+        self.ops("stack-restart", "c", code=3)
+        self.assertEqual(git(self.wt("c"), "branch", "--show-current"), "feature/c")
+
+    def test_a_stop_at_any_step_is_repaired_by_the_same_command(self):
+        import stack
+        m = self.load("c")
+        m["stages"]["pr"]["number"] = 9
+        self.change("c", stages=m["stages"])
         self.change("a", stage="aborted")
         before = self.load("c")
-        self.ops("stack-restart", "c")
-        after = self.load("c")
-        self.assertEqual([after["stages"][x]["status"] for x in ("build", "ui_review", "handoff")], ["pending"] * 3)
-        # the last write never came: waits_for and the stack are old, but what the gates saw is gone before the code is
-        for stage in ("review", "pr", "precheck", "ui_review", "handoff"):
-            self.assertFalse(after["stages"][stage].get("passed_head"))
-        import stack
-        old, stack.state.ROOT = stack.state.ROOT, self.root
-        real, stack.git = stack.git, None
-        def stop_at_merge(where, *args, **kw):
-            if args[0] == "merge":
-                raise KeyboardInterrupt
-            return real(where, *args, **kw)
-        stack.git = stop_at_merge
+        old_root, real, env = stack.state.ROOT, (stack.git, stack.gh, stack.store), dict(os.environ)
+        os.environ.update(GH_LOG=self.gh_log, PATH=os.path.join(self.t, "bin") + os.pathsep + os.environ["PATH"])
+        stack.state.ROOT = self.root
         try:
-            self.write(self.path("c"), json.dumps(before))
-            self.prove("c")
-            with self.assertRaises(KeyboardInterrupt):
-                stack.restart("app", "c", self.load("c"))
-            stack.git = real
-            self.assertEqual(stack.proved("app", self.load("c")), "")
+            for name, word in (("git", "switch"), ("gh", "close"), ("store", "last")):
+                calls = []
+                def stop(*args, _real=getattr(stack, name), **kw):
+                    calls.append(1)
+                    if word in args or (word == "last" and len(calls) == 2):
+                        raise KeyboardInterrupt
+                    return _real(*args, **kw)
+                setattr(stack, name, stop)
+                with self.assertRaises(KeyboardInterrupt, msg=word):
+                    stack.restart("app", "c", self.load("c"))
+                stack.git, stack.gh, stack.store = real
+                self.assertEqual(stack.proved("app", self.load("c")), "", word)
+                self.assertEqual(self.ops("stack-restart", "c"), "stack/c", word)
+                m = self.load("c")
+                self.assertEqual((m["stages"]["worktree"]["branch"], m["waits_for"], "restart" in m), ("feature/c-r2", ["b"], False), word)
+                self.assertEqual(self.own("c"), ["docs/plan.md", "docs/spec.md"], word)
+                self.assertEqual(sum(x.startswith("pr close") for x in self.gh().splitlines()), 1, word)
+                # back to the start for the next step
+                git(self.wt("c"), "switch", "-q", "feature/c")
+                git(self.repo, "branch", "-D", "feature/c-r2")
+                git(self.repo, "branch", "-f", "stack/c", before["stack"]["head"])
+                self.write(self.path("c"), json.dumps(before))
+                os.remove(self.gh_log)
+                os.remove(self.gh_log + ".state")
         finally:
-            stack.git, stack.state.ROOT = real, old
-        self.assertEqual(self.ops("stack-restart", "c"), "stack/c")
-        self.assertEqual(self.load("c")["waits_for"], ["b"])
+            stack.git, stack.gh, stack.store = real
+            stack.state.ROOT = old_root
+            os.environ.clear()
+            os.environ.update(env)
 
-    def reopened(self, squash=False):
-        """a was closed, c started again without it, and then a is merged after all."""
-        self.change("a", pr_closed=True)
-        self.ops("stack-restart", "c")
-        self.commit(self.wt("c"), "lib/c.dart", "c again\n")
-        self.prove("c")
-        self.change("a", pr_closed=False)
-        self.merge("a", squash=squash)
-
-    def bring_back(self, *paths):
-        git(self.wt("c"), "checkout", "origin/main", "--", *paths)
-        git(self.wt("c"), "commit", "-q", "-m", "fix: bring the files of the merged mission back")
-
-    def test_a_merged_mission_is_never_removed(self):
-        self.change("b", stage="aborted")
-        self.reopened()
-        for name in ("base-check", "stack-sync"):
-            line = self.ops(name, "c", code=5)
-            self.assertTrue("a is merged" in line and "lib/a.dart" in line, line)
-        git(self.wt("c"), "merge", "-q", "--no-edit", "origin/main")  # git sees no conflict, and the file is still gone
-        self.assertIn("lib/a.dart", self.own("c"))
-        self.ops("base-check", "c", code=5)
-        self.bring_back("lib/a.dart")
-        self.assertEqual(self.ops("base-check", "c"), "clean")
-        self.assertEqual(self.own("c"), ["docs/plan.md", "docs/spec.md", "lib/c.dart"])
-        self.assertNotIn("a", self.load("c").get("dropped") or {})
-        self.merge("c")
-        self.assertIn("lib/a.dart", git(self.origin, "ls-tree", "-r", "--name-only", "main"))
-
-    def test_a_squash_merge_of_the_dropped_mission_comes_in(self):
-        self.change("b", stage="aborted")
-        self.reopened(squash=True)
-        self.assertEqual(self.ops("base-check", "c"), "clean")
-        git(self.wt("c"), "merge", "-q", "--no-edit", "origin/main")
-        self.assertTrue(os.path.exists(os.path.join(self.wt("c"), "lib/a.dart")))
-        self.assertEqual(self.own("c"), ["docs/plan.md", "docs/spec.md", "lib/c.dart"])
-
-    def test_a_merged_mission_is_not_removed_when_the_stack_is_left(self):
+    def test_a_closed_mission_that_is_merged_before_the_child(self):
         for squash in (False, True):
             with self.subTest(squash=squash):
                 if squash:
                     self.tearDown()
                     self.setUp()
-                self.reopened(squash=squash)
-                self.ops("stack-sync", "c")  # b is still open: the base does not come in yet
-                self.merge("b", squash=True)
-                if not squash:
-                    self.assertIn("a is merged", self.ops("stack-sync", "c", code=5))
-                    git(self.wt("c"), "merge", "-q", "--no-edit", "stack/c")
-                    self.ops("stack-sync", "c", code=5)
-                    self.bring_back("lib/a.dart")
-                self.ops("stack-sync", "c")
-                self.assertNotIn("stack", self.load("c"))
+                self.restarted()
+                self.change("a", pr_closed=False)
+                self.merge("a", squash=squash)
+                self.assertEqual(self.ops("base-check", "c"), "clean")
                 self.assertEqual(self.own("c"), ["docs/plan.md", "docs/spec.md", "lib/c.dart"])
+                self.merge("c")
+                self.assertTrue({"lib/a.dart", "lib/c.dart"} <= set(self.on_main()))
 
-    def test_a_lost_line_in_a_file_that_the_child_changed_too(self):
-        self.change("b", stage="aborted")
-        self.commit(self.wt("a"), "lib/base.dart", "1 of a\n2\n3\n")
+    def test_a_closed_mission_that_is_merged_after_the_child(self):
+        for squash in (False, True):
+            with self.subTest(squash=squash):
+                if squash:
+                    self.tearDown()
+                    self.setUp()
+                self.restarted()
+                self.merge("c", squash=squash)
+                self.assertNotIn("lib/a.dart", self.on_main())
+                self.assertEqual(self.ops("base-check", "a"), "clean")
+                self.assertEqual(self.own("a"), ["lib/a.dart"])  # its pull request still shows its work
+                self.change("a", pr_closed=False)
+                self.merge("a", squash=squash)
+                self.assertTrue({"lib/a.dart", "lib/c.dart"} <= set(self.on_main()))
+
+    def test_the_same_line_in_both_is_a_normal_conflict(self):
+        self.commit(self.wt("a"), "lib/base.dart", "1\n2 of a\n3\n")
         self.prove("a")
-        self.ops("stack-sync", "c", code=7)
-        self.change("b", stage="ready")
         self.ops("stack-sync", "c")
-        self.change("b", stage="aborted")
-        self.change("a", pr_closed=True)
-        self.ops("stack-restart", "c")
-        self.commit(self.wt("c"), "lib/base.dart", "1\n2\n3 of c\n")
+        self.restarted()
+        self.commit(self.wt("c"), "lib/base.dart", "1\n2 of c\n3\n")
         self.change("a", pr_closed=False)
         self.merge("a")
-        self.assertIn("lib/base.dart", self.ops("base-check", "c", code=5))
-        git(self.wt("c"), "merge", "-q", "--no-edit", "origin/main")
-        self.bring_back("lib/a.dart")
-        self.assertIn("lib/base.dart", self.ops("base-check", "c", code=5))
-        self.commit(self.wt("c"), "lib/base.dart", "1 of a\n2\n3 of c\n")
+        self.assertEqual(self.ops("base-check", "c", code=5), "conflict with main in 1 file(s): lib/base.dart")
+        self.assertNotEqual(git(self.wt("c"), "merge", "-q", "origin/main", check=False).returncode, 0)
+        self.commit(self.wt("c"), "lib/base.dart", "1\n2 of c\n3\n", "merge main")  # the child keeps its line on purpose
         self.assertEqual(self.ops("base-check", "c"), "clean")
+
+    def test_a_child_of_a_mission_that_started_again_starts_again_too(self):
+        self.child("d", "c")
+        self.worktree("d", self.ops("stack-start", "d"))
+        self.commit(self.wt("d"), "lib/d.dart", "d\n")
+        self.prove("d")
+        self.restarted()
+        self.assertEqual(self.ops("stack-sync", "d", code=7), "closed: c started-again")  # its history holds the old c, and a in it
+        self.assertEqual(self.ops("stack-restart", "d"), "stack/d")
+        self.assertEqual((self.load("d")["waits_for"], self.own("d")), (["c"], []))
+        self.assertFalse(os.path.exists(os.path.join(self.wt("d"), "lib/a.dart")))
 
     def test_restart_waits_and_refuses(self):
         self.ops("stack-restart", "c", code=3)  # nothing is closed

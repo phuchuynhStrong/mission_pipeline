@@ -37,9 +37,8 @@ export type Mission = {
   /** Built on missions that are not merged yet (scripts/stack.py): the branch `stack/<id>`, the awaited heads in it, its own head, and the
    * head of the base once all of them are merged. Absent before the start and after the last merge. */
   stack?: { ref: string; on: Record<string, string>; head: string; base: string }
-  /** After `stack-restart`: its commit, and the closed missions whose old commits are still in the history. */
-  restarted?: string
-  dropped?: Record<string, { head: string; at: string }>
+  /** Only while `stack-restart` runs, or after it stopped in the middle: what it still has to do. */
+  restart?: { branch: string; commit: string; tip: string; on: Record<string, string>; waits: string[]; why: string }
 }
 
 /** One epic record from `epics/<repo>/<id>.json`. `status`: chunking | planning | ordering | building | done | aborted. */
