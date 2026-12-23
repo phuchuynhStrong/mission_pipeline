@@ -215,5 +215,5 @@ test('missionDetail: lists the suggested fixes of each precheck worker', async (
   for (const n of ['precheck-fixes-1.diff', 'precheck-fixes-2.diff']) writeFileSync(join(fdir, n), 'diff');
   putMission('APP', { id: 'parts-1', title: 'x', repo: '/repos/APP', repo_slug: 'APP', stage: 'pr', updated: T('14:30'), stages: {}, events: [] });
   const d = await missionDetail('APP', 'parts-1', { home, listItems: async () => [] });
-  assert.deepEqual(d.artifacts.map((a) => a.label), ['precheck fixes 1', 'precheck fixes 2']);
+  assert.deepEqual(d.artifacts.map((a) => a.label), ['precheck fixes 1', 'precheck fixes 2', 'mission files']);
 });
