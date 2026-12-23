@@ -12,6 +12,9 @@
   mission_ops.py fetch-base <slug> <id>              # git fetch origin <base_branch> in <repo>; prints origin/<base>
   mission_ops.py pr-split <slug> <id> --scope S      # pr-body.md -> pr-title.txt + pr-body-rest.md
   mission_ops.py pr-create <slug> <id>               # gh pr create from those files -> {"number":N,"url":...}
+  mission_ops.py pr-create <slug> <id> --draft --scope S  # a wave: before the PR text exists; a normal PR with wave-config draft_pr=off
+  mission_ops.py wave-start|wave-store|wave-result|wave-fix|... <slug> <id>, pr-text, pr-ready, precheck-split, precheck-part, precheck-worktree
+                                                     # one wave of checks: scripts/wave.py, references/wave.md
   mission_ops.py pr-comments <slug> <id>             # read only: PR reviews + comments -> <files>/pr-comments.json
   mission_ops.py comment-check <slug> <id> [--name F] # <files>/<F> (default ticket-comment.md): `pass`, or exit 1 with `banned <line>: <word>`
   mission_ops.py gate-block <slug> <id> --gate G --line L [--report P] [--user-text T]  # log the block, write fix-request-<n>.md
@@ -49,6 +52,7 @@ import quality_gates  # noqa: E402
 import flow_rules  # noqa: E402
 import live_cases  # noqa: E402
 import later_fixes  # noqa: E402
+import wave  # noqa: E402
 
 GIT_STATE = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
 
@@ -280,10 +284,14 @@ def cmd_pr_create(a, m):
     d, branch, repo = files_dir(a), stage(m, "worktree", "branch"), m.get("owner_repo") or ""
     if not branch or not repo or not m.get("base_branch"):
         raise Refused("mission has no worktree branch, owner_repo or base_branch")
+    draft = bool(m.get("stack"))  # built on missions that are not merged: it cannot be merged before them
+    if a.draft:  # a wave of checks: the PR opens before the reviewer has written its text
+        draft = wave.open_early(a, m, sys.modules[__name__])
     with open(os.path.join(d, "pr-title.txt")) as f:
         title = f.read().strip("\n")
     r = subprocess.run(["gh", "pr", "create", "--repo", repo, "--base", m["base_branch"], "--head", branch,
-                        "--title", title, "--body-file", os.path.join(d, "pr-body-rest.md")],
+                        "--title", title, "--body-file", os.path.join(d, "pr-body-rest.md"),
+                        *(["--draft"] if draft else [])],
                        capture_output=True, text=True)
     if r.returncode == 0:
         url = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
@@ -560,7 +568,8 @@ def cmd_greptile_wait(a, m):
     n, repo = pr_number(m), m.get("owner_repo") or ""
     if not OWNER_REPO.fullmatch(repo) or ".." in repo or not n.isdigit():
         raise Refused(f"bad owner_repo {repo!r} or PR number {n!r}")
-    if str(stage(m, "pr", "greptile")).strip().lower() in ("none", "skipped"):
+    draft = bool(stage(m, "pr", "draft"))  # Greptile can ignore a draft: it gets its turn when the PR is ready
+    if str(stage(m, "pr", "greptile")).strip().lower() in ("none", "skipped") and not draft and not stage(m, "pr", "greptile_draft"):
         print(f"GREPTILE skip: it gave no rating on the first round of PR {n}")  # owner rule, 2026-12-20
         return 4
     head = git(stage(m, "worktree", "path"), "log", "-1", "--format=%ct", check=False)
@@ -576,7 +585,7 @@ def cmd_greptile_wait(a, m):
             if not read:
                 print(f"GREPTILE unknown: gh could not read PR {n}")
                 return 6
-            print(f"GREPTILE none: nothing on PR {n} after {int(a.deadline // 60)} min")
+            print(f"GREPTILE none{' on a draft, so do not store greptile=none' if draft else ''}: nothing on PR {n} after {int(a.deadline // 60)} min")
             return 4
         time.sleep(a.interval)
 
@@ -1758,7 +1767,7 @@ def main():
     lf.add_argument("--days", type=int, default=14)
     lf.add_argument("--no-fetch", action="store_true")
     lf.add_argument("--not-a-defect", metavar="SHA")
-    cmds = {}
+    cmds = wave.add_commands(sub, sys.modules[__name__])
     for name, fn in (("docs-commit", cmd_docs_commit), ("prep-commit", cmd_prep_commit),
                      ("prep-status", cmd_prep_status), ("remove-old-plan", cmd_remove_old_plan),
                      ("move-doc", cmd_move_doc), ("push", cmd_push), ("checkpoint", cmd_checkpoint), ("fetch-base", cmd_fetch_base), ("pr-split", cmd_pr_split),
@@ -1776,6 +1785,8 @@ def main():
         cmds[name] = (fn, s)
     for name in ("docs-commit", "prep-commit", "pr-split"):
         cmds[name][1].add_argument("--scope", required=True)
+    cmds["pr-create"][1].add_argument("--draft", action="store_true")
+    cmds["pr-create"][1].add_argument("--scope", default="")
     cmds["move-doc"][1].add_argument("--to", required=True)
     cmds["checkpoint"][1].add_argument("--stage", default="")
     cmds["checkpoint"][1].add_argument("--message", default="")
@@ -1822,6 +1833,12 @@ def main():
     if a.cmd in ("patterns-repeat", "later-fixes"):  # across missions: no mission argument
         try:
             return patterns_repeat(a) if a.cmd == "patterns-repeat" else cmd_later_fixes(a)
+        except Refused as e:
+            print(f"refused: {e}", file=sys.stderr)
+            return 3
+    if a.cmd in wave.CONFIGS:  # for all missions: no mission argument
+        try:
+            return wave.CONFIGS[a.cmd](a, sys.modules[__name__]) or 0
         except Refused as e:
             print(f"refused: {e}", file=sys.stderr)
             return 3
