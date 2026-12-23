@@ -24,6 +24,9 @@ python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py base-needed <slug> <id> 
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py base-verdict <slug> <id> --from <result file>   # exit 0 ok, 5 "rewrite: <ids>", 6 "bench: <ids>"; --timeout: the prover was stopped at its limit
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py live-watch <slug> <id> --role <prover|writer> --dispatch <dispatchId>   # background: exit 0 it ended, 2 "TIMEOUT: ..."
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py live-drop <slug> <id> --why '<why>'   # go on without the loop: exit 0 nothing was frozen, 5 "kept: ...": the cases stay
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py live-note <slug> <id> --line '<line>'   # one line for the list of what was not checked; it stays there
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py live-reset <slug> <id>           # before a second list (the spec ran again); exit 3: the prover still runs, or a live run used the list
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py live-remove <slug> <id> --case <VC-n>   # only on the owner's word: exit 0 removed and frozen again, 5 it was the only case
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py live-start <slug> <id>           # before each start of the loop: exit 0 "run all" | "run changed: <path>", 4 "skip", 5 "stop"
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py live-verdict <slug> <id>         # after "LIVE:": exit 0 "done: ...", 6 "bench", 5 "stop: ..."
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py live-wrong <slug> <id> --case <VC-n> --why '<why>' --dispatch <its dispatchId>   # exit 0 the case writer decides, 5 "owner: ..."
@@ -37,9 +40,9 @@ Exit 5 with the line `stop: cases.md changed after it was frozen`, from any of t
 | Field | Values |
 |---|---|
 | `stages.preflight.status` | `skipped` (no live cases), `active` (writer or prover at work), `done` |
-| `stages.preflight.writer` | the task that the case writer has now: `first`, `choices`, `rewrite`, `wrong`, `remove`; `done` = the cases are frozen |
-| `stages.preflight.named` | the ids of the task `rewrite`, `wrong` or `remove`, else empty. The gate and the freeze read it: no other case may change |
-| `stages.preflight.timed_out` | written by `base-verdict --timeout` (the time limit, or a base run that failed two times): no base run comes after it |
+| `stages.preflight.writer` | the task that the case writer has now: `first`, `choices`, `rewrite`, `wrong`; `done` = the cases are frozen |
+| `stages.preflight.named` | the ids of the task `rewrite` or `wrong`, else empty. The gate and the freeze read it: no other case may change |
+| `stages.preflight.timed_out` | written by `base-verdict --timeout` (the time limit, or a base run that failed two times), or by `base-needed` when the provers of the mission used 120 minutes together: no base run comes after it |
 | `stages.preflight.writer_try` | `1`, or `2` after the form had errors |
 | `stages.preflight.prover` | ``, `active`, `done`; `prover_try` as above |
 | `stages.preflight.rewrite` | `asked`, then `done`: the one chance of the base run is used |
@@ -62,9 +65,13 @@ After either: all tasks are done and no worker of the mission runs → step 7 in
 **The time limit.** Right after each start of a case writer or a prover, arm `live-watch` in the background with its dispatchId (also at Binding, for one
 that still runs: the time counts from the start of its lane). Exit 0 → nothing. Exit 2 → `worker-stop`, `worker-abandon` when that fails, `lane … end --outcome failed`,
 `settled+=` (a late `worker_done` then does nothing), a notice with the line, and then:
-- case writer → L2 as if it had sent `CASES:` (a whole file that passes the gate counts).
+- case writer → L2 as if it had sent `CASES:`, but with `gate <slug> <id> cases --timeout`: a whole new file counts, a file that did not change is exit 1.
+  After it, start the same task again, not `errors`.
 - prover → `base-verdict --from <files>/base-part.json --timeout`, `stages.preflight.prover=done stages.preflight.path=<files>/base-run.json stages.preflight.status=done`. The word is `ok` or
   `bench`, never `rewrite`: L3 point 3. No build of this mission waits for a base run again: `base-needed` says `skip` from now on.
+
+The lane of a prover always starts with `--role prover --name 'base run'`: the 120 minutes of all base runs of a mission are counted from these lanes, so a
+restart changes nothing. `live-watch` ends earlier when less than 45 of them are left.
 
 ## L1. Start, beside the planner
 
@@ -75,7 +82,9 @@ that still runs: the time counts from the start of its lane). Exit 0 → nothing
   `{cases_path}`=`<files>/cases.md`, `{limit}`=24 (6 when `risk_tier=fast`), `{task_file}` and `{owner_choices}` empty.
   `stages.preflight.status=active stages.preflight.writer=first stages.preflight.named="" stages.preflight.writer_try=1`. Never give it the path of the spec or the plan.
 - Go on with step 4 at once. Nothing in steps 4 to 6 waits for the cases: not the queue of an epic, not the worktree, not a build task.
-- The spec ran again (E5, before the build) → L1 again with `{task}`=`first`: only then, and before a live run, may a new list take the place of the frozen one.
+- The spec ran again (E5, before the build) → first stop a prover or a case writer that still runs: `worker-stop`, `lane … end --outcome failed`, `settled+=`,
+  `stages.preflight.prover=done`. Then `live-reset`: it deletes the old list and the old part file. Then L1 again with `{task}`=`first`. Only here, before a live run,
+  may a new list take the place of the frozen one. Never `freeze-cases --restore` between `live-reset` and the next freeze.
 
 ## L2. The case writer is done
 
@@ -104,7 +113,7 @@ at the end of L2 and at the end of step 5; the later of the two starts it. It ne
      These are the cases whose `base:` line is not what the old code shows, in both directions. It comes back one time only: with `rewrite=done` the
      script never prints this word again, and a case that the writer kept is "failed before" (it does not block, and the owner sees it).
    - `bench` → `stages.preflight.status=done` and the bench card (below). The build goes on.
-   - exit 3 (the result cannot be read), or a `failed` outcome: `prover_try` is 1 → start it again, `prover_try=2`; the second time →
+   - exit 3 (the result cannot be read, or that prover got another list), or a `failed` outcome: `prover_try` is 1 → start it again, `prover_try=2`; the second time →
      `base-verdict --from <files>/base-part.json --timeout`, and as `bench`.
 
 **The bench card** (one for each mission; not a stop: no `attention`, no wait, and the advisor does not get it):
@@ -132,12 +141,13 @@ wait for, or its time limit, brings you back here. It stands before step 7, and 
    - `STOP:`, or `failed` with no such word → `stages.build.live=failed` and the stop of step 6 for a failed implementer (station `implementer_failed`, the
      line in the question). "Retry task" or his text → point 1 again with `{decisions}` = his text: `live-start` begins a new count.
 
-The limits are in the script (the same case fails after 3 fixes, 5 rounds, or 3 times in a row no complete run on a commit): never start a loop again on your own after `STOP:`.
+The limits are in the script (the same case fails after 3 fixes, 5 rounds, or 3 times no complete run on a commit with no fewer open cases): never start a loop again on your own after `STOP:`.
 
 ## L5. A changed early choice
 
 Step 3b stays as it is. In each `set` there that clears `choices_pending` (the planner runs once more, or Back to build), also
-`stages.preflight.choices='<the line>'`, unless `stages.build.live=skipped` (then a frozen case can still say the old answer: the precheck stops on it and the owner decides). When `stages.preflight.choices` is set and no case writer and no prover runs (after that
+`stages.preflight.choices='<the line>'`, unless `stages.build.live=skipped`. Skipped, but cases are frozen (`cases_hash` is set) → `live-note --line '<the line>: no case checks this answer'`: the owner sees
+it at the risk gate, and the precheck stops on a case that still says the old answer. When `stages.preflight.choices` is set and no case writer and no prover runs (after that
 planner's `worker_done`, at the end of L2 or of L3, else at once; a file that changes under a running prover spoils its result): `freeze-cases --check` (exit 5 → "The file
 changed" first), `live-names`, then **case_writer** with `{task}`=`choices`, `{owner_choices}`=`<files>/owner-choices.md`,
 `writer=choices named="" writer_try=1 stages.preflight.status=active stages.preflight.choices=null`. Then L2 and L3: only the changed cases run on the old code.
@@ -152,13 +162,15 @@ changed" first), `live-names`, then **case_writer** with `{task}`=`choices`, `{o
   --option 'Remove the case' --option 'Abort mission' --detail <files>/case-wrong.md`, `events+="inbox item <item id>"`. His word: "The case is right" → L4 with `{decisions}` = his word and the id.
   "The case is wrong" or other text → save it as `owner-choices.md` when there is none, else add it (`state.py file append`), then **case_writer** with
   `{task}`=`wrong <id>`, `{task_file}` and that `{owner_choices}`, the same fields; go on as for exit 0.
-  "Remove the case" → **case_writer** with `{task}`=`remove <id>`, `writer=remove named=<id> writer_try=1`, `events+="case <id> removed by the owner"`, then L2, L3 and L4. Only his word removes a case. "Abort mission" → step 10.
+  "Remove the case" → `live-remove --case <id>`: a script cuts it out, freezes the rest and writes the event; no worker does it. Exit 0 → L4. Exit 5 (no case is left) →
+  step 7. The table shows it as "Removed by the owner". "Abort mission" → step 10.
 
 ## L7. After the loop
 
 - **Fix round (8c)**, for each gate: in its step 2 also `stages.build.live=""`, unless it is `skipped`. On `succeeded` of the fix round → L4 before step 7. The
   script says which cases: all when logic changed, else the cases of the changed screens, or none.
 - **Precheck (8b.1):** its text gets the block "added to precheck", `{cases_path}`=`<files>/cases.md`. `precheck-verdict` is the same command: it checks the frozen file.
+  A live failure that is newer than a pass of the precheck wins. A case that failed before AND after the change is on that list too, so the risk gate counts it.
   A case with no row is on the list of what was not checked; a case that failed in the last live run and has no newer result is still a `stop`. Its worktree can be
   another folder than the one of the mission: the cases and the result files are in `<files>`, so nothing here depends on it.
 - **Owner page (8b.2):** its text gets the block "added to owner page". Fast lane (no page) → `proof-table`, and its path goes in the notice and the note.

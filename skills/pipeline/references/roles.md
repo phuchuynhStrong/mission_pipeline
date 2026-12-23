@@ -423,7 +423,7 @@ Names: also write a section "## Names" in {spec_path}, one for the whole spec. A
 lines have one of these forms, and nothing else is allowed; a script reads them:
 app: <each folder of the repo that the change touches, with a comma between>
 server: yes | no   (does the change touch server code?)
-screen: <the name of a screen where the user sees the change; one line for each; none → no such line>
+screen: <the name of a screen where the user sees the change; one line for each; "screen: none" when the user sees no change>
 route: </path of a new or changed route, <id> for an id>
 label: <the exact words of a new or changed label>
 Names only, at most 80 characters: no behaviour, no rule, no expected result. The next heading ends the section. Before worker_done run
@@ -500,8 +500,7 @@ By {task}
 - `wrong <id>`: the builder says that this case is wrong; {task_file} has the reason and the line of the design. Decide by this order: the
   owner's answer, the ticket, the design, the sibling screen. Where the ticket is silent, the design wins and the case changes. The
   case is right → do not touch {cases_path}. Either way add one line to {task_file}: `- <id> | case writer: <your reading and its source>`.
-- `remove <id>`: the owner takes this case out. Remove it and write under "## Not covered": `- <id> <title>: removed by the owner`.
-After the first run a script compares the file with the one before: no id may disappear (but for `remove`), and no case may change that the task
+After the first run a script compares the file with the one before: no id may disappear, and no case may change that the task
 does not name. So a case that is wrong is written again under its id, never removed.
 Ownership: {cases_path}, and one line in {task_file} for `wrong`. No code changes, no commit.
 Observable acceptance, one of:
@@ -556,7 +555,7 @@ passwords: never read or type one. openRoute(<path>) opens a screen; failReads(<
    - `fix`: find the cause of each named case and repair it in the app. Unit test for a changed rule, `flutter analyze` clean, commit with
      `#{TICKET} fix({scope}): <what>`. Then run the named cases again, and step 2 again.
    - `full`: commit your work, then run the named cases on that commit, and step 2 again. The line names each file that is in no commit: add it,
-     or put it back when an app start wrote it. The third `full` in a row is a `stop`.
+     or put it back when an app start wrote it. The third `full` with no fewer open cases is a `stop`.
    - `pass` or `bench`: finish. No commit after it.
    - `stop`: finish as failed. Do not go on: the limit is there so that a person looks.
 3. Before you finish: `python3 -I {plugin_root}/scripts/mission_ops.py diff-check {slug} {id} --check-only` prints no line for your files. A commit
