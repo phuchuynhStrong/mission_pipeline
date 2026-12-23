@@ -212,6 +212,7 @@ class WaveCase(OpsCase):
         return r.stdout.strip()
 
     def start(self):
+        git("-C", self.wt, "push", "-q", "origin", "HEAD:refs/heads/feature/m1-x")  # W1 pushes before the wave starts
         return json.loads(self.run_ops("wave-start", code=0))
 
     def worker(self, dispatch, at=None):
@@ -828,10 +829,6 @@ class PrTest(WaveCase):
 [ "$2" = create ] && echo https://github.com/o/r/pull/9
 exit 0
 """)
-
-    def start(self):  # W1 pushes before the wave starts
-        git("-C", self.wt, "push", "-q", "origin", "HEAD:refs/heads/feature/m1-x")
-        return super().start()
 
     def calls(self):
         return [c.strip("\n").split("\n") for c in self.read(self.log).split("---\n") if c.strip()]
