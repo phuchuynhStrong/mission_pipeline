@@ -1822,7 +1822,7 @@ export async function createServer({ home = defaultHome(), mode = (process.env.I
         ...deliverOpts,
       });
       if (!result.ok) return sendJson(res, 502, { ok: false, error: result.error });
-      return sendJson(res, 200, { ok: true, mode: 'now', message_id: result.message_id });
+      return sendJson(res, 200, { ok: true, mode: 'now', message_id: result.message_id, ...(live_cases ? { live_cases: true } : {}) });
     }
     const nc = /^\/api\/notices\/([^/]+)\/clear$/.exec(p);
     if (nc) {

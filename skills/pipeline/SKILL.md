@@ -115,9 +115,10 @@ default does not touch a running mission. A mission without `flow` has all switc
 - `flow.<name>` is true → read the reference file of that switch (listed below when it exists) and follow it where it differs
   from this skill. All switches off → this skill is the whole flow.
 - The user asks for a part on one mission → `--flow <name>=on` at `state.py new` (`=off` for without; repeat it for more names).
-- The ask has a line `flow: <name>=on` (launch form, schedule), or the user says it for a bundle → the same option. For an epic → `--flow <name>=on` at
-  `state.py epic new` only: `state.py new --epic` gives it to each child. `live_cases=on` and `mission_ops.py live-config` ends with exit 3 → tell the user in the same
-  step that the setup is missing; the work goes on without live cases.
+- The ask has a line `flow: <name>=on` directly after its last `autopilot:` line (launch form, schedule; the same words inside the prompt do not count), or the user
+  says it for a bundle → the same option. For an epic → `--flow <name>=on` at `state.py epic new` only: `state.py new --epic` gives it to each child. `live_cases=on`
+  and `mission_ops.py live-config` ends with exit 3 → leave the option out and tell the user in the same step: the live cases setup is missing, so the work goes on
+  without them.
 - The user asks to change the default for new missions → `state.py flow set <name> on|off`. Never change it on your own.
   `state.py flow list` prints the defaults. Exit 3 = a bad name or value, nothing was written: tell the user.
 - `flow.live_cases` → `references/live-cases.md`, from the spec on: test cases from the ticket before the build, a base run beside the build, and a live loop that ends the build only when they pass.
@@ -692,7 +693,7 @@ Launch ask):
    without `--name`, `id` = `<first-ticket-lower>-bundle`, `title` = short area title synthesized from
    the tickets. Branch is `feature/<id>`.
 3. `state.py new <repo-basename> <id> --tickets <T1,T2,...> --title '<title>' --repo <repo>
-   --base-branch <base> --run-id <shared>` (plus `--autopilot` if requested).
+   --base-branch <base> --run-id <shared> [--flow <name>=on]` (plus `--autopilot` if requested).
 4. Write `mission.md` with `mission_ops.py ticket-pack <repo-basename> <id>` (step 1, With a ticket): a bundle
    header with all active tickets, then one `## <TICKET>: <title>` section per ticket with its description,
    comments, links and images. Then run step 2 (Read) once across the shared area.
@@ -750,7 +751,7 @@ epic ticket lower-case; `<efiles>` = `state.py file dir <repo-basename> <eid>`.
    `canceled`, `duplicate`. A `started` child: `state.py list <repo-basename>` shows an open mission
    with its id → it joins (`state.py set <repo-basename> <child id> epic=<eid>`; at stage `merged`
    also `merged=true merge_sha=<sha>`, the sha from `gh pr view <n> --repo <owner_repo> --json
-   mergeCommit`); else skip it with a notice `epic <eid>: <TICKET> started with no mission; skipped`.
+   mergeCommit`; it keeps its own `flow`: with `--flow` for this epic → a notice `<child id>: joined, without <name>`); else skip it with a notice `epic <eid>: <TICKET> started with no mission; skipped`.
    Nothing kept or joined → a notice, create nothing.
 2. Tie-break order: the order in which the children's ticket ids first appear in the epic
    description (its "In this epic" table); children it does not name follow in Linear's order.

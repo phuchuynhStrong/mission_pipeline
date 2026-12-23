@@ -206,9 +206,13 @@ class AllOffTest(JoinedCase):
             skill = skill.replace(new, "", 1)
         # the choice of the launch form, and of an epic for its children: used only when the ask names a switch
         a = skill.index("- The ask has a line `flow: <name>=on`")
-        skill = skill[:a] + skill[skill.index("- The user asks to change the default", a):]
-        self.assertEqual(skill.count(" [--flow <name>=on]"), 2)
-        skill = skill.replace(" [--flow <name>=on]", "")
+        b = skill.index("- The user asks to change the default", a)
+        for words in ("last `autopilot:` line", "at `state.py epic new` only", "`mission_ops.py live-config` ends with exit 3 → leave the option out"):
+            self.assertIn(words, skill[a:b])
+        skill = skill[:a] + skill[b:]
+        for new, times in ((" [--flow <name>=on]", 3), ("; it keeps its own `flow`: with `--flow` for this epic → a notice `<child id>: joined, without <name>`", 1)):
+            self.assertEqual(skill.count(new), times, new)
+            skill = skill.replace(new, "")
         self.assertEqual(skill, was["SKILL.md"])
 
 

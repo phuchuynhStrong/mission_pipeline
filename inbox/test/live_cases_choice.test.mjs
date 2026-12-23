@@ -40,8 +40,10 @@ test('POST /api/launch: now and scheduled; only true counts; the schedule keeps 
   try {
     const post = poster(await listen(srv.server), srv.token);
     for (const [live_cases, on] of [[true, true], [false, false], [undefined, false], ['true', false], [1, false]]) {
-      assert.equal((await post('/api/launch', { ticket: 'WBS-1', repo: '/tmp/app', live_cases })).status, 200);
+      const r = await post('/api/launch', { ticket: 'WBS-1', repo: '/tmp/app', live_cases });
+      assert.equal(r.status, 200);
       assert.equal(LINE.test(bodies.at(-1)), on, String(live_cases));
+      assert.equal(r.body.live_cases === true, on, 'the answer says what was sent: ' + String(live_cases));
     }
     const start_at = new Date(Date.now() + 3600_000).toISOString();
     const chosen = await post('/api/launch', { ticket: 'WBS-2', repo: '/tmp/app', start_at, live_cases: true });
@@ -71,9 +73,12 @@ test('hub: the choice reaches the coordinator of the Mac, sent now, scheduled, a
   try {
     await bridge.start();
     const post = poster(base, hub.token);
-    assert.equal((await post('/api/launch', { machine_id: 'mac-1', ticket: 'WBS-1', repo: 'app', live_cases: true })).status, 200);
+    const now = await post('/api/launch', { machine_id: 'mac-1', ticket: 'WBS-1', repo: 'app', live_cases: true });
+    assert.equal(now.status, 200);
+    assert.equal(now.body.live_cases, true); // an older bridge does not send this back
     assert.match(bodies.at(-1), LINE);
-    await post('/api/launch', { machine_id: 'mac-1', ticket: 'WBS-2', repo: 'app' });
+    const plain = await post('/api/launch', { machine_id: 'mac-1', ticket: 'WBS-2', repo: 'app' });
+    assert.equal('live_cases' in plain.body, false);
     assert.doesNotMatch(bodies.at(-1), /flow:/);
 
     const start_at = new Date(Date.now() + 3600_000).toISOString();
@@ -101,14 +106,16 @@ test('the lists say which missions and epics have live cases', async () => {
   try {
     await fsp.mkdir(path.join(home, 'APP'), { recursive: true });
     await fsp.mkdir(path.join(home, 'epics', 'APP'), { recursive: true });
-    const m = (id, flow) => ({ id, ticket: id, title: id, repo_slug: 'APP', stage: 'build', stages: {}, updated: new Date().toISOString(), epic: 'e1', ...(flow === undefined ? {} : { flow }) });
-    for (const [id, flow] of [['on', { live_cases: true }], ['off', { live_cases: false }], ['old', undefined], ['bad', 'live_cases']]) {
-      await fsp.writeFile(path.join(home, 'APP', id + '.json'), JSON.stringify(m(id, flow)));
+    const on = { live_cases: true };
+    const m = (id, flow, more = {}) => ({ id, ticket: id, title: id, repo_slug: 'APP', stage: 'build', stages: {}, updated: new Date().toISOString(), epic: 'e1', ...(flow === undefined ? {} : { flow }), ...more });
+    const dropped = { stages: { build: { status: 'active', live: 'skipped' } } };
+    for (const [id, flow, more] of [['on', on], ['off', { live_cases: false }], ['old', undefined], ['bad', 'live_cases'], ['dropped', on, { ...dropped, cases_hash: '' }], ['kept', on, { ...dropped, cases_hash: 'abc' }]]) {
+      await fsp.writeFile(path.join(home, 'APP', id + '.json'), JSON.stringify(m(id, flow, more)));
     }
     const e = { id: 'e1', ticket: 'E1', title: 'E', status: 'building', children: ['on'], updated: new Date().toISOString(), flow: { live_cases: true } };
     await fsp.writeFile(path.join(home, 'epics', 'APP', 'e1.json'), JSON.stringify(e));
     const o = await overview({ workerList: async () => [], listItems: async () => [] });
-    assert.deepEqual(Object.fromEntries(o.missions.map((x) => [x.id, x.live_cases])), { on: true, off: false, old: false, bad: false });
+    assert.deepEqual(Object.fromEntries(o.missions.map((x) => [x.id, x.live_cases])), { on: true, off: false, old: false, bad: false, dropped: false, kept: true });
     assert.equal(o.epics.find((x) => x.id === 'e1').live_cases, true);
   } finally {
     if (old === undefined) delete process.env.PIPELINE_HOME; else process.env.PIPELINE_HOME = old;
@@ -121,5 +128,6 @@ test('the form has the choice, and it is off each time the form opens', async ()
   assert.match(html, /<input id="lm-live" type="checkbox"> Live cases/);
   const open = html.slice(html.indexOf('async function openLaunchModal('), html.indexOf('async function openLaunchModal(') + 900);
   assert.match(open, /\$\("lm-live"\)\.checked = false/);
-  assert.match(html, /live_cases: \$\("lm-live"\)\.checked/);
+  assert.match(html, /const live_cases = \$\("lm-live"\)\.checked/);
+  assert.match(html, /Sent without live cases/); // the answer of an older server or bridge
 });

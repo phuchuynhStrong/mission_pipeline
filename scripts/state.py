@@ -34,7 +34,7 @@
   state.py proposal add --title T --why W [--evidence E]... [--target PATH] [--diff PATH] [--draft-eval PATH] | decide <id> approved|rejected [--note N] | list
   state.py lane <slug> <id> end (--dispatch D | --role R --name N) [--outcome succeeded|failed]
   state.py role list [--json] | get <role> [--json] [--flags]
-  state.py epic new <slug> <eid> --run-id R (--children a,b | --kept-tickets T1,T2 [--joined j1]) [--ticket T --title S --repo P --base-branch B]
+  state.py epic new <slug> <eid> --run-id R (--children a,b | --kept-tickets T1,T2 [--joined j1]) [--ticket T --title S --repo P --base-branch B] [--flow <name>=on|off]...
   state.py epic set <slug> <eid> k=v.. | show | path | list [--all] | status | ready | stacked | blocked <slug> <eid>
                     # status: chunking | waiting <n> | all-planned | all-closed
   state.py epic apply-chunks <slug> <eid> (<chunks.json> | --solo)  # exit 3 + one reason line on bad chunks
@@ -234,14 +234,14 @@ def chosen_flow(flow, pairs) -> dict[str, bool]:
     return flow
 
 
-def epic_flow(slug, eid) -> "dict[str, bool] | None":
-    """The switches that were chosen for an epic (`epic new --flow`); None = nothing was chosen, or no readable epic."""
+def epic_flow(slug, eid) -> dict[str, bool]:
+    """Only the switches that were chosen for an epic (`epic new --flow`); {} = nothing was chosen, or no readable epic."""
     try:
         with open(epic_path(slug, eid)) as f:
             flow = json.load(f).get("flow")
     except (OSError, ValueError, AttributeError):
-        return None
-    return {name: flow.get(name) is True for name in FLOWS} if isinstance(flow, dict) else None
+        flow = None
+    return {name: flow[name] for name in FLOWS if isinstance(flow.get(name), bool)} if isinstance(flow, dict) else {}
 
 
 def cmd_flow(a):
@@ -253,7 +253,7 @@ def cmd_flow(a):
 
 
 def cmd_new(a):
-    flow = chosen_flow((a.epic and epic_flow(a.slug, a.epic)) or read_flow(), a.flow)
+    flow = chosen_flow({**read_flow(), **(epic_flow(a.slug, a.epic) if a.epic else {})}, a.flow)
     tickets = parse_tickets_arg(a.ticket, getattr(a, "tickets", None))
     primary_ticket = tickets[0] if tickets else ""
     data = {
@@ -2492,7 +2492,7 @@ def cmd_epic(a):
             status = "chunking"
         else:
             sys.exit("no children")
-        flow = {"flow": chosen_flow(read_flow(), a.flow)} if a.flow else {}  # each child gets it at `new --epic`
+        flow = {"flow": chosen_flow({}, a.flow)} if a.flow else {}  # each child gets it at `new --epic`
         data = {
             "id": a.eid, "ticket": a.ticket or "", "title": a.title or "", "repo": a.repo or "",
             "repo_slug": a.slug, "base_branch": a.base_branch or "", "run_id": a.run_id,

@@ -702,7 +702,7 @@ export function createBridge({
             error = res.error || 'launch_failed';
           } else {
             ok = true;
-            result = { mode: 'now', message_id: res.message_id };
+            result = { mode: 'now', message_id: res.message_id, ...(p.live_cases === true ? { live_cases: true } : {}) };
           }
         }
       } else if (cmd.type === 'set_provider') {

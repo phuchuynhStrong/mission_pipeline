@@ -235,7 +235,7 @@ class FlowTest(StateCase):
     def test_epic_gives_its_choice_to_each_child(self):
         r = self.new_epic("--flow", "live_cases=on")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.epic_data()["flow"], {**self.OFF, "live_cases": True})
+        self.assertEqual(self.epic_data()["flow"], {"live_cases": True})  # only what was chosen
         self.new("m1", "--epic", "e1")
         self.new("m2", "--epic", "e1", "--tickets", "WBS-1,WBS-2")
         self.new("m3")
@@ -248,12 +248,20 @@ class FlowTest(StateCase):
         self.new("m1", "--epic", "e1", "--flow", "live_cases=off", "--flow", "wave=on")
         self.assertEqual(self.mission_flow("m1"), {**self.OFF, "wave": True})
 
-    def test_epic_keeps_its_choice_after_flow_set(self):
+    def test_epic_choice_is_on_top_of_the_defaults_of_now(self):
         self.state("flow", "set", "wave", "on")
         self.new_epic("--flow", "live_cases=on")
-        self.state("flow", "set", "wave", "off")
         self.new("m1", "--epic", "e1")
+        self.state("flow", "set", "wave", "off")
+        self.new("m2", "--epic", "e1")
         self.assertEqual(self.mission_flow("m1"), {**self.OFF, "live_cases": True, "wave": True})
+        self.assertEqual(self.mission_flow("m2"), {**self.OFF, "live_cases": True})
+
+    def test_epic_can_say_off_against_a_default(self):
+        self.state("flow", "set", "live_cases", "on")
+        self.new_epic("--flow", "live_cases=off")
+        self.new("m1", "--epic", "e1")
+        self.assertEqual(self.mission_flow("m1"), self.OFF)
 
     def test_epic_without_a_choice_is_as_before(self):
         self.assertEqual(self.new_epic().returncode, 0)

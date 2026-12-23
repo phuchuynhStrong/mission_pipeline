@@ -2902,10 +2902,10 @@ body.chat-open #chat-drawer { display: flex; }
     return Math.round(sec / 3600) + "h ago";
   }
 
-  function toast(text, kind = "ok") {
+  function toast(text, kind = "ok", ms = 2800) {
     const el = h("div", { class: "toast " + kind }, text);
     $("toasts").append(el);
-    setTimeout(() => { el.style.opacity = "0"; el.style.transition = "opacity .25s"; setTimeout(() => el.remove(), 260); }, 2800);
+    setTimeout(() => { el.style.opacity = "0"; el.style.transition = "opacity .25s"; setTimeout(() => el.remove(), 260); }, ms);
   }
   async function copyText(text, msg = "Copied to clipboard") {
     try { await navigator.clipboard.writeText(text); toast(msg, "ok"); }
@@ -8769,6 +8769,7 @@ body.chat-open #chat-drawer { display: flex; }
     const errEl = $("lm-err"); errEl.hidden = true;
     const ticket = $("lm-ticket").value.trim(), group_name = $("lm-group") ? $("lm-group").value.trim() : "", prompt = $("lm-prompt").value.trim(), repo = $("lm-repo").value.trim(), base_branch = $("lm-base").value.trim();
     const autopilot = $("lm-auto").checked;
+    const live_cases = $("lm-live").checked;
     const later = document.querySelector('input[name="lm-when"]:checked').value === "later";
     let start_at = null;
     if (later) {
@@ -8784,7 +8785,7 @@ body.chat-open #chat-drawer { display: flex; }
     }
     $("lm-submit").disabled = true;
     try {
-      const payload = { ticket, group_name, prompt, repo, base_branch, start_at, autopilot, live_cases: $("lm-live").checked, mode: launchMode };
+      const payload = { ticket, group_name, prompt, repo, base_branch, start_at, autopilot, live_cases, mode: launchMode };
       if (launchProvider) payload.provider = launchProvider;
       if (machine_id) payload.machine_id = machine_id;
       const r = await api("/api/launch", { method: "POST", body: JSON.stringify(payload) });
@@ -8798,6 +8799,10 @@ body.chat-open #chat-drawer { display: flex; }
         $("launch-modal").hidden = true;
         $("lm-ticket").value = ""; if ($("lm-group")) $("lm-group").value = ""; $("lm-prompt").value = ""; $("lm-base").value = "";
         toast(later ? "Mission scheduled" : "Sent to pipeline");
+        // an older server or bridge drops the choice and answers ok; it does not send the choice back
+        if (live_cases && !r.body.live_cases && !(r.body.schedule && r.body.schedule.live_cases) && !r.body.queued && !r.body.item) {
+          toast("Sent without live cases: the inbox server or the Fleet Bridge runs an older version. Restart it. For this start, tell the coordinator \"with live cases\".", "err", 120000);
+        }
         setLmKind(null);
         load();
       }

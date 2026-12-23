@@ -57,7 +57,7 @@ On each `worker_done`: `settled+=`, release, then the step. An `escalation` with
 
 **Drop** = `live-drop --why '<why>'`; it writes the state itself. Never set `stages.build.live=skipped` by hand.
 - Exit 0 (nothing was frozen yet): the mission has the flow of `SKILL.md`, without the added blocks. No card, but a notice `<id>: no live cases: <why>`:
-  the user chose them for this work and must know that they do not run.
+  the switch is on for this work, so the user must know that they do not run.
 - Exit 5 (`kept: …`): there is no loop any more, but the frozen cases stay for the precheck, the owner page and the risk gate, with their last result;
   a failed case stays failed until the precheck passes it. A notice with the line. The precheck and owner page parts of L7 still apply.
 
