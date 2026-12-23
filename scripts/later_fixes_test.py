@@ -2,7 +2,7 @@
 
 Each test builds a temp git repo with fixed commit dates and runs mission_ops.py later-fixes with a temp PIPELINE_HOME.
 """
-import datetime, json, os, subprocess, sys, tempfile, unittest
+import concurrent.futures, datetime, json, os, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -148,9 +148,9 @@ class RuleTest(Case):
 
     def test_title_words(self):
         import later_fixes
-        for title in ("fix: a", "#1 Fix(jobs): a", "hotfix a", "Bugfix a", "a bug in b", "regression in a", 'Revert "feat: a"', "fixes a"):
+        for title in ("fix: a", "#1 Fix(jobs): a", "hotfix a", "Bugfix a", "a bug in b", "regression in a", 'Revert "feat: a"', "fixes a", "Fixed crash on open", "Fixing the crash"):
             self.assertTrue(later_fixes.is_fix_title(title), title)
-        for title in ("feat: a", "prefix the name", "add a suffix", "debug a", "fixture for a", "refactor: a", "feat: marks in fixed places"):
+        for title in ("feat: a", "prefix the name", "add a suffix", "debug a", "fixture for a", "refactor: a", "affix a", "unfixable a"):
             self.assertFalse(later_fixes.is_fix_title(title), title)
 
     def test_tests_docs_and_generated_files_do_not_count(self):
@@ -172,12 +172,11 @@ class RuleTest(Case):
         self.run_ok()
         self.assertEqual(self.shas(), [])
 
-    def test_blame_follows_a_moved_line_and_a_renamed_file(self):
+    def test_blame_follows_a_renamed_file(self):
         body = [f"a long line number {i} of the old file" for i in range(12)]
         alpha = "new alpha line of the mission that is long enough"
         self.commit("lib/a.dart", "\n".join(body) + "\n", "feat: base", day=-1)
-        self.mission("\n".join([alpha, *body]) + "\n")
-        self.commit("lib/a.dart", "\n".join([*body, alpha]) + "\n", "refactor: order", day=1)
+        self.mission("\n".join([*body, alpha]) + "\n")
         self.git("mv", "lib/a.dart", "lib/sub b.dart")
         self.git("commit", "-q", "-m", "refactor: name", day=2)
         fix = self.commit("lib/sub b.dart", "\n".join([*body, "alpha repaired"]) + "\n", "fix: alpha", day=3)
@@ -233,6 +232,64 @@ class RuleTest(Case):
         self.push()
         self.run_ok()
         self.assertEqual([(f["sha"], f["mission"]) for f in self.entry("m1")["fixes"]], [(fix, "m2")])
+
+
+class LineRuleTest(Case):
+    """The points of the review: whose line it is, and which changes say something."""
+
+    def lines_after(self, before, after, path="lib/a.dart", extra=None):
+        """Later fixes of a mission that wrote `before` when a fix makes it `after` (and writes the files of `extra`)."""
+        self.mission(before, path=path)
+        for p, text in (extra or {}).items():
+            full = os.path.join(self.repo, p)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "w") as f:
+                f.write(text)
+        self.commit(path, after, "fix: x", day=2)
+        self.push()
+        self.run_ok()
+        return [f["lines"] for f in self.entry()["fixes"]]
+
+    def test_a_copy_of_a_line_belongs_to_the_one_who_copied_it(self):
+        line = "a long line of the mission that somebody copies later"
+        self.mission(f"old one\n{line}\nold two\nold three\n")
+        self.commit("lib/a.dart", f"old one\n{line}\nold two\nold three\n{line}\n", "feat: copy", day=1)
+        self.commit("lib/a.dart", f"old one\n{line}\nold two\nold three\nrepaired copy\n", "fix: copy", day=2)
+        self.push()
+        self.run_ok()
+        self.assertEqual(self.shas(), [])
+
+    def test_a_line_that_moves_into_a_test_is_deleted(self):
+        self.assertEqual(self.lines_after("keep\nexpect the alpha text\n", "keep\n", extra={"test/a_test.dart": "expect the alpha text\n"}), [1])
+
+    def test_a_line_that_moves_into_another_product_file_only_moved(self):
+        self.assertEqual(self.lines_after("keep\nthe alpha text\n", "keep\n", extra={"lib/b.dart": "the alpha text\n"}), [])
+
+    def test_comment_lines_do_not_count(self):
+        self.assertEqual(self.lines_after("/// a doc line that is too long\n// note\n/* block\n * body\n */\ncode();\n", "/// a doc line\n// other\ncode();\n"), [])
+
+    def test_a_change_of_code_and_comment_counts_the_code(self):
+        self.assertEqual(self.lines_after("// note\ncode();\n", "// other\nother();\n"), [1])
+
+    def test_comment_marks_follow_the_language(self):
+        import later_fixes
+        for path, text in (("a.py", "# note"), ("a.ts", "// note"), ("a.less", "// note"), ("a.css", "/* note"), ("a.html", "<!-- note -->")):
+            self.assertTrue(later_fixes.is_comment(path, text), path)
+        for path, text in (("a.ts", "#private = 1"), ("a.py", "// 2"), ("a.css", "* { margin: 0 }"), ("a.ts", "*count += 1"), ("a.html", "<b>#1</b>")):
+            self.assertFalse(later_fixes.is_comment(path, text), path)
+
+    def test_less_and_html_are_product_files(self):
+        import later_fixes
+        for p in ("src/a.less", "src/app/a.component.html", "a.css", "a.scss", "lib/a.dart"):
+            self.assertTrue(later_fixes.is_product(p), p)
+        for p in ("docs/plan.html", "test/a.html", "e2e/tests/a.less", "README.md"):
+            self.assertFalse(later_fixes.is_product(p), p)
+        self.assertEqual(self.lines_after("<p>alpha</p>\n", "<p>beta</p>\n", path="web/a.html"), [1])
+
+    def test_a_textconv_driver_that_fails_does_not_matter(self):
+        self.commit(".gitattributes", "*.dart diff=broken\n", "chore: attributes", day=-1)
+        self.git("config", "diff.broken.textconv", "false")
+        self.assertEqual(self.lines_after("old one\nalpha\n", "old one\nbeta\n"), [1])
 
 
 class WindowTest(Case):
@@ -330,6 +387,85 @@ class IntegrationBranchTest(Case):
         self.assertEqual(self.run_ok()["with_later_fix"], 1)
         self.assertEqual([(f["sha"], f["at"]) for f in self.entry()["fixes"]], [(fix, iso(START + 2 * DAY))])
 
+    def test_fix_on_the_integration_branch_that_did_not_reach_the_default_branch_yet(self):
+        self.merge("integ", day=2)
+        self.git("checkout", "-q", "integ")
+        fix = self.commit("lib/a.dart", ALPHA_FIXED, "fix: alpha", day=5)
+        self.push_all()
+        self.assertEqual((self.run_ok()["complete"], self.shas()), (1, [fix]))
+
+    def test_a_later_run_does_not_lose_a_fix_when_an_older_state_is_merged(self):
+        fix = self.commit("lib/a.dart", ALPHA_FIXED, "fix: alpha", day=5)
+        self.push_all()
+        self.run_ok("--days", "100")
+        self.assertEqual(self.shas(), [fix])
+        self.merge("integ~1", day=6)
+        self.push_all()
+        self.run_ok("--days", "100")
+        self.assertEqual(self.shas(), [fix])
+
+    def test_a_cherry_pick_to_both_branches_is_one_fix(self):
+        self.merge("integ", day=2)
+        self.git("checkout", "-q", "integ")
+        fix = self.commit("lib/a.dart", ALPHA_FIXED, "fix: alpha", day=3)
+        self.git("checkout", "-q", "main")
+        self.commit("lib/z.dart", "z\n", "feat: z", day=3)
+        self.git("cherry-pick", fix, day=4)
+        self.push_all()
+        self.run_ok()
+        self.assertEqual(self.shas(), [fix])
+
+    def test_deleted_integration_branch_uses_the_commit_time(self):
+        fix = self.commit("lib/a.dart", ALPHA_FIXED, "fix: alpha", day=2)
+        self.merge("integ", day=20)
+        self.push_all()
+        self.git("push", "-q", "origin", "--delete", "integ")
+        self.assertEqual((self.run_ok()["complete"], self.shas()), (1, [fix]))
+
+    def test_deleted_integration_branch_keeps_the_fixes_of_the_older_entry(self):
+        self.merge("integ", day=2)
+        self.git("checkout", "-q", "integ")
+        fix = self.commit("lib/a.dart", ALPHA_FIXED, "fix: alpha", day=5)
+        self.push_all()
+        self.run_ok("--days", "100")
+        self.git("push", "-q", "origin", "--delete", "integ")
+        self.git("update-ref", "-d", "refs/later-fixes/integ")
+        self.run_ok("--days", "100")
+        self.assertEqual(self.shas(), [fix])
+
+    def test_a_base_that_we_do_not_know_never_closes_a_window(self):
+        self.merge("integ", day=2)
+        self.commit("lib/z.dart", "z\n", "feat: z", day=20)
+        self.push_all()
+        self.git("update-ref", "-d", "refs/remotes/origin/integ")
+        self.assertEqual(self.run_ok("--no-fetch")["open"], 1)
+        self.assertEqual(self.run_ok()["complete"], 1)
+
+    def test_commits_of_the_default_branch_do_not_belong_to_a_mission_that_merged_it_in(self):
+        self.git("checkout", "-q", "main")
+        self.commit("lib/m.dart", "a line of somebody on main\n", "feat: other", day=1)
+        self.git("checkout", "-q", "integ")
+        self.branch("feature/m2")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge main in", "main", day=2)
+        self.commit("lib/n.dart", "a line of the mission\n", "feat: m2", day=2)
+        self.git("checkout", "-q", "integ")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge m2", "feature/m2", day=3)
+        self.line("m2", self.git("rev-parse", "HEAD"), day=3, base="integ")
+        self.merge("integ", day=4)
+        self.commit("lib/m.dart", "repaired\n", "fix: other", day=5)
+        fix = self.commit("lib/n.dart", "repaired\n", "fix: m2", day=6)
+        self.push_all()
+        self.run_ok()
+        self.assertEqual(self.shas("m2"), [fix])
+
+    def test_a_commit_with_an_old_date_after_the_merge_takes_nothing_from_the_mission(self):
+        self.merge("integ", day=2)
+        self.commit("lib/z.dart", "z\n", "feat: written on another clock", day=-0.5)
+        fix = self.commit("lib/a.dart", ALPHA_FIXED, "fix: alpha", day=4)
+        self.push_all()
+        self.run_ok()
+        self.assertEqual(self.shas(), [fix])
+
     def test_integration_branch_that_was_deleted_after_its_merge(self):
         self.merge("integ", day=2)
         fix = self.commit("lib/a.dart", ALPHA_FIXED, "fix: alpha", day=4)
@@ -337,6 +473,98 @@ class IntegrationBranchTest(Case):
         self.git("push", "-q", "origin", "--delete", "integ")
         self.assertEqual(self.run_ok()["complete"], 1)
         self.assertEqual(self.shas(), [fix])
+
+
+class MergeKindTest(Case):
+    def test_lines_of_the_merge_commit_itself_belong_to_the_mission(self):
+        self.branch("feature/m1")
+        self.commit("lib/a.dart", "old one\nfrom the mission\nold three\n", "feat: m1")
+        self.git("checkout", "-q", "main")
+        self.commit("lib/a.dart", "old one\nfrom main\nold three\n", "feat: main")
+        subprocess.run(["git", "-C", self.repo, "merge", "-q", "--no-commit", "feature/m1"], capture_output=True)  # a conflict
+        self.line("m1", self.commit("lib/a.dart", "old one\nfrom both sides\nold three\n", "Merge m1", day=1), day=1)
+        self.assertEqual(len(self.git("rev-list", "--parents", "-n1", "HEAD").split()), 3)
+        fix = self.commit("lib/a.dart", "old one\nrepaired\nold three\n", "fix: x", day=2)
+        self.push()
+        self.run_ok()
+        self.assertEqual(self.shas(), [fix])
+
+    def assertRebase(self):
+        out = self.run_ok()
+        self.assertEqual((out["complete"], out["unreadable"]), (0, 1))
+        self.assertIn("rebase", self.entry()["error"])
+
+    def test_rebase_merge_of_two_commits_made_together(self):
+        self.commit("lib/a.dart", "old one\nalpha\n", "feat: one")
+        self.line("m1", self.commit("lib/b.dart", "beta\n", "feat: two"))
+        self.commit("lib/a.dart", "old one\nrepaired\n", "fix: x", day=2)
+        self.push()
+        self.assertRebase()
+
+    def test_rebase_merge_keeps_the_author_date(self):
+        self.commit("lib/a.dart", "old one\nalpha\n", "feat: one", day=1)
+        self.git("commit", "-q", "--amend", "--no-edit", "--date", iso(START), day=1)
+        self.line("m1", self.git("rev-parse", "HEAD"), day=1)
+        self.push()
+        self.assertRebase()
+
+    def test_a_squash_right_after_another_commit_is_no_rebase(self):
+        self.commit("lib/b.dart", "b\n", "feat: other (#1)")
+        self.line("m1", self.commit("lib/a.dart", "old one\nalpha\n", "feat: m1 (#2)"))
+        self.push()
+        self.assertEqual(self.run_ok()["complete"], 1)
+
+
+class FetchTest(Case):
+    def test_the_refs_of_the_user_stay_as_they_are(self):
+        self.mission()
+        self.push()
+        old = self.git("rev-parse", "refs/remotes/origin/main")
+        fix = self.commit("lib/a.dart", ALPHA_FIXED, "fix: x", day=2)
+        self.git("push", "-q", os.path.join(self.t, "repo.git"), "main")  # by path: origin/main does not move
+        self.git("tag", "v1")
+        self.git("push", "-q", os.path.join(self.t, "repo.git"), "v1")
+        self.git("tag", "-d", "v1")
+        self.run_ok()
+        self.assertEqual(self.shas(), [fix])
+        self.assertEqual(self.git("rev-parse", "refs/remotes/origin/main"), old)
+        self.assertEqual(self.git("rev-parse", "refs/later-fixes/main"), fix)
+        self.assertEqual(self.git("tag"), "")
+        self.assertFalse(os.path.exists(os.path.join(self.repo, ".git", "FETCH_HEAD")))
+
+    def test_a_newer_tracking_ref_is_used_without_a_fetch(self):
+        self.mission()
+        self.push()
+        self.run_ok("--days", "100")
+        fix = self.commit("lib/a.dart", ALPHA_FIXED, "fix: x", day=2)
+        self.push()
+        self.run_ok("--days", "100", "--no-fetch")
+        self.assertEqual(self.shas(), [fix])
+
+    def test_two_fetches_at_the_same_time(self):
+        import later_fixes
+        self.push()
+        plain = lambda: subprocess.run(["git", "-C", self.repo, "fetch", "-q", "origin", "main"], capture_output=True, text=True)
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            for i in range(15):
+                head = self.commit("lib/z.dart", f"{i}\n", f"feat: {i}")
+                self.git("push", "-q", os.path.join(self.t, "repo.git"), "main")
+                mine, other = pool.submit(later_fixes.fetch_branch, self.repo, "main"), pool.submit(plain)
+                self.assertEqual((mine.result(), other.result().returncode), ("fetched", 0), other.result().stderr)
+                self.assertEqual(self.git("rev-parse", "refs/remotes/origin/main", "refs/later-fixes/main").split(), [head, head])
+
+    def test_ssh_never_asks_a_question(self):
+        import later_fixes
+        from unittest import mock
+        with mock.patch.dict(os.environ):
+            for k in ("GIT_SSH_COMMAND", "GIT_SSH"):
+                os.environ.pop(k, None)
+            self.assertIn("BatchMode=yes", later_fixes.ssh_env(self.repo)["GIT_SSH_COMMAND"])
+            os.environ["GIT_SSH_COMMAND"] = "my-ssh"
+            self.assertEqual(later_fixes.ssh_env(self.repo), {})
+            del os.environ["GIT_SSH_COMMAND"]
+            self.git("config", "core.sshCommand", "my-ssh")
+            self.assertEqual(later_fixes.ssh_env(self.repo), {})
 
 
 class BadInputTest(Case):
@@ -410,6 +638,39 @@ class BadInputTest(Case):
         out = self.run_ok()
         self.assertEqual((out["complete"], out["with_later_fix"], out["unreadable"]), (2, 1, 1))
         self.assertEqual((len(self.shas("m1")), self.shas("m2")), (1, []))
+
+    def test_a_bad_metrics_line_is_skipped_with_one_notice(self):
+        self.mission()
+        self.push()
+        good = {"kind": "line", "merged_at": iso(START), "merge_sha": "a" * 40}
+        bad = [{"mission": "text"}, {"mission": None}, {"mission": {"repo_slug": 1, "id": []}}, {"mission": {"repo_slug": "app", "id": "x"}, "trace": "text"}]
+        with open(os.path.join(self.root, "metrics.jsonl"), "a") as f:
+            for i, extra in enumerate(bad):
+                f.write(json.dumps({**good, "id": f"L-bad{i}", **extra}) + "\n")
+        for _ in range(2):  # the second run says nothing new
+            self.assertEqual(self.run_ok()["complete"], 1)
+        self.assertEqual(sorted(self.doc()["lines"]), ["L-m1"])
+        with open(os.path.join(self.root, "notices.jsonl")) as f:
+            self.assertEqual([json.loads(x)["line"].split(":")[0] for x in f], [f"later-fixes skipped the metrics line L-bad{i}" for i in range(4)])
+
+    def test_a_bad_notices_file_does_not_stop_the_run(self):
+        with open(os.path.join(self.root, "metrics.jsonl"), "w") as f:
+            f.write(json.dumps({"kind": "line", "id": "L-bad", "mission": "text"}) + "\n")
+        with open(os.path.join(self.root, "notices.jsonl"), "w") as f:
+            f.write("{not json\n")
+        self.assertEqual(self.run_ok()["complete"], 0)
+
+    def test_a_bad_entry_of_the_result_file_is_read_again(self):
+        self.mission()
+        fix = self.commit("lib/a.dart", ALPHA_FIXED, "fix: x", day=1)
+        self.push()
+        for bad in ({"days": 14, "complete": True}, {"days": 14, "complete": True, "fixes": [{"title": "no sha"}]}, "text", None):
+            with open(self.out, "w") as f:
+                json.dump({"lines": {"L-m1": bad, "L-gone": bad}}, f)
+            self.assertEqual(self.ops("--not-a-defect", "abcdef1").returncode, 3)
+            self.run_ok()
+            self.assertEqual(self.shas(), [fix])
+            self.assertEqual(sorted(self.doc()["lines"]), ["L-m1"])
 
     def test_an_error_keeps_the_older_result(self):
         self.mission(day=55)

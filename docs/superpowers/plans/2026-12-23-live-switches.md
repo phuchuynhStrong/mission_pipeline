@@ -26,15 +26,19 @@ done on this branch.
 
 ## Rules that the design leaves open
 
-- **When a fix came:** the time it landed on the base (the commit on the first-parent line that brought it in), not its commit date. So a
+- **Where:** the base and the default branch, for each of them that has the merge. The two are fetched into `refs/later-fixes/<branch>`.
+- **When a fix came:** the time it first landed on one of them (the commit on the first-parent line that brought it in), not its commit date. So a
   fix that lands after the window cannot change a complete line.
-- **Complete** needs the window to have passed and a base that is new enough: fetched in this run, or its last commit is after the window end.
+- **Complete** needs the window to have passed and both branches to be new enough: fetched in this run, or the last
+  commit is after the window end. A base that origin has deleted gets no more fixes: then the default branch decides, when it has the mission.
+- **The mission's commits:** the merge commit and `merge^1..merge^2`, without what the default branch had before the merge. A rebase merge
+  is an error.
 - **Changes or deletes a line:** the old side of the fix diff. Added lines alone do not count. A line that the fix removes and adds
-  again in the same commit only moved: it does not count. A line with no letter or digit does not count.
-- **Whose line:** `git blame -w -M` at the parent of the fix. It follows a renamed file and a line that moved inside its file.
-- **Product line:** the product code rule of `quality_gates`, plus style sheets.
-- **Title words:** fix, hotfix, bugfix, bug, regression, revert, and their plural. Not "fixed": the real log has
-  a feature "in fixed places".
+  again in a product file of the same commit only moved: it does not count. A comment line, or a line with no letter or digit, does not count.
+- **Whose line:** `git blame -w` at the parent of the fix. It follows a renamed file. A line that somebody moved or copied belongs to them.
+- **Product line:** the product code rule of `quality_gates`, plus style sheets (`.less` too) and `.html`.
+- **Title words:** fix, hotfix, bugfix, bug, regression, revert, and fixes, fixed, fixing. A title that has the
+  word only as a topic counts too; `--not-a-defect` takes it out.
 - **A fix that is in two missions** belongs to the one that merged first.
 
 ## Tasks (one commit each, test first)
