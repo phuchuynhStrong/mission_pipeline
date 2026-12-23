@@ -86,7 +86,8 @@ Words: ASD-STE100 (short sentences, one idea each, active voice, no "likely" or 
 8. Report to the user in a short list: the window and the number of merges; each group (station,
    cause, count); the gate blocks per gate; the precheck A/B table (step 5);
    the missions with a later fix (`with_later_fix` of `complete`, and the `open` windows, from step 1;
-   below 10 `complete` say "too few closed windows" and give no share); each proposal id and title;
+   below 10 `complete` say "too few closed windows" and give no share); when `unreadable` is not 0, each unreadable mission
+   with its reason (the entries of the file `path` from step 1 whose `error` is not null); each proposal id and title;
    and the draft eval paths written in step 7. End with
    "Open the Improve screen to approve, dispatch a mission, or reject."
 
