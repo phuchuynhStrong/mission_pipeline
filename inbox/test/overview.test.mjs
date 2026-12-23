@@ -286,7 +286,7 @@ test('awaiting_command classifies ready-to-merge, pr_idle, attention, and exclud
     { id: 'esc_closed', status: 'answered', mission: { repo_slug: 'APP', id: 'm_merge' } },
   ];
 
-  const o = await overview({ workerList, listItems });
+  const o = await overview({ workerList, listItems, now: () => Date.parse('2026-12-09T12:00:00+07:00') }); // done missions leave the list after 14 days
   const by = Object.fromEntries(o.missions.map((m) => [m.id, m]));
 
   assert.deepEqual(by.m_merge.awaiting_command, {
