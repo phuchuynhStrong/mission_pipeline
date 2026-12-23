@@ -11,10 +11,12 @@ import json
 import os
 import subprocess
 import sys
+import fnmatch
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I drops the script folder
 import flow_rules  # noqa: E402
+import live_cases  # noqa: E402
 import quality_gates  # noqa: E402
 import state  # noqa: E402
 
@@ -214,6 +216,14 @@ def closed_waits(slug, m):
     return out
 
 
+def busy(m):
+    """A live loop or a wave of checks proves one commit: the stack must not move the branch under it."""
+    wave, live = m.get("wave") or {}, part(m, "build", "live")
+    if state.flow_on(m, "wave") and wave.get("open") and not wave.get("end"):
+        return f"a wave of checks runs: {', '.join(wave['open'])}"
+    return "the live loop runs" if state.flow_on(m, "live_cases") and live == "active" else ""
+
+
 def idle_worktree(m, also=""):
     """The worktree, when a script may commit in it: no worker, nothing uncommitted, the right branch
     (or the branch `also`)."""
@@ -304,6 +314,8 @@ def sync(slug, mid, m):
     closed = closed_waits(slug, m)
     if closed:
         return CLOSED, f"closed: {', '.join(closed)}"
+    if busy(m):
+        raise Stop(WAIT, busy(m))
     wt, ref, late = idle_worktree(m), st["ref"], []
     head = sha_of(wt, f"refs/heads/{ref}")
     if not head:
@@ -355,20 +367,34 @@ def gh(*args):
     return r.stdout
 
 
-def check_ready(slug, mid, m):
-    """The owner may merge what is ready: every gate saw this commit, and GitHub has it."""
+def on_its_own(m):
+    """(worktree, branch, head) of a mission that is not built on another one any more."""
     if m.get("stack"):
         raise Stop(REFUSED, "still built on missions that are not merged: the PR stays a draft")
     wt, branch = worktree_of(m), part(m, "worktree", "branch")
     if not wt or not branch:
         raise Stop(REFUSED, "the mission has no worktree or branch")
-    head, seen = sha_of(wt, "HEAD"), proved(slug, m)
-    # the review runs again after every change that counts, so when it does not, no gate does
-    if not seen or (seen != head and not covers_of(m)("review", seen, head)):
-        raise Stop(REFUSED, f"a gate did not pass {head[:10]}: gate-needed says which one must run; the PR stays a draft")
+    return wt, branch, sha_of(wt, "HEAD")
+
+
+def check_pushed(m):
+    """What both ends of a draft ask: stack-pr --ready and pr-ready of a wave."""
+    wt, branch, head = on_its_own(m)
     remote = git(wt, "ls-remote", "origin", f"refs/heads/{branch}").stdout.split()
     if not remote or remote[0] != head:
         raise Stop(REFUSED, f"{head[:10]} is not pushed; the PR stays a draft")
+
+
+def check_ready(slug, mid, m):
+    """The owner may merge what is ready: every gate saw this commit, and GitHub has it."""
+    if state.flow_on(m, "wave"):
+        raise Stop(REFUSED, "a mission with a wave ends its draft with pr-ready")
+    wt, _, head = on_its_own(m)
+    seen = proved(slug, m)
+    # the review runs again after every change that counts, so when it does not, no gate does
+    if not seen or (seen != head and not covers_of(m)("review", seen, head)):
+        raise Stop(REFUSED, f"a gate did not pass {head[:10]}: gate-needed says which one must run; the PR stays a draft")
+    check_pushed(m)
 
 
 def pr(slug, mid, m, ready=False):
@@ -433,7 +459,10 @@ def reset(x):
     stages = x["stages"]
     build = stages.setdefault("build", {})
     build.update(status="pending", done=0)
-    build.pop("live", None)
+    for key in ("live", "live_passed_head"):
+        build.pop(key, None)
+    if state.flow_on(x, "live_cases"):
+        live_cases.start_again(x)
     stages["review"].update(status="pending", verdict="")  # rounds goes on: the reports of the old rounds stay
     stages["pr"] = {"status": "pending", "number": 0, "url": "", "greptile": "", "worker": ""}
     stages["precheck"] = {"status": "pending", **{k: v for k, v in stages["precheck"].items() if k == "method"}}
@@ -441,6 +470,20 @@ def reset(x):
         stages[stage] = {"status": "pending"}
     for key in ("wave", "pr_closed", "stack", "restart"):
         x.pop(key, None)
+
+
+def put_away(slug, mid, branch):
+    """The files that runs of the old branch left go into a folder of their own: a new run must not find them. The mission text,
+    the frozen cases, the reports and the fix requests stay."""
+    import wave  # only here: wave imports this module
+    d = os.path.join(state.ROOT, state.FILES, slug, mid)
+    names = (*live_cases.RUN_FILES, *wave.RUN_FILES, "changed-since-*.md", "not-checked.md", "pr-title.txt", "pr-body.md", "pr-body-rest.md",
+             "pr-comments.json", "greptile-review*", "pr-final.json")
+    old = os.path.join(d, f"before-{branch.replace('/', '-')}")
+    for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        if os.path.isfile(os.path.join(d, f)) and any(fnmatch.fnmatch(f, n) for n in names):
+            os.makedirs(old, exist_ok=True)
+            os.replace(os.path.join(d, f), os.path.join(old, f))
 
 
 def pr_state(m):
@@ -488,6 +531,8 @@ def restart(slug, mid, m):
     if pr_state(m) == "OPEN":
         gh("close", str(part(m, "pr", "number")), "--repo", m["owner_repo"], "--comment",
            f"Closed: a change that this one was built on was closed. The work starts again on the branch `{branch}`, and a new pull request follows.")
+
+    put_away(slug, mid, branch)
 
     def change(x):
         reset(x)

@@ -267,6 +267,23 @@ def read_json(path):
     return doc if isinstance(doc, dict) else {}
 
 
+# ---------- start again on a new branch (stack-restart) ----------
+RUN_FILES = ("base-run.json", "base-part.json", "base-gaps.md", "live-run.json", "live-part.json", "precheck-cases.json", "proof-table.html")
+
+
+def start_again(m):
+    """The fields of an old branch. The frozen list stays, because the spec is the same. Nothing that a run found stays."""
+    stages = m.setdefault("stages", {})
+    old, frozen = stages.get("preflight") or {}, bool(m.get("cases_hash"))
+    writing = old.get("status") == "active" and old.get("writer") not in (None, "", "done")
+    keep = {k: old[k] for k in ("choices", "removed", "notes") if old.get(k)}
+    if frozen or writing:
+        keep.update({k: old[k] for k in ("writer", "named", "writer_try") if k in old})
+    if frozen and old.get("writer") != "choices":  # "rewrite" and "wrong" came from runs of the old code
+        keep.update(writer="done", **({"named": ""} if "named" in old else {}))
+    stages["preflight"] = {"status": "active" if frozen or writing else "skipped", **keep}
+
+
 # ---------- base run ----------
 def base_table(cases, rows, rewritten):
     """{"ok", "rewrite", "already", "before", "bench"} -> case ids (design: table of the base run).

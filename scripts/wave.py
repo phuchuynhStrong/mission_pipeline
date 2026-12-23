@@ -11,6 +11,7 @@ import argparse, contextlib, fcntl, hashlib, io, json, os, re, time
 
 import check_worktree
 import flow_rules
+import stack
 import state
 
 ORDER = ("review", "precheck", "greptile", "ui_code", "ui_review")  # also the order of the reports in one fix request
@@ -26,6 +27,10 @@ OWNER = ("needs_user", "stop", "failed")  # the owner decides
 LIMIT_MIN = {"review": 90, "ui_code": 60, "greptile": 90, "precheck": 240, "ui_review": 90}
 # the start of the lane text "<role> <name>" of each check; Greptile has a worker only after it wrote
 LANES = {"review": "review ", "ui_code": "ui code", "precheck": "precheck ", "ui_review": "ui review"}
+
+
+# what the runs of one branch leave in the files of the mission
+RUN_FILES = ("precheck-part*.json", "precheck-joined.*", "precheck-fixes*.diff", "wave-card.md", "accepted.md", "pr-text-last.json", "pr-body-put.md")
 
 
 # ---------- rules of a wave ----------
@@ -314,9 +319,10 @@ def cmd_start(a, _, ops):
         word, gates = outcome(wave, head) if wave else ("ended", [])
         if word not in ("ended", "old"):  # a new wave would throw away what these checks found or still do
             raise ops.Refused(f"the wave of {wave['head'][:10]} is not over ({word}: {', '.join(gates)}): run wave-result")
-        checks = ["review", "greptile"] + (["precheck"] if state.mission_tickets(m) else [])
-        if ask(ops, ops.cmd_ui_changed, a, m)[1].startswith("yes"):
+        checks, ui = ["review", "greptile"] + (["precheck"] if state.mission_tickets(m) else []), ask(ops, ops.cmd_ui_changed, a, m)[1].startswith("yes")
+        if ui:
             checks += ["ui_code", "ui_review"]
+        pictures = "ui_review" in checks
         run, skipped = {}, {}
         for g in (g for g in ORDER if g in checks):
             try:
@@ -327,9 +333,17 @@ def cmd_start(a, _, ops):
         if "ui_review" in run and "precheck" not in run and not ops.stage(m, "precheck", "path"):
             skipped["ui_review"] = "skip: no pictures; the UI check from the code stands"
             del run["ui_review"]
+            pictures = False
         m, at = state.load(a.slug, a.id), state.now()  # gate-needed saved the mission
         m["wave"] = {"head": head, "at": at, "open": list(run), "results": {}, "end": "",
                      "gates": {g: {"at": at} for g in run if g != "ui_review" or "precheck" not in run}}
+        if not pictures:  # as point 1c of step 8b: no UI file, or no picture to look at
+            st = m.setdefault("stages", {}).setdefault("ui_review", {})
+            if ui:
+                set_pass(m, "ui_review", head, ops)
+            st["status"] = "done" if ui else "skipped"
+        elif ops.stage(m, "ui_review", "status") == "skipped":  # it was skipped for older code
+            m["stages"]["ui_review"]["status"] = "pending"
         state.save(a.slug, a.id, m)
         print(json.dumps({"head": head, "open": list(run), "run": run, "skipped": skipped, "running": False}))
 
@@ -476,8 +490,9 @@ def cmd_again(a, _, ops):
             wave["kept"] = wave["results"]["ui_review"]
         for g in gates:
             wave["results"].pop(g)
-            st, _, passed = ops.gate_fields(m, g)
+            st, started, passed = ops.gate_fields(m, g)
             st.pop(passed, None)
+            st[started] = wave["head"]
             wave["gates"].pop(g, None)
         wave["gates"][a.gate] = {"at": state.now()}
         wave["open"] = [g for g in ORDER if g in wave["open"] + gates]
@@ -819,9 +834,13 @@ def cmd_pr_ready(a, _, ops):
         word, gates = outcome({**wave, "end": "" if wave.get("end") == "pass" else wave.get("end")}, head)
         if word != "pass":
             raise ops.Refused(f"the wave has not passed on the newest commit ({word} {', '.join(gates)})".replace(" )", ")"))
-        if m.get("stack"):
-            raise ops.Refused("still built on missions that are not merged: the PR stays a draft")
         pr, n = m["stages"]["pr"], ops.pr_number(m)
+        try:  # the reasons of stack-pr --ready
+            stack.check_pushed(m)
+            if pr.get("draft") and state.flow_on(m, "stack"):
+                stack.pr(a.slug, a.id, m)  # the branch that it points to can be gone
+        except stack.Stop as e:
+            raise ops.Refused(str(e))
         if pr.get("draft"):
             gh(ops, "pr", "ready", n, "--repo", m.get("owner_repo") or "")
             pr["draft"] = False

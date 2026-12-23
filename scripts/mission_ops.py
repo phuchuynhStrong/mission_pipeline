@@ -934,6 +934,8 @@ def cmd_gate_pass(a, m):
 def cmd_stack(a, m):
     """stack-start, stack-sync, ...: the work is in stack.py."""
     code, line = stack.run(a.cmd, a.slug, a.id, m, **({"ready": a.ready} if a.cmd == "stack-pr" else {}))
+    if a.cmd == "stack-sync" and code in (0, stack.AWAITED_CONFLICT):
+        line += base_moved(a)
     print(line, file=sys.stderr if code == 3 else sys.stdout)
     return code
 
@@ -1381,6 +1383,34 @@ def cmd_live_watch(a, m):
         time.sleep(a.interval)
 
 
+def base_moved(a):
+    """After stack-sync: the code before the change is the stack, and it can have new code of an awaited mission. Before the live
+    loop every case must run on it again; after it only the older defects, because only they excuse a failure of today."""
+    m = state.load(a.slug, a.id)
+    old, wt = stage(m, "preflight", "commit"), stage(m, "worktree", "path")
+    if not (m.get("stack") and frozen_hash(m) and old and wt):
+        return ""
+    now = git(wt, "merge-base", "HEAD", m["stack"]["ref"]).stdout.strip()
+    files = git(wt, "diff", "--name-only", old, now).stdout.splitlines() if now != old else []
+    if flow_rules.change_kind(files) not in ("ui", "logic"):
+        return ""
+    doc, cases = live_cases.read_json(live_file(a, "base-run.json")), last_frozen(a, m)
+    rows = doc.get("cases") or {}
+    gone = [c["id"] for c in cases if c["id"] in rows and (not os.path.exists(live_file(a, LIVE_RUN)) or c["id"] in older_defects(a, cases))]
+    if gone:  # the file first: after a stop here the same command does the rest
+        state.write_json(live_file(a, "base-run.json"), {**doc, "commit": now, "cases": {k: r for k, r in rows.items() if k not in gone}})
+
+    def moved(stages):
+        stages["preflight"]["commit"] = now
+        if gone:
+            stages["preflight"].update(status="active", prover="")
+            if (stages.get("build") or {}).get("live") == "done":
+                stages["build"]["live"] = ""
+
+    live_store(a, moved)
+    return f"; base run again: {', '.join(gone)}" if gone else ""
+
+
 def cmd_base_needed(a, m):
     """Which cases have no base result for their text of now. Exit 0 = run them, 4 = none. --again: also the ones that could not run."""
     cases = frozen_cases(a, m)
@@ -1466,7 +1496,8 @@ def cmd_live_start(a, m):
     run = live_cases.read_json(p)
     rule, files = live_change(m, wt, head)
     have = live_cases.valid(run.get("cases"), cases)
-    new = [c["id"] for c in cases if c["id"] not in have]
+    older = older_defects(a, cases)  # a failure that is no older defect any more runs again
+    new = [c["id"] for c in cases if c["id"] not in have or (have[c["id"]]["result"] == "fail" and c["id"] not in older)]
     if rule == "skip":
         if not new:
             print("skip: nothing changed that a case can see")
@@ -1482,7 +1513,7 @@ def cmd_live_start(a, m):
         return 0
     out = live_file(a, "changed-since-live.md")
     state.write_text(out, "# Changed since the cases passed\n\n" + "".join(f"- {f}\n" for f in files) +
-                     (f"\nCases with a new text, run them too: {', '.join(new)}\n" if new else ""))
+                     (f"\nCases with a new text or no valid result, run them too: {', '.join(new)}\n" if new else ""))
     print(f"run changed: {out}")
     return 0
 

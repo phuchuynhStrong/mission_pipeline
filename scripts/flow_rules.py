@@ -233,18 +233,27 @@ def gate_rule(gate, kind):
 
 # ---------- is a mission proved ----------
 def proved_head(m, covers=None):
-    """The head on which every gate that the mission needs has passed, else "". Reads only the *started_head and
-    *passed_head fields. covers(gate, seen, head) says that a pass on `seen` is still valid on `head` (gate-needed skips
+    """The head on which every gate that the mission needs has passed, else "". Reads the *started_head and
+    *passed_head fields, and with live cases or a wave also what those two say about the loop, the frozen list and an open check. covers(gate, seen, head) says that a pass on `seen` is still valid on `head` (gate-needed skips
     that gate); without it only passes on one and the same head count."""
     m = m if isinstance(m, dict) else {}
     if m.get("stage") in ("build", "done", "aborted") or m.get("pr_closed") or m.get("choices_pending"):
         return ""
+    stages, wave = m.get("stages") or {}, m.get("wave") or {}
+    if wave.get("open") and not wave.get("end"):  # a check of the wave still runs
+        return ""
+    build, frozen = stages.get("build") or {}, ""
+    if (m.get("flow") or {}).get("live_cases") is True:
+        if build.get("live") not in ("done", "skipped"):
+            return ""
+        frozen = m.get("cases_hash") or ""
     fields = {}
     for gate, (stage, prefix) in GATE_STAGES.items():
         st = (m.get("stages") or {}).get(stage) or {}
         if st.get(prefix + "started_head"):  # it runs, or it did not pass
             return ""
-        fields[gate] = (st.get(prefix + "passed_head") or "", st.get("status"))
+        same_list = gate not in CASE_GATES or not frozen or st.get("cases_hash") == frozen
+        fields[gate] = (st.get(prefix + "passed_head") or "" if same_list else "", st.get("status"))
 
     def passed(gate, head):
         seen = fields[gate][0]
@@ -256,8 +265,12 @@ def proved_head(m, covers=None):
     if fields["owner_page"][1] != "skipped":  # the fast lane skips it, in step 8b.2 of each round
         needed.append("owner_page")
     pictures = fields["ui_review"][1]
+    # the head of the live loop; "" after a loop that no case could run in: then the precheck is the proof
+    loop = (build.get("live_passed_head") or "") if build.get("live") == "done" and (m.get("flow") or {}).get("live_cases") is True else ""
     for head in dict.fromkeys(fields[g][0] for g in needed):  # the review first: every change that counts runs it again
         if not head or not all(passed(g, head) for g in needed):
+            continue
+        if loop and loop != head and not (covers and covers("precheck", loop, head)):  # the rule of live-start
             continue
         # no UI file changed; or the pictures passed; or there was no new picture and the check from the code passed
         if pictures == "skipped" or passed("ui_review", head) or (pictures == "done" and passed("ui_code", head)):

@@ -829,6 +829,10 @@ class PrTest(WaveCase):
 exit 0
 """)
 
+    def start(self):  # W1 pushes before the wave starts
+        git("-C", self.wt, "push", "-q", "origin", "HEAD:refs/heads/feature/m1-x")
+        return super().start()
+
     def calls(self):
         return [c.strip("\n").split("\n") for c in self.read(self.log).split("---\n") if c.strip()]
 
