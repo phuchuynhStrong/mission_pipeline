@@ -87,7 +87,7 @@ The lane tells which wave a worker belongs to. **No lane → its verdict is not 
 | `ui_review` | ui reviewer | `ui`, `review r<n>` | `{report_path}` = `stages.precheck.path`; `stages.ui_review.status=active` |
 
 `{ui_files}` = the files of `mission_ops.py ui-changed`. The two UI checks never share a report file. Their `{previous_reports}` = all earlier UI reviews and
-fix requests, and `<files>/accepted.md` when it exists: what the user accepted, so that he is not asked twice.
+fix requests, and `<files>/accepted.md` when it exists: what the user accepted, and on which commit, so that he is not asked twice.
 The report is a `precheck-joined.json` → add to the spec of the UI reviewer, the ticket post and the owner page: "The precheck ran in parts. Each
 case names in `runFolder` the folder of its report; its image paths start from there. `precheck-joined.md` beside it is the overview."
 
@@ -98,20 +98,24 @@ code stay in the mission's worktree, so no check changes the files of another.
 
 1. `precheck-pick`, then `precheck-split`. `{"parts": []}` → one worker. Else one worker for each part.
 2. For each worker `precheck-worktree [--part <k>]`. In its spec `{worktree_path}` = `path` and `{fixes_path}` = `fixes_path`. The same command again
-   (after a restart) prints the same worktree. Tell the user each line of `warnings` with a notice: `not copied` = a file of the list is not in the
-   mission's worktree; `kept, not clean` = an older worktree has work in it. It stays, and this precheck uses another one.
+   (after a restart) prints the same worktree. Tell the user each line of `warnings` with a notice: `not copied` = a file of the list was left out, with the
+   reason; `the copy list is empty` comes one time for a mission; `kept, not clean` = an older worktree has work in it. It stays, and this precheck uses another one.
    Exit 3 → a notice with the reason. An older precheck worker still runs → stop it as in W5, then again. Any other reason → store `--verdict failed` with `--head`.
-3. Start it as in step 8b, still with `--worktree name:<id>`, and add to its spec:
+3. Start it as in step 8b, still with `--worktree name:<id>`, and add to its spec (every worker, also each of the parts 1 to n):
 
 > Your terminal opens in another worktree of this repo. Work only in {worktree_path}: it is yours alone, detached on the commit to check. It can be fresh:
 > get the packages and generate the missing code first, also when generated files are there.
+> The worktree has no branch, so the tool can not find the base by itself: pass `--base origin/{base_branch}` to each worktree command of the method that
+> reads the change (autogate: `autogate-worktrees`, actions snapshot and make; wb-ai-check: `worktrees`, snapshot and make). Do not ask for the base.
+> A build stops because a git-ignored file is missing: do not copy or read it from another worktree. Finish with `BLOCKED` and the name of the file.
 
-**The copy list** (`check-worktree-config`) names git-ignored files that a build needs, for example env files. It is empty by default. Set it only
+**The copy list** (`check-worktree-config`) names git-ignored files that a build needs, for example env files. A file that git does not ignore in the new
+worktree too is never copied. The list is empty by default. Set it only
 on the user's words. Never open or print these files: they can hold secrets.
 
-**Clean up** at Finish and Abort, before the mission's own worktree is removed: `precheck-worktree-remove`. Between two waves they stay, so the next
+**Clean up** at Finish (before the mission's own worktree is removed) and at Abort (last): `precheck-worktree-remove`. Between two waves they stay, so the next
 build is faster. Exit 5 (`kept: <path>`) → a notice with the path and end the step: the user looks at it. Never `--force`, never delete it yourself.
-Exit 3 = a precheck still runs: wait for its `worker_done`.
+Exit 3 = a precheck still runs. Finish: wait for its `worker_done`. Abort: run it after `state.py abort`, which ends the lanes of the stopped workers.
 
 **Several devices.** `live_devices` is 1 by default. A higher value is only for a precheck tool that builds the app one time and installs it on several
 devices: two builds of the same app at the same time on one Mac are not proved. Keep it at 1 until a real run shows more. For each part: lane
@@ -193,7 +197,7 @@ running: a notice. Then the result line, and arm `wave-watch` again while a chec
 ## W8. All passed
 
 1. `pr-text --scope <scope>`: the title and the text of the reviewer go on the open PR. `written` and `same` (the reviewer made no new text) → go on.
-   `kept` (somebody changed the text by hand) → a notice, go on: it stays. Non-zero exit → a notice, wait for the user's word.
+   `kept: title` or `kept: body` (somebody changed that part by hand) → a notice, go on: it stays. The first body ("The checks of this change still run") is always replaced. Non-zero exit → a notice, wait for the user's word.
 2. `pr-ready`. `ready` → point 3. `greptile: ...` → Greptile was silent on the draft, and it can write now: W1 point 5. Only Greptile runs then.
    It is silent again → the wave passes, and `pr-ready` prints `ready`. (`stages.pr.greptile_draft` remembers it: the scripts write it, not you.) Tell the user one time, with a notice: `Greptile wrote nothing on a draft;
    wave-config draft_pr=off opens a normal PR`. Exit 3 → `wave-result`. Any other exit → GitHub: a notice, wait for the user's word.
