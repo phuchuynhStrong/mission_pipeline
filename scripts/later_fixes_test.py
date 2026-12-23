@@ -458,6 +458,14 @@ class IntegrationBranchTest(Case):
         self.run_ok()
         self.assertEqual(self.shas("m2"), [fix])
 
+    def test_a_commit_with_an_old_date_after_the_merge_takes_nothing_from_the_mission(self):
+        self.merge("integ", day=2)
+        self.commit("lib/z.dart", "z\n", "feat: written on another clock", day=-0.5)
+        fix = self.commit("lib/a.dart", ALPHA_FIXED, "fix: alpha", day=4)
+        self.push_all()
+        self.run_ok()
+        self.assertEqual(self.shas(), [fix])
+
     def test_integration_branch_that_was_deleted_after_its_merge(self):
         self.merge("integ", day=2)
         fix = self.commit("lib/a.dart", ALPHA_FIXED, "fix: alpha", day=4)

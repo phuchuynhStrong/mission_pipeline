@@ -134,6 +134,10 @@ def git(repo, *args, timeout=None, stdin=None, env=None):
     return r.stdout
 
 
+def is_ancestor(repo, sha, ref):
+    return subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", sha, ref], capture_output=True).returncode == 0
+
+
 def default_branch(repo):
     """The branch that origin/HEAD names, or "" when this clone does not have it."""
     try:
@@ -188,8 +192,7 @@ class Repo:
         return [b for b in dict.fromkeys([base, self.default]) if b]
 
     def has(self, branch, sha):
-        return branch in self.refs and subprocess.run(
-            ["git", "-C", self.path, "merge-base", "--is-ancestor", sha, self.refs[branch]], capture_output=True).returncode == 0
+        return branch in self.refs and is_ancestor(self.path, sha, self.refs[branch])
 
     def seen_until(self, branch, end):
         return self.status[branch] == "fetched" or self.tip_at.get(branch, 0) >= end
@@ -215,7 +218,13 @@ def mission_commits(repo, sha):
         return full, parents[0], {full}
     older = []
     if repo.default in repo.refs:  # a branch that merged the default branch in holds commits of other people
-        older = git(repo.path, "rev-list", "-1", "--first-parent", f"--until={int(at) - 1}", repo.refs[repo.default], "--").split()
+        start = repo.refs[repo.default]
+        while start:
+            start = git(repo.path, "rev-list", "-1", "--first-parent", f"--until={int(at) - 1}", start, "--").strip()
+            if start and not is_ancestor(repo.path, full, start):
+                older = [start]
+                break
+            start = start and f"{start}^"  # it has an old date but came after the merge
     return full, parents[0], {full, *git(repo.path, "rev-list", parents[1], f"^{parents[0]}", *(f"^{c}" for c in older), "--").split()}
 
 
