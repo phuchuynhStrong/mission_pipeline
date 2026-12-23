@@ -5,6 +5,11 @@ mission_ops.py later-fixes calls this module. For each line of the metrics log i
 default branch, when the mission is there too) inside the window after the merge, have a fix word in the title, and change or delete
 product lines that git blame gives to the mission.
 The result is ROOT/later-fixes.json (form: inbox/CONTRACT.md "Later fixes").
+
+Known limits:
+- A title that names a bug or a fix only as a topic ("feat: show the bug list", "in fixed places") counts. --not-a-defect takes it out.
+- A second pull request of a mission counts as an outside fix when it has no metrics line.
+- A branch that came to the base with a fast-forward has no merge commit: only its last commit is known as the mission's.
 """
 import collections, concurrent.futures, datetime, json, os, re, subprocess, time
 
@@ -287,7 +292,29 @@ def read_doc():
         raise Refused(f"bad file {OUT}: {e}")
     if not isinstance(doc, dict) or not isinstance(doc.get("lines", {}), dict):
         raise Refused(f"bad file {OUT}")
-    return doc
+    good = lambda e: isinstance(e, dict) and isinstance(e.get("fixes"), list) and all(
+        isinstance(f, dict) and isinstance(f.get("sha"), str) for f in e["fixes"])
+    return {**doc, "lines": {lid: e for lid, e in doc.get("lines", {}).items() if good(e)}}  # a bad entry is read again
+
+
+def readable_lines():
+    """The metrics lines that name a mission. Each other line gives one notice, one time."""
+    good, bad = {}, []
+    for lid, line in state.read_metrics().items():
+        m, trace = line.get("mission"), line.get("trace")
+        if isinstance(m, dict) and all(isinstance(m.get(k), str) and m[k] for k in ("repo_slug", "id")) and isinstance(trace, (dict, type(None))):
+            good[lid] = line
+        else:
+            bad.append(f"later-fixes skipped the metrics line {lid}: it names no mission")
+    if bad:
+        try:
+            told = {n.get("line") for n in state.read_notices().values()}
+            for text in bad:
+                if text not in told:
+                    state.notice_add("metrics", text)
+        except SystemExit:
+            pass  # state.py has printed that the notices file is bad
+    return good
 
 
 def change_doc(change):
@@ -308,8 +335,7 @@ def change_doc(change):
 
 
 def mission_of(line):
-    mm = line.get("mission") or {}
-    return mm.get("repo_slug") or "", mm.get("id") or ""
+    return line["mission"]["repo_slug"], line["mission"]["id"]
 
 
 def where(line):
@@ -383,7 +409,7 @@ def run(days=14, fetch=True, now=None):
         raise Refused("--days must be 1 or more")
     now = time.time() if now is None else now
     doc = read_doc()
-    lines, entries, commits = state.read_metrics(), {}, {}
+    lines, entries, commits = readable_lines(), {}, {}
     older = doc.get("lines") or {}
     owner, own = {}, collections.defaultdict(set)
     places, todo = {}, collections.defaultdict(lambda: collections.defaultdict(dict))  # todo: {repo: {base: {line id: line}}}

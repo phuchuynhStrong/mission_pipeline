@@ -631,6 +631,39 @@ class BadInputTest(Case):
         self.assertEqual((out["complete"], out["with_later_fix"], out["unreadable"]), (2, 1, 1))
         self.assertEqual((len(self.shas("m1")), self.shas("m2")), (1, []))
 
+    def test_a_bad_metrics_line_is_skipped_with_one_notice(self):
+        self.mission()
+        self.push()
+        good = {"kind": "line", "merged_at": iso(START), "merge_sha": "a" * 40}
+        bad = [{"mission": "text"}, {"mission": None}, {"mission": {"repo_slug": 1, "id": []}}, {"mission": {"repo_slug": "app", "id": "x"}, "trace": "text"}]
+        with open(os.path.join(self.root, "metrics.jsonl"), "a") as f:
+            for i, extra in enumerate(bad):
+                f.write(json.dumps({**good, "id": f"L-bad{i}", **extra}) + "\n")
+        for _ in range(2):  # the second run says nothing new
+            self.assertEqual(self.run_ok()["complete"], 1)
+        self.assertEqual(sorted(self.doc()["lines"]), ["L-m1"])
+        with open(os.path.join(self.root, "notices.jsonl")) as f:
+            self.assertEqual([json.loads(x)["line"].split(":")[0] for x in f], [f"later-fixes skipped the metrics line L-bad{i}" for i in range(4)])
+
+    def test_a_bad_notices_file_does_not_stop_the_run(self):
+        with open(os.path.join(self.root, "metrics.jsonl"), "w") as f:
+            f.write(json.dumps({"kind": "line", "id": "L-bad", "mission": "text"}) + "\n")
+        with open(os.path.join(self.root, "notices.jsonl"), "w") as f:
+            f.write("{not json\n")
+        self.assertEqual(self.run_ok()["complete"], 0)
+
+    def test_a_bad_entry_of_the_result_file_is_read_again(self):
+        self.mission()
+        fix = self.commit("lib/a.dart", ALPHA_FIXED, "fix: x", day=1)
+        self.push()
+        for bad in ({"days": 14, "complete": True}, {"days": 14, "complete": True, "fixes": [{"title": "no sha"}]}, "text", None):
+            with open(self.out, "w") as f:
+                json.dump({"lines": {"L-m1": bad, "L-gone": bad}}, f)
+            self.assertEqual(self.ops("--not-a-defect", "abcdef1").returncode, 3)
+            self.run_ok()
+            self.assertEqual(self.shas(), [fix])
+            self.assertEqual(sorted(self.doc()["lines"]), ["L-m1"])
+
     def test_an_error_keeps_the_older_result(self):
         self.mission(day=55)
         self.commit("lib/a.dart", ALPHA_FIXED, "fix: x", day=56)
