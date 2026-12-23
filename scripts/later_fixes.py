@@ -5,6 +5,11 @@ mission_ops.py later-fixes calls this module. For each line of the metrics log i
 default branch, when the mission is there too) inside the window after the merge, have a fix word in the title, and change or delete
 product lines that git blame gives to the mission.
 The result is ROOT/later-fixes.json (form: inbox/CONTRACT.md "Later fixes").
+
+Known limits:
+- A title that names a bug or a fix only as a topic ("feat: show the bug list", "in fixed places") counts. --not-a-defect takes it out.
+- A second pull request of a mission counts as an outside fix when it has no metrics line.
+- A branch that came to the base with a fast-forward has no merge commit: only its last commit is known as the mission's.
 """
 import collections, concurrent.futures, datetime, json, os, re, subprocess, time
 
@@ -14,11 +19,16 @@ import state
 OUT = os.path.join(state.ROOT, "later-fixes.json")
 DAY = 86400
 SHA = re.compile(r"[0-9a-f]{7,64}")
-FIX_TITLE = re.compile(r"\b(?:(?:hot|bug)?fix(?:es)?|bugs?|regressions?|reverts?)\b", re.I)
-STYLE = (".css", ".scss")
+FIX_TITLE = re.compile(r"\b(?:(?:hot|bug)?fix(?:es|ed|ing)?|bugs?|regressions?|reverts?)\b", re.I)
+STYLE = (".css", ".scss", ".less", ".html")  # what a person sees, beside the code files of quality_gates
+DOCS = re.compile(r"(?:^|/)docs?/", re.I)
+HASH = (".py", ".rb")  # their comments start with #
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@")
 BLAMED = re.compile(r"([0-9a-f]{40,64}) \d+ \d+")
+PR_NUMBER = re.compile(r"\(#\d+\)")
+OWN_REFS = "refs/later-fixes/"  # in the clone of the user: no other command reads or writes them
 FETCH_TIMEOUT_S = 300
+REBASE_S = 60  # two commits of one author within this time came to the base together
 
 
 class Refused(Exception):
@@ -35,25 +45,40 @@ def is_fix_title(title):
 
 
 def is_product(path):
-    return quality_gates._is_prod_code(path) or (path.lower().endswith(STYLE) and not quality_gates.TEST_PATH_RE.search(path))
+    return quality_gates._is_prod_code(path) or (
+        path.lower().endswith(STYLE) and not quality_gates.TEST_PATH_RE.search(path) and not DOCS.search(path))
+
+
+def is_comment(path, text):
+    """A line that is only a comment, by its first characters. A text block without a mark on each line is read as code."""
+    low, text = path.lower(), text.strip()
+    if low.endswith(HASH):
+        return text.startswith("#")
+    if low.endswith(".html"):
+        return text.startswith("<!--")
+    if low.endswith((".css", ".scss", ".less")):
+        return text.startswith(("/*", "*/")) or (text.startswith("//") and not low.endswith(".css"))
+    return text.startswith(("//", "/*", "*/", "* ")) or text == "*"
 
 
 def removed_lines(diff):
     """{old path: [old line numbers]} of the product lines that a -U0 diff changes or deletes. A line that the same diff adds
-    again only moved (or got another indent), and a line with no letter or digit says nothing: both are left out."""
+    again in a product file only moved (or got another indent). A comment, or a line with no letter or digit, says nothing."""
     removed, added = [], collections.Counter()
-    path, old_left, new_left, number = None, 0, 0, 0
+    path, new_path, old_left, new_left, number = None, None, 0, 0, 0
     for raw in diff.split("\n"):
         if old_left and raw.startswith("-"):
-            if path and is_product(path):
+            if path and is_product(path) and not is_comment(path, raw[1:]):
                 removed.append((path, number, " ".join(raw[1:].split())))
             old_left, number = old_left - 1, number + 1
         elif new_left and raw.startswith("+"):
-            added[" ".join(raw[1:].split())] += 1
+            if new_path and is_product(new_path):
+                added[" ".join(raw[1:].split())] += 1
             new_left -= 1
-        elif raw.startswith("--- "):
+        elif raw.startswith(("--- ", "+++ ")):
             name = raw[4:].rstrip("\t")  # git ends a name that has a space with a tab
-            path = name[2:] if name.startswith("a/") else None  # /dev/null: a new file
+            name = name[2:] if name.startswith(("a/", "b/")) else None  # /dev/null: a new or a deleted file
+            path, new_path = (name, None) if raw[0] == "-" else (path, name)
         elif m := HUNK.match(raw):
             number, old_left, new_left = int(m[1]), int(m[2] or 1), int(m[3] or 1)
     out = {}
@@ -98,10 +123,10 @@ def summary(doc):
 
 
 # ---------- git ----------
-def git(repo, *args, timeout=None):
+def git(repo, *args, timeout=None, stdin=None, env=None):
     try:
         r = subprocess.run(["git", "-C", repo, "-c", "core.quotePath=false", *args], capture_output=True, text=True, errors="replace",
-                           timeout=timeout, env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"})
+                           timeout=timeout, input=stdin, env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C", **(env or {})})
     except subprocess.TimeoutExpired:
         raise Unreadable(f"git {args[0]}: no answer after {timeout} s")
     if r.returncode != 0:
@@ -109,33 +134,110 @@ def git(repo, *args, timeout=None):
     return r.stdout
 
 
+def is_ancestor(repo, sha, ref):
+    return subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", sha, ref], capture_output=True).returncode == 0
+
+
+def default_branch(repo):
+    """The branch that origin/HEAD names, or "" when this clone does not have it."""
+    try:
+        return git(repo, "symbolic-ref", "-q", "refs/remotes/origin/HEAD").strip().removeprefix("refs/remotes/origin/")
+    except Unreadable:
+        return ""
+
+
+def ssh_env(repo):
+    """Nobody can answer a question of ssh here. A command that the user has set stays as it is."""
+    if os.environ.get("GIT_SSH_COMMAND") or os.environ.get("GIT_SSH"):
+        return {}
+    try:
+        git(repo, "config", "--get", "core.sshCommand")
+        return {}
+    except Unreadable:
+        return {"GIT_SSH_COMMAND": "ssh -o BatchMode=yes"}
+
+
+def fetch_branch(repo, branch):
+    """"fetched", "gone" (origin answered that it has no such branch) or "failed". It writes only an own ref: a fetch of
+    another mission at the same time must not fail on origin/<branch> or FETCH_HEAD."""
+    try:
+        git(repo, "fetch", "--quiet", "--refmap=", "--no-write-fetch-head", "--no-tags", "origin",
+            f"+refs/heads/{branch}:{OWN_REFS}{branch}", timeout=FETCH_TIMEOUT_S, env=ssh_env(repo))
+        return "fetched"
+    except Unreadable as e:
+        return "gone" if "couldn't find remote ref" in str(e) else "failed"
+
+
+class Repo:
+    """The branches of one repo that the missions need: their bases and the default branch."""
+
+    def __init__(self, path, bases, fetch):
+        self.path, self.default = path, default_branch(path)
+        self.refs, self.tip_at, self.status = {}, {}, {}  # each by branch name
+        for branch in sorted({*bases, self.default} - {""}):
+            self.status[branch] = fetch_branch(path, branch) if fetch else "failed"
+            own = f"{OWN_REFS}{branch}"
+            tips = {ref: at for ref in (own, f"refs/remotes/origin/{branch}") if (at := self._time(ref)) is not None}
+            if tips:  # without a fetch the ref that git moved last is the newer one
+                ref = own if self.status[branch] == "fetched" else max(tips, key=tips.get)
+                self.refs[branch], self.tip_at[branch] = ref, tips[ref]
+
+    def _time(self, ref):
+        try:
+            return int(git(self.path, "log", "-n1", "--format=%ct", ref, "--"))
+        except Unreadable:
+            return None
+
+    def branches(self, base):
+        return [b for b in dict.fromkeys([base, self.default]) if b]
+
+    def has(self, branch, sha):
+        return branch in self.refs and is_ancestor(self.path, sha, self.refs[branch])
+
+    def seen_until(self, branch, end):
+        return self.status[branch] == "fetched" or self.tip_at.get(branch, 0) >= end
+
+
 def mission_commits(repo, sha):
-    """(merge sha, its first parent, the mission's commits): merge^1..merge^2, or the commit itself for a squash."""
+    """(merge sha, its first parent, the mission's commits): the merge and merge^1..merge^2 without what the default branch had
+    before, or the commit itself for a squash."""
     if not isinstance(sha, str) or not SHA.fullmatch(sha):
         raise Unreadable("no merge commit in the metrics line")
     try:
-        full, *parents = git(repo, "rev-list", "--parents", "-n1", sha, "--").split()
+        full, *parents = git(repo.path, "rev-list", "--parents", "-n1", sha, "--").split()
     except Unreadable:
         raise Unreadable(f"the repo does not have the merge commit {sha[:9]}")
     if not parents:
         raise Unreadable("the merge commit has no parent")
+    written, at, title = git(repo.path, "log", "-n1", "--format=%at %ct %s", full, "--").strip().split(" ", 2)
     if len(parents) == 1:
+        before = int(git(repo.path, "log", "-n1", "--format=%ct", parents[0], "--"))
+        # GitHub ends the title of a squash with the PR number and gives it one date. A rebase keeps the author date
+        if not PR_NUMBER.search(title) and (written != at or abs(int(at) - before) <= REBASE_S):
+            raise Unreadable("a rebase merge: the commits of the mission are not known")
         return full, parents[0], {full}
-    return full, parents[0], set(git(repo, "rev-list", f"{parents[0]}..{parents[1]}", "--").split())
+    older = []
+    if repo.default in repo.refs:  # a branch that merged the default branch in holds commits of other people
+        start = repo.refs[repo.default]
+        while start:
+            start = git(repo.path, "rev-list", "-1", "--first-parent", f"--until={int(at) - 1}", start, "--").strip()
+            if start and not is_ancestor(repo.path, full, start):
+                older = [start]
+                break
+            start = start and f"{start}^"  # it has an old date but came after the merge
+    return full, parents[0], {full, *git(repo.path, "rev-list", parents[1], f"^{parents[0]}", *(f"^{c}" for c in older), "--").split()}
 
 
-class Base:
-    """The commits of one branch of origin since the oldest mission that is read."""
+class Tree:
+    """The commits of some branches of origin since the oldest mission that is read."""
 
-    def __init__(self, repo, ref, boundary):
+    def __init__(self, repo, refs, boundary):
         self.repo, self.boundary, self.commits = repo, boundary, {}
-        for row in git(repo, "log", "--format=%H%x1f%P%x1f%ct%x1f%s", f"{boundary}..{ref}", "--").split("\n"):
+        for row in git(repo, "log", "--format=%H%x1f%P%x1f%ct%x1f%s", *refs.values(), f"^{boundary}", "--").split("\n"):
             if row:
                 sha, parents, at, title = row.split("\x1f", 3)
                 self.commits[sha] = (parents.split(), int(at), title)
-        self.tip, self.tip_at = git(repo, "log", "-n1", "--format=%H %ct", ref, "--").split()
-        self.tip_at = int(self.tip_at)
-        self.landed = self._landed()
+        self.landed = {b: self._landed(git(repo, "rev-parse", ref).strip()) for b, ref in refs.items()}
 
     def reach(self, start, seen=()):
         """start and its ancestors inside the range, without those in `seen`."""
@@ -147,9 +249,9 @@ class Base:
                 todo += self.commits[c][0]
         return out
 
-    def _landed(self):
+    def _landed(self, tip):
         """{sha: time it came to the branch}: the time of the first commit on the first-parent line that holds it."""
-        chain, c = [], self.tip
+        chain, c = [], tip
         while c in self.commits:
             chain.append(c)
             c = (self.commits[c][0] or [None])[0]
@@ -168,9 +270,24 @@ class Base:
                    "--src-prefix=a/", "--dst-prefix=b/", fix, "--")
         for path, numbers in removed_lines(diff).items():
             ranges = [arg for first, last in runs_of(numbers) for arg in ("-L", f"{first},{last}")]
-            text = git(self.repo, "blame", "-w", "-M", "--porcelain", *ranges, f"{self.boundary}..{parents[0]}", "--", path)
+            text = git(self.repo, "blame", "-w", "--no-textconv", "--porcelain", *ranges, f"{self.boundary}..{parents[0]}", "--", path)
             counts.update(m[1] for row in text.split("\n") if (m := BLAMED.match(row)))
         return counts
+
+    def patch_id(self, sha):
+        patch = git(self.repo, "show", "--format=", "--no-color", "--no-ext-diff", "--no-textconv", sha, "--")
+        return git(self.repo, "patch-id", "--stable", stdin=patch).split()[0]
+
+    def one_of_each(self, fixes, branches):
+        """Without the second commit of a fix that was cherry-picked to the other branch. fixes: oldest landing first."""
+        if len(fixes) < 2 or len(branches) < 2:
+            return fixes
+        out, on = [], lambda f: {b for b in branches if f["sha"] in self.landed[b]}
+        ids = {f["sha"]: self.patch_id(f["sha"]) for f in fixes}
+        for f in fixes:
+            if not any(ids[f["sha"]] == ids[g["sha"]] and not on(f) & on(g) for g in out):
+                out.append(f)
+        return out
 
 
 # ---------- run ----------
@@ -184,7 +301,29 @@ def read_doc():
         raise Refused(f"bad file {OUT}: {e}")
     if not isinstance(doc, dict) or not isinstance(doc.get("lines", {}), dict):
         raise Refused(f"bad file {OUT}")
-    return doc
+    good = lambda e: isinstance(e, dict) and isinstance(e.get("fixes"), list) and all(
+        isinstance(f, dict) and isinstance(f.get("sha"), str) for f in e["fixes"])
+    return {**doc, "lines": {lid: e for lid, e in doc.get("lines", {}).items() if good(e)}}  # a bad entry is read again
+
+
+def readable_lines():
+    """The metrics lines that name a mission. Each other line gives one notice, one time."""
+    good, bad = {}, []
+    for lid, line in state.read_metrics().items():
+        m, trace = line.get("mission"), line.get("trace")
+        if isinstance(m, dict) and all(isinstance(m.get(k), str) and m[k] for k in ("repo_slug", "id")) and isinstance(trace, (dict, type(None))):
+            good[lid] = line
+        else:
+            bad.append(f"later-fixes skipped the metrics line {lid}: it names no mission")
+    if bad:
+        try:
+            told = {n.get("line") for n in state.read_notices().values()}
+            for text in bad:
+                if text not in told:
+                    state.notice_add("metrics", text)
+        except SystemExit:
+            pass  # state.py has printed that the notices file is bad
+    return good
 
 
 def change_doc(change):
@@ -205,8 +344,7 @@ def change_doc(change):
 
 
 def mission_of(line):
-    mm = line.get("mission") or {}
-    return mm.get("repo_slug") or "", mm.get("id") or ""
+    return line["mission"]["repo_slug"], line["mission"]["id"]
 
 
 def where(line):
@@ -227,82 +365,51 @@ def where(line):
     raise Unreadable("no readable mission file")
 
 
-def ref_of(branch):
-    return f"refs/remotes/origin/{branch}"
-
-
-def default_branch(repo):
-    """The branch that origin/HEAD names, or "" when this clone does not have it."""
-    try:
-        return git(repo, "symbolic-ref", "-q", ref_of("HEAD")).strip().removeprefix(ref_of(""))
-    except Unreadable:
-        return ""
-
-
-def fetch_branch(repo, branch):
-    """True when origin gave the branch now. Else the older ref is still good for a window that ended before its last commit."""
-    try:
-        git(repo, "fetch", "--quiet", "origin", f"+refs/heads/{branch}:{ref_of(branch)}", timeout=FETCH_TIMEOUT_S)
-        return True
-    except Unreadable:
-        return False
-
-
-def is_on(repo, sha, branch):
-    return subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", sha, ref_of(branch)], capture_output=True).returncode == 0
-
-
-def read_repo(repo, items, commits, own, days, fetch, now):
-    """Entries of the missions of one repo. items: {line id: (line, base)}; commits: {line id: (merge, first parent, commits)}.
-    A mission is read on the default branch when its merge is there: after an integration branch is merged, its fixes land there."""
-    default = default_branch(repo)
-    branches = {base for _, base in items.values()} | ({default} if default else set())
-    fetched = {b for b in sorted(branches) if fetch and fetch_branch(repo, b)}
-    out, by_branch = {}, collections.defaultdict(dict)
-    for lid, (_, base) in items.items():
-        branch = next((b for b in (default, base) if b and is_on(repo, commits[lid][0], b)), None)
-        if branch:
-            by_branch[branch][lid] = items[lid]
-        else:
+def read_base(repo, base, items, commits, own, days, older, now):
+    """Entries of the missions of one base. items: {line id: line}; commits: {line id: (merge, first parent, commits)};
+    older: the entries of the last run. A mission is read on its base and on the default branch, when its merge is there:
+    the fixes of an integration branch land on the default branch after its merge, and a fix can wait on the base."""
+    out, on = {}, {lid: [b for b in repo.branches(base) if repo.has(b, commits[lid][0])] for lid in items}
+    for lid in items:
+        if not on[lid]:
             out[lid] = Unreadable(f"the merge commit is not on origin/{base}")
-    for branch, some in by_branch.items():
-        try:
-            out.update(read_branch(repo, branch, some, commits, own, days, branch in fetched, now))
-        except Unreadable as e:
-            out.update({lid: e for lid in some})
-    return out
-
-
-def read_branch(repo, branch, items, commits, own, days, fetched, now):
-    boundary = git(repo, "merge-base", "--octopus", *{commits[lid][1] for lid in items}).strip()
-    tree = Base(repo, ref_of(branch), boundary)
-    on_base = {}  # {base: {sha: time it landed there}}: a fix can reach the default branch long after its own base
-    for base in {base for _, base in items.values()} - {branch}:
-        try:
-            on_base[base] = Base(repo, ref_of(base), boundary).landed
-        except Unreadable:
-            pass  # deleted after its merge
-    landed = lambda c, base: min(tree.landed[c], on_base.get(base, {}).get(c, tree.landed[c]))
-    end = {lid: state.ms_of(line["merged_at"]) / 1000 + days * DAY for lid, (line, _) in items.items()}
-    wanted = {}
-    for lid, (line, base) in items.items():
-        before = tree.reach(commits[lid][0])
-        wanted[lid] = [c for c, (parents, _, title) in tree.commits.items()
-                       if len(parents) < 2 and is_fix_title(title) and c not in before and c not in own[mission_of(line)]
-                       and landed(c, base) <= end[lid]]
+    items = {lid: line for lid, line in items.items() if on[lid]}
+    if not items:
+        return out
+    boundary = git(repo.path, "merge-base", "--octopus", *{commits[lid][1] for lid in items}).strip()
+    tree = Tree(repo.path, {b: repo.refs[b] for b in repo.branches(base) if any(b in on[lid] for lid in items)}, boundary)
+    base_gone = repo.status[base] == "gone"
+    wanted, end = {}, {}
+    for lid, line in items.items():
+        end[lid] = state.ms_of(line["merged_at"]) / 1000 + days * DAY
+        before, wanted[lid] = tree.reach(commits[lid][0]), {}
+        for c, (parents, at, title) in tree.commits.items():
+            landings = [tree.landed[b][c] for b in on[lid] if c in tree.landed[b]]
+            if not landings or len(parents) > 1 or not is_fix_title(title) or c in before or c in own[mission_of(line)]:
+                continue
+            if base_gone and c not in tree.landed.get(base, ()):
+                landings.append(at)  # nobody can say when it came to a deleted branch: its commit time is the nearest
+            if min(landings) <= end[lid]:
+                wanted[lid][c] = min(landings)
     todo = sorted({c for cs in wanted.values() for c in cs})
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
         blamed = dict(zip(todo, pool.map(tree.blame, todo)))
-    out = {}
-    for lid, (line, base) in items.items():
+    for lid, line in items.items():
         fixes = []
-        for at, c in sorted((landed(c, base), c) for c in wanted[lid]):
+        for at, c in sorted((at, c) for c, at in wanted[lid].items()):
             n = sum(blamed[c][x] for x in commits[lid][2])
             if n:
                 at = datetime.datetime.fromtimestamp(at, datetime.timezone.utc).isoformat()
                 fixes.append({"sha": c, "title": tree.commits[c][2], "at": at, "lines": n, "mission": None})
-        out[lid] = {"days": days, "merged_at": line["merged_at"], "error": None, "fixes": fixes,
-                    "complete": now >= end[lid] and (fetched or tree.tip_at >= end[lid])}
+        fixes = tree.one_of_each(fixes, on[lid])
+        if base_gone or base not in repo.refs:  # what an older run saw on the base cannot be read again
+            known = {f["sha"] for f in fixes}
+            fixes += [f for f in (older.get(lid) or {}).get("fixes", [])
+                      if f["sha"] not in known and f["sha"] not in tree.commits and (state.ms_of(f.get("at")) or 0) / 1000 <= end[lid]]
+        # a deleted base gets no more fixes; it closes the window only together with a default branch that has the mission
+        seen = all(repo.seen_until(b, end[lid]) or (b == base and base_gone and repo.default in on[lid] and b != repo.default)
+                   for b in repo.branches(base))
+        out[lid] = {"days": days, "merged_at": line["merged_at"], "complete": now >= end[lid] and seen, "error": None, "fixes": fixes}
     return out
 
 
@@ -311,27 +418,43 @@ def run(days=14, fetch=True, now=None):
         raise Refused("--days must be 1 or more")
     now = time.time() if now is None else now
     doc = read_doc()
-    lines, entries, commits = state.read_metrics(), {}, {}
-    owner, own, groups = {}, collections.defaultdict(set), collections.defaultdict(dict)
-    for lid, line in sorted(lines.items(), key=lambda kv: state.ms_of(kv[1].get("merged_at")) or 0):
-        old = (doc.get("lines") or {}).get(lid) or {}
-        done = old.get("complete") and old.get("days") == days
+    lines, entries, commits = readable_lines(), {}, {}
+    older = doc.get("lines") or {}
+    owner, own = {}, collections.defaultdict(set)
+    places, todo = {}, collections.defaultdict(lambda: collections.defaultdict(dict))  # todo: {repo: {base: {line id: line}}}
+    ordered = sorted(lines.items(), key=lambda kv: state.ms_of(kv[1].get("merged_at")) or 0)  # oldest merge first
+    for lid, line in ordered:
+        done = (older.get(lid) or {}).get("complete") and older[lid].get("days") == days
         try:
             if state.ms_of(line.get("merged_at")) is None:
                 raise Unreadable("no merge time in the metrics line")
-            repo, base = where(line)
-            commits[lid] = mission_commits(repo, line.get("merge_sha"))
+            places[lid] = repo, base = where(line)
+            todo[repo]  # a repo with only complete lines still tells which mission made a fix
+            if not done:
+                todo[repo][base][lid] = line
         except Unreadable as e:
             if not done:
+                entries[lid] = e
+    repos = {path: Repo(path, set(bases), fetch and bool(bases)) for path, bases in todo.items()}
+    for lid, line in ordered:
+        if lid not in places:
+            continue
+        path, base = places[lid]
+        try:
+            commits[lid] = mission_commits(repos[path], line.get("merge_sha"))
+        except Unreadable as e:
+            if todo[path].get(base, {}).pop(lid, None):
                 entries[lid] = e
             continue
         own[mission_of(line)] |= commits[lid][2]
         for c in commits[lid][2]:
-            owner.setdefault(c, mission_of(line)[1])  # oldest merge first
-        if not done:
-            groups[repo][lid] = (line, base)
-    for repo, items in groups.items():
-        entries.update(read_repo(repo, items, commits, own, days, fetch, now))
+            owner.setdefault(c, mission_of(line)[1])
+    for path, bases in todo.items():
+        for base, items in bases.items():
+            try:
+                entries.update(read_base(repos[path], base, items, commits, own, days, older, now))
+            except Unreadable as e:
+                entries.update({lid: e for lid in items})
 
     def change(disk):
         mine = {}

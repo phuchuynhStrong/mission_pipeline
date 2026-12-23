@@ -254,7 +254,7 @@ test('laterFixesSummary: share of the complete missions, open windows and unread
   const s = laterFixesSummary(lines, { updated: 'u', not_a_defect: ['s2'], lines: {
     a: entry(true, [fix('s1', { mission: 'm-b' }), fix('s2')]), b: entry(true, [fix('s2')]), c: entry(false, [fix('s3')]),
     d: entry(false, [], { error: 'the repo folder is gone' }), gone: entry(true, [fix('s4')], { merged_at: '2026-11-30T00:00:00Z' }) } });
-  assert.deepEqual([s.complete, s.with_fix, s.open, s.unreadable, s.pct, s.days, s.updated], [3, 2, 1, 1, 67, 14, 'u']);
+  assert.deepEqual([s.complete, s.with_fix, s.open, s.unreadable, s.days, s.updated], [3, 2, 1, 1, 14, 'u']);
   assert.deepEqual(s.rows.map((r) => [r.line_id, r.complete, r.fixes.map((f) => f.sha)]), [['c', false, ['s3']], ['a', true, ['s1']], ['gone', true, ['s4']]]);
   assert.equal(s.rows[1].mission.id, 'm-a');
   assert.equal(s.rows[1].fixes[0].url, 'https://github.com/o/r/commit/s1');
@@ -262,9 +262,23 @@ test('laterFixesSummary: share of the complete missions, open windows and unread
   assert.equal(s.rows[2].mission, null); // the line is not in the log any more
 });
 
-test('laterFixesSummary: no complete mission is no share, not 0%', () => {
-  const s = laterFixesSummary([line('a')], { lines: { a: entry(false, [fix('s1')]) } });
-  assert.deepEqual([s.pct, s.complete, s.open], [null, 0, 1]);
+test('laterFixesSummary: no share below 10 complete missions', () => {
+  const at = (n) => {
+    const lines = { o1: entry(false, [fix('s1')]), o2: entry(false) };
+    for (let i = 0; i < n; i++) lines['c' + i] = entry(true, i === 0 ? [fix('s2')] : []);
+    const s = laterFixesSummary([], { updated: 'u', lines });
+    return [s.pct, s.detail];
+  };
+  assert.deepEqual(at(0), [null, 'too few closed windows (0 of 10) · 2 windows open']);
+  assert.deepEqual(at(1), [null, 'too few closed windows (1 of 10) · 2 windows open']);
+  assert.deepEqual(at(9), [null, 'too few closed windows (9 of 10) · 2 windows open']);
+  assert.deepEqual(at(10), [10, '1 of 10 · 2 windows open']);
+});
+
+test('laterFixesSummary: the text names one open window, unreadable missions and a count that did not run', () => {
+  const s = laterFixesSummary([], { updated: 'u', lines: { a: entry(false), b: entry(false, [], { error: 'x' }) } });
+  assert.equal(s.detail, 'too few closed windows (0 of 10) · 1 window open · 1 not readable');
+  assert.equal(laterFixesSummary([], null).detail, 'not counted yet');
 });
 
 test('readLaterFixes: no file, a broken file and bad entries do not break the page', async () => {
@@ -277,5 +291,5 @@ test('readLaterFixes: no file, a broken file and bad entries do not break the pa
   }
   writeFileSync(join(home, 'later-fixes.json'), JSON.stringify({ lines: { a: null, b: { complete: true }, c: entry(true, [null, fix('s1')]) }, not_a_defect: 'x' }));
   const s = (await health({ home, evals: join(home, 'none'), now: () => NOW })).later_fixes;
-  assert.deepEqual([s.complete, s.with_fix, s.pct], [2, 1, 50]);
+  assert.deepEqual([s.complete, s.with_fix, s.pct], [1, 1, null]); // an entry with no list of fixes is not "no fix"
 });

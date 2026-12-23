@@ -93,8 +93,10 @@ A lane event is a mission event with a `lane` key:
 ## Later fixes — scripts/later_fixes.py
 - File: `<PIPELINE_HOME>/later-fixes.json`, written only by `mission_ops.py later-fixes [--days 14] [--no-fetch] | --not-a-defect <sha>` (under `later-fixes.lock`, by replace):
   `{"updated", "not_a_defect":[sha], "lines":{<metrics line id>:{days, merged_at, complete, error: null|text, fixes:[{sha, title, at (time it landed on the base), lines, mission: id|null (outside the factory)}]}}}`.
-- `complete` = the window has passed on a base that is new enough; such a line is not read again (only when `--days` differs). `error` = the mission cannot be read now; it is in no count.
-- `readLaterFixes(home) → doc|null`, `laterFixesSummary(lines, doc) → {complete, with_fix, open, unreadable, pct|null, days|null, updated|null, rows:[{line_id, mission|null, complete, fixes:[... + url|null]}]}`.
+- The fixes come from `origin/<base>` and the default branch, for each of them that has the merge; a cherry-pick to both is one fix. `at` = its first landing.
+  The command fetches into `refs/later-fixes/<branch>` of the clone and changes no other ref.
+- `complete` = the window has passed and both branches are new enough; such a line is not read again (only when `--days` differs). `error` = the mission cannot be read now; it is in no count.
+- `readLaterFixes(home) → doc|null`, `laterFixesSummary(lines, doc) → {complete, with_fix, open, unreadable, detail (the text of the tile), pct|null (null below 10 complete missions), days|null, updated|null, rows:[{line_id, mission|null, complete, fixes:[... + url|null]}]}`.
   `not_a_defect` commits are in no count and in no row. All merges count, no 30-day window. The hub has no `later_fixes`: the page then shows no tile.
 
 ## Precheck A/B — scripts/state.py

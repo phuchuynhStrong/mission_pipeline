@@ -7509,12 +7509,10 @@ body.chat-open #chat-drawer { display: flex; }
           h("td", { class: "num" + lead(r[3], r[4], r[5], 1) }, r[2], r[7] ? h("small", {}, r[7]) : null)))))));
   }
   function laterFixTile(lf) {
-    const detail = !lf.updated ? "not counted yet" : lf.with_fix + " of " + lf.complete + " · " + lf.open + (lf.open === 1 ? " window open" : " windows open") +
-      (lf.unreadable ? " · " + lf.unreadable + " not readable" : "");
     const b = h("button", { type: "button", class: "metric", id: "lf-tile", "aria-expanded": String(lfOpen), "aria-controls": "lfix" },
       h("div", { class: "ml" }, "Missions with a later fix"),
       h("div", { class: "mv" }, lf.pct == null ? "—" : String(lf.pct), lf.pct == null ? null : h("small", {}, "%")),
-      h("div", { class: "md" }, detail));
+      h("div", { class: "md" }, str(lf.detail)));
     b.addEventListener("click", () => { lfOpen = !lfOpen; renderHealth(); $("lf-tile").focus(); });
     return b;
   }
