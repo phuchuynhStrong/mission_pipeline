@@ -36,6 +36,7 @@ test('only a card with choices is an early choices card', () => {
 
 test('page, server and script know the station, and use the same words', () => {
   assert.ok(STATIONS.includes('early_choices'));
+  assert.ok(STATIONS.includes('bench'));
   assert.match(html, /early_choices: "Early choices"/);
   const py = /STATIONS = \[([^\]]+)\]/.exec(read('../../scripts/state.py'))[1];
   assert.deepEqual([...py.matchAll(/"([a-z_]+)"/g)].map((m) => m[1]), STATIONS);

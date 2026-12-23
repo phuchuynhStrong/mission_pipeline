@@ -90,6 +90,27 @@ class PrecheckTest(unittest.TestCase):
         self.assertEqual(fr.precheck_verdict({"cases": [unit, live, {**live, "result": "failed"}]})["next"], "stop")
 
 
+    def test_frozen_cases_need_a_row_and_an_older_defect_does_not_stop(self):
+        frozen = [("VC-01", "Row"), ("VC-02", "Button")]
+        ok = {"id": "R-C1", "vc": "VC-01", "result": "passed"}
+        v = fr.precheck_verdict({"cases": [ok]}, frozen)
+        self.assertEqual((v["next"], v["not_checked"]), ("go", ["VC-02 Button — no result"]))
+        bad = {"id": "VC-02", "result": "failed"}
+        self.assertEqual(fr.precheck_verdict({"gate": "RED", "cases": [ok, bad]}, frozen)["next"], "stop")
+        v = fr.precheck_verdict({"gate": "RED", "cases": [ok, bad]}, frozen, ["VC-02"])
+        self.assertEqual((v["next"], v["why"]), ("go", "1 passed, 0 failed, 0 not checked, 1 failed before AND after this change"))
+        for reasons, nxt in ((["VC-02 failed"], "go"), (["case R-C2 failed: the button"], "go"), (["VC-02 failed", "unit U1 fails on head"], "stop"),
+                             (["the app has a crash"], "stop"), (["VC-01 failed"], "stop")):
+            doc = {"gate": "RED", "gateReasons": reasons, "cases": [ok, {"id": "R-C2", "vc": "VC-02", "result": "failed"}]}
+            self.assertEqual(fr.precheck_verdict(doc, frozen, ["VC-02"])["next"], nxt, reasons)
+        extra = {"id": "R-C5", "title": "VC-02 again on tablet", "result": "passed"}
+        self.assertEqual(fr.precheck_verdict({"cases": [ok, extra]}, frozen)["not_checked"], ["VC-02 Button — no result"])
+        self.assertEqual(fr.precheck_verdict({"cases": [extra]}, frozen)["not_checked"], ["VC-01 Row — no result"])  # no row has a vc
+        own = {"id": "C9", "title": "A new defect", "result": "failed"}
+        self.assertEqual(fr.precheck_verdict({"cases": [ok, bad, own]}, frozen, ["VC-02"])["next"], "stop")
+        self.assertEqual([fr.vc_of(c) for c in (ok, bad, own, {"title": "VC-07 x"}, {"id": "VC-1a"})],
+                         ["VC-01", "VC-02", "", "VC-07", ""])
+
     def test_open_items_with_a_dash_in_the_name(self):
         old = ["Sort — newest first — no data", "Tab — photo — no login", "Tab — note"]
         doc = {"cases": [{"title": "Sort — newest first", "result": "passed"}]}
@@ -129,6 +150,53 @@ class GatesAgainTest(unittest.TestCase):
         }
         for kind, row in table.items():
             self.assertEqual(tuple(fr.gate_rule(g, kind) for g in gates), row, kind)
+
+
+class ProvedHeadTest(unittest.TestCase):
+    """proved_head: the head on which every gate that the mission needs has passed."""
+
+    def m(self, head="h1", **stages):
+        st = {"review": {"passed_head": head}, "pr": {"passed_head": head}, "precheck": {"passed_head": head},
+              "ui_review": {"passed_head": head, "code_passed_head": head}, "handoff": {"passed_head": head}}
+        for name, change in stages.items():
+            st[name] = {**st[name], **change}
+        return {"stage": "ready", "ticket": "T-1", "risk_tier": "full", "stages": st}
+
+    def test_every_gate_on_one_head(self):
+        self.assertEqual(fr.proved_head(self.m()), "h1")
+        self.assertEqual(fr.proved_head({}), "")
+
+    def test_one_gate_that_did_not_pass_or_still_runs(self):
+        for name in ("review", "pr", "precheck", "handoff"):
+            self.assertEqual(fr.proved_head(self.m(**{name: {"passed_head": ""}})), "", name)
+            self.assertEqual(fr.proved_head(self.m(**{name: {"started_head": "h1"}})), "", name)
+        self.assertEqual(fr.proved_head(self.m(ui_review={"code_started_head": "h1"})), "")
+
+    def test_a_mission_that_went_back_or_ended(self):
+        for change in ({"stage": "build"}, {"stage": "aborted"}, {"stage": "done"}, {"pr_closed": True}, {"choices_pending": "A2: x"}):
+            self.assertEqual(fr.proved_head({**self.m(), **change}), "", change)
+
+    def test_gates_that_the_mission_does_not_need(self):
+        self.assertEqual(fr.proved_head({**self.m(precheck={"passed_head": ""}), "ticket": ""}), "h1")
+        fast = {**self.m(handoff={"passed_head": "", "status": "skipped"}), "risk_tier": "fast"}
+        self.assertEqual(fr.proved_head(fast), "h1")
+        fast["stages"]["handoff"]["status"] = "pending"  # a new round: step 8b.2 did not decide yet
+        self.assertEqual(fr.proved_head(fast), "")
+        no_ui = {"passed_head": "", "code_passed_head": ""}
+        self.assertEqual(fr.proved_head(self.m(ui_review={**no_ui, "status": "skipped"})), "h1")
+        self.assertEqual(fr.proved_head(self.m(ui_review={**no_ui, "status": "pending"})), "")
+
+    def test_one_ui_check_can_stand_for_the_other(self):
+        # step 8b.1c: no new screenshot and the check from the code passed -> done without a pass of its own
+        self.assertEqual(fr.proved_head(self.m(ui_review={"passed_head": "", "status": "done"})), "h1")
+        self.assertEqual(fr.proved_head(self.m(ui_review={"passed_head": "", "status": "waiting_user"})), "")
+        self.assertEqual(fr.proved_head(self.m(ui_review={"code_passed_head": "h0"})), "h1")  # no code check once a PR is open
+
+    def test_an_older_pass_counts_only_when_it_still_covers_the_head(self):
+        m = self.m(review={"passed_head": "h2"})
+        self.assertEqual(fr.proved_head(m), "")
+        self.assertEqual(fr.proved_head(m, lambda gate, seen, head: (seen, head) == ("h1", "h2")), "h2")
+        self.assertEqual(fr.proved_head(m, lambda gate, seen, head: gate != "precheck" and (seen, head) == ("h1", "h2")), "")
 
 
 if __name__ == "__main__":

@@ -46,7 +46,7 @@ still merge on top. The table below shows the Claude default preset as reference
 | advisor (autopilot) | claude-fable-5-2 | medium | `path:<repo>` (`--keep-open`, reused via `--terminal`) | mission/epic, spec, plan, detail page, `advisor-log.md` | body `DECISION: <option or answer>` or `ESCALATE_HUMAN: <reason>`; `--report-path` decision note |
 | discuss (inbox Q&A) | opus | low | worktree or `path:<repo>` (`--keep-open`, reused via `--terminal`) | detail page, spec, diff, inbox thread | body `REPLIED: <summary>`; `--report-path` reply text |
 
-Task-spec templates: `references/roles.md`. Role agent/model/effort config: `references/providers.json` + `references/roles.json` (global provider in `~/.claude/pipeline/provider.json`, per-role overrides in `~/.claude/pipeline/roles.json`; resolve with `python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py role get <role> [--mission <slug> <id>]`). Fill every `{placeholder}`; a worker sees only its spec. In every role `{plugin_root}` = `${CLAUDE_PLUGIN_ROOT}`, `{slug}` = `<repo-basename>`, `{id}` = the mission id.
+Task-spec templates: `references/roles.md`. Role agent/model/effort config: `references/providers.json` + `references/roles.json` (global provider in `~/.claude/pipeline/provider.json`, per-role overrides in `~/.claude/pipeline/roles.json`; resolve with `python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py role get <role> [--mission <slug> <id>]`). Fill every `{placeholder}`; a worker sees only its spec. `{base_ref}` (what a diff starts from) = `origin/<base_branch>`; only when the state has the field `stack`, it is `stack/<id>` (`stack.ref`). In every role `{plugin_root}` = `${CLAUDE_PLUGIN_ROOT}`, `{slug}` = `<repo-basename>`, `{id}` = the mission id.
 
 **Terminals close when the job is done.** The moment a worker's `worker_done` is recorded in
 the state file, run `worker-release --dispatch <id>`. If the receipt says `retained` (Orca
@@ -117,6 +117,10 @@ default does not touch a running mission. A mission without `flow` has all switc
 - The user asks for a part on one mission → `--flow <name>=on` at `state.py new` (`=off` for without; repeat it for more names).
 - The user asks to change the default for new missions → `state.py flow set <name> on|off`. Never change it on your own.
   `state.py flow list` prints the defaults. Exit 3 = a bad name or value, nothing was written: tell the user.
+- `flow.live_cases` → `references/live-cases.md`, from the spec on: test cases from the ticket before the build, a base run beside the build, and a live loop that ends the build only when they pass.
+- `flow.wave` → `references/wave.md`, from the end of the build (with live cases: of the live loop) on: all checks at once, then one card or one fix round (steps 7, 8 and 8b).
+- `flow.stack` → `references/stack.md`, from the queue of an epic on: a child builds on awaited missions that are proved, but not merged yet. Read it also for a mission that a child with this switch waits for.
+- `flow.live_cases`, `flow.wave` or `flow.stack` on → for each risk level, before step 8b.3 and before each note that says "merge when you like" (also the one of the fast lane): `mission_ops.py risk-gate <repo-basename> <id>`. Exit 0 → go on. Exit 3 names what is missing → no card and no note: run it (`gate-needed` and 8b; with a wave W1), then the command again; the same line a second time → a notice, wait for the user's word. `state.py escalate --station risk_gate` refuses in the same way. The owner page failed → `stages.handoff.page_failed=true` first: then only the page may be missing. He declines a Greptile finding → `gate-pass --gate greptile`. Fast lane, in this order: `stages.handoff.status=skipped stages.handoff.risk=Low`, then (a stack without a wave) End of the draft of `stack.md`, then `risk-gate`, then the note of 8b.2; never `gate-needed --gate owner_page`. In step 1c `ui-changed` comes first: `no` → no `gate-needed` for a UI check.
 
 ## Loop
 
@@ -414,7 +418,7 @@ default does not touch a running mission. A mission without `flow` has all switc
      any) is answered. `CLOSED` without merge: `note="PR #<n> closed
      unmerged"`, `attention=null` (with `epic`: also `pr_closed=true`, then Epics E4), and in the same step `state.py escalate-close <repo-basename>
      <id> --reason 'PR #<n> closed unmerged'` (a Greptile item may still be open), tell the user
-     and wait for their word. Exit 2 (6 h without a
+     and wait for their word. They go on and the PR is open again → `state.py pr-reopened <repo-basename> <id>` (with `epic`, then Epics E4), and arm the watcher again. Exit 2 (6 h without a
      result): re-arm the watcher.
 8b. **Precheck, UI/UX review, owner page, risk gate** (stage `ready`, one after the other; the merge
    watcher keeps running). A mission with no ticket skips 1 (both precheck methods need a ticket) and starts at 1c.
@@ -544,7 +548,8 @@ default does not touch a running mission. A mission without `flow` has all switc
       `events+="ticket Dev Complete"`. Any other state stays as it is; tell the user its name. On
       `linear_invalid_state` leave it and tell the user; any other Linear error: follow the
       orca-linear Errors rules once, then tell the user. A ticket step never blocks Finish.
-   3. `orca worktree rm --worktree name:<id> --json`, never `--force`. Orca also deletes the
+   3. `flow.live_cases` on: first `mission_ops.py base-worktree <repo-basename> <id> --remove`. `flow.wave` on: first `mission_ops.py precheck-worktree-remove <repo-basename> <id>`. Exit 5 (`kept: <path>`) → a notice with the path, go on.
+      `orca worktree rm --worktree name:<id> --json`, never `--force`. Orca also deletes the
       local branch when it can prove it merged; otherwise the branch stays. On failure (e.g.
       uncommitted files) keep the worktree, add `; worktree kept: <error.code>` to the reason
       (the code only, no message text) and tell the user the full error.
@@ -565,6 +570,8 @@ default does not touch a running mission. A mission without `flow` has all switc
    `worker-stop` then `worker-abandon` when stop fails (active workers too), stop its
    watchers (`TaskStop`), then `state.py escalate-close <repo-basename> <id> --reason '<one
    line>'`, then `state.py abort <repo-basename> <id> --reason "<one line>"`.
+   `flow.live_cases` on: last `mission_ops.py base-worktree <repo-basename> <id> --remove`. `flow.wave` on: last `mission_ops.py precheck-worktree-remove <repo-basename> <id>`. Exit 5 (`kept: <path>`) → name the path with what was left behind.
+   `flow.stack` on: then `mission_ops.py stack-drop <repo-basename> <id>`.
    Tell the user what was left behind: untracked spec/plan files (if step 5 did not remove them), a worktree,
    a branch, an open PR. You delete nothing.
 
@@ -809,7 +816,7 @@ For each:
   `base_branch`), then E5 before step 6.
 Then `state.py epic blocked <repo-basename> <eid>` (`<stage>` is `aborted`, `done`, `pr-closed` or
 `missing`): each line `<waiter> <awaited> <stage>` whose
-waiter has no event `epic wait <awaited>` yet → `events+="epic wait <awaited>"`,
+waiter has no event `epic wait <awaited>` yet (one that is older than `epic wait over <awaited>` or `started again on …` does not count) → `events+="epic wait <awaited>"`,
 `attention.reason="waits for <TICKET>, which is <stage> without a merge"`, a notice, and the inbox item
 `state.py escalate <repo-basename> <waiter> --station epic_wait --question '<the reason>' --option
 'Drop the wait' --option 'Abort mission'` (`events+="inbox item <id>"`). "Drop the wait" →

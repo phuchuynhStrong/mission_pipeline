@@ -6,6 +6,7 @@
   precheck_verdict(doc)       go on, retry or stop after a dev precheck, and what was not checked
   change_kind(files, merges)  what a fix changed: nothing, docs, merge, tests, ui or logic
   gate_rule(gate, kind)       does this gate run again for that kind of change
+  proved_head(m)              the head on which every gate of the mission has passed
 """
 import re
 
@@ -97,15 +98,46 @@ def _case_name(c):
     return _line(c.get("title") or c.get("expected") or c.get("id") or "a case", 160)
 
 
-def precheck_verdict(doc):
+VC_RE = re.compile(r"^(VC-[0-9]+)\b")
+
+
+def title_counts(rows):
+    """May a title name the frozen case? Only when no row has the field vc: a tool that writes vc says itself which rows are frozen."""
+    return not any(isinstance(r, dict) and r.get("vc") for r in rows or [])
+
+
+def vc_of(case, by_title=True):
+    """The id of the frozen case that a result row belongs to, or "": its own field, else the start of its id or title."""
+    for key in ("vc", "case", "id", "title") if by_title else ("vc", "case", "id"):
+        m = VC_RE.match(str(case.get(key) or "").strip())
+        if m:
+            return m.group(1)
+    return ""
+
+
+def red_is_older(doc, cases, older):
+    """Is each reason that the tool gives for RED about an older defect, or about a case that did not run (that one is
+    on the list "not checked")? No reasons at all: the older failures are the only failures, so they are the reason."""
+    explained = older + [c for c in cases if _word(c.get("result")) not in PASS + FAIL]
+    names = {str(c.get(k)).strip() for c in explained for k in ("vc", "id", "case", "title") if str(c.get(k) or "").strip()}
+    reasons = [str(r) for r in doc.get("gateReasons") or doc.get("gate_reasons") or []]
+    return all(any(re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", r) for n in names) for r in reasons)
+
+
+def precheck_verdict(doc, frozen=(), failed_before=()):
     """{"next": "go"|"retry"|"stop", "why": one line, "passed", "failed", "not_checked": [lines]} from precheck.json or
     autogate.json. stop = a defect (a failed case, a unit test that fails on the head, gate RED) or an empty result.
     retry = live cases were planned and not one passed: the setup is broken (login, test data, stack, app start).
-    Replayed on 58 real stops: with no live pass the owner asked for a retry or a fix 9 of 12 times."""
+    Replayed on 58 real stops: with no live pass the owner asked for a retry or a fix 9 of 12 times.
+    With live cases: frozen = [(id, title)] that must have a row, else they are "not checked"; failed_before = ids that
+    failed before the mission: such a failure does not stop."""
     doc = doc if isinstance(doc, dict) else {}
     cases = [c for c in doc.get("cases") or [] if isinstance(c, dict)]
     units = [u for u in doc.get("unit") or [] if isinstance(u, dict)]
+    by_title = title_counts(cases)
     failed = [c for c in cases if _word(c.get("result")) in FAIL]
+    older = [c for c in failed if vc_of(c, by_title) in failed_before and vc_of(c, by_title)]
+    failed = [c for c in failed if c not in older]
     passed = [c for c in cases if _word(c.get("result")) in PASS]
     bad_units = [u for u in units if _word(u.get("head")) in FAIL]
     not_checked = []
@@ -118,14 +150,17 @@ def precheck_verdict(doc):
             x = _line(x.get("item") or x.get("text") or "") + (f" — {_line(x.get('reason'))}" if x.get("reason") else "")
         if _line(x) and _line(x) not in not_checked:
             not_checked.append(_line(x))
+    seen = {vc_of(c, by_title) for c in cases}
+    not_checked += [_line(f"{cid} {title}", 160) + " — no result" for cid, title in frozen if cid not in seen]
     live = [c for c in cases if _word(c.get("surface") or c.get("platform")) not in ("unit", "api")]
-    counts = f"{len(passed)} passed, {len(failed)} failed, {len(not_checked)} not checked"
+    counts = f"{len(passed)} passed, {len(failed)} failed, {len(not_checked)} not checked" + \
+        (f", {len(older)} failed before AND after this change" if older else "")
     nxt = "stop"
     if failed:
         why = f"{counts}; failed: {_case_name(failed[0])}"
     elif bad_units:
         why = f"{counts}; {len(bad_units)} unit test(s) fail on the head"
-    elif _word(doc.get("gate")) in FAIL:
+    elif _word(doc.get("gate")) in FAIL and not (older and red_is_older(doc, cases, older)):
         why = f"{counts}; the tool says RED"
     elif live and not any(_word(c.get("result")) in PASS for c in live):
         nxt, why = "retry", f"{counts}; not one of {len(live)} live cases ran: {_line(live[0].get('reason') or live[0].get('error') or 'no reason given')}"
@@ -148,6 +183,7 @@ def still_not_checked(old, doc, new):
 # gate -> (stage, prefix of its two fields <prefix>started_head and <prefix>passed_head)
 GATE_STAGES = {"review": ("review", ""), "ui_code": ("ui_review", "code_"), "greptile": ("pr", ""),
                "precheck": ("precheck", ""), "ui_review": ("ui_review", ""), "owner_page": ("handoff", "")}
+CASE_GATES = ("precheck", "owner_page")  # they also show the frozen cases: another list runs them again
 # Only text that no build, no app and no agent reads. Code or config in a "docs" folder is not a doc.
 DOC_RE = re.compile(r"(?:^|/)docs/(?:superpowers|plans|preparation|specs)/.*\.(?:md|html|ya?ml|svg|png|jpe?g|gif|webp)$|\.md$", re.I)
 PROMPT_RE = re.compile(r"(?:^|/)(?:skills?|agents?|commands|prompts?|rules|assets|content|\.claude|\.agents|\.cursor|\.github)/|(?:^|/)(?:CLAUDE|AGENTS|SKILL|GEMINI)\.md$", re.I)
@@ -193,3 +229,66 @@ def gate_rule(gate, kind):
     if gate not in RUNS_AGAIN[kind]:
         return "skip"
     return "changed" if gate == "precheck" and kind == "ui" else "all"
+
+
+# ---------- is a mission proved ----------
+def needed_gates(m):
+    """The gates that every mission of this kind passes; the UI checks have a rule of their own."""
+    stages = m.get("stages") or {}
+    out = ["review", "greptile"] + (["precheck"] if m.get("ticket") or m.get("tickets") else [])
+    # only the fast lane skips the page, in step 8b.2 of each round; a mission that was moved to the full lane needs it
+    if (stages.get("handoff") or {}).get("status") != "skipped" or m.get("risk_tier") != "fast":
+        out.append("owner_page")
+    return out
+
+
+def missing_gates(m, head, covers=None, page_may_fail=False, ui=None):
+    """What is not proved on this head, as names; [] = everything. covers(gate, seen, head) says that a pass on `seen` is still valid
+    on `head` (gate-needed skips that gate); without it only a pass on the same head counts. page_may_fail: an owner page that
+    failed on this code (stages.handoff.page_failed, started_head) is not missing, because the owner then gets the card without it. ui: does the change have a
+    UI file now (ui-changed)? A stored "skipped" can be of an older round. None = nobody asked: the stored word counts."""
+    m = m if isinstance(m, dict) else {}
+    stages, wave, out = m.get("stages") or {}, m.get("wave") or {}, []
+    of = lambda name: stages.get(name) or {}
+    live_on, build = (m.get("flow") or {}).get("live_cases") is True, of("build")
+    if m.get("stage") in ("done", "aborted"):
+        out.append("the mission is closed")
+    if m.get("stage") == "build" or build.get("status") == "active":
+        out.append("the build")
+    if m.get("pr_closed"):
+        out.append("an open pull request")
+    if m.get("choices_pending"):
+        out.append("a changed early choice")
+    if wave and wave.get("end") in (None, "", "fix"):  # a check still runs, or one result, also a wish of the owner, is no pass
+        bad = [g for g, r in (wave.get("results") or {}).items() if r.get("verdict") not in ("pass", "skipped", "none", "unknown", "accepted")]
+        if wave.get("open") or bad or wave.get("end") == "fix":
+            out.append(f"the wave of checks ({', '.join([*(wave.get('open') or []), *bad]) or 'its fix round'})")
+    fits = lambda gate, seen: bool(seen) and (seen == head or bool(covers and covers(gate, seen, head)))
+    if live_on:  # a loop that is done with no head: no case could run, then the precheck is the proof
+        seen = build.get("live_passed_head")
+        if build.get("live") not in ("done", "skipped") or (build["live"] == "done" and seen and not fits("precheck", seen)):
+            out.append("the live loop")
+    frozen, passed, needed = (m.get("cases_hash") or "") if live_on else "", {}, needed_gates(m)
+    optional = [g for g in ("owner_page",) if g not in needed] + (["ui_code", "ui_review"] if ui is False else [])  # a start of these says nothing
+    for gate, (stage, prefix) in GATE_STAGES.items():
+        st = of(stage)
+        same_list = gate not in CASE_GATES or not frozen or st.get("cases_hash") == frozen
+        passed[gate] = not st.get(prefix + "started_head") and same_list and fits(gate, st.get(prefix + "passed_head"))
+        excused = gate == "owner_page" and page_may_fail and st.get("page_failed") is True and fits(gate, st.get("started_head"))
+        if not excused and not passed[gate] and gate not in optional and (gate in needed or st.get(prefix + "started_head")):
+            out.append(gate)
+    # no UI file changed; or the pictures passed; or there was no new picture and the check from the code passed
+    pictures = of("ui_review").get("status")
+    if not (ui is False or (ui is None and pictures == "skipped") or passed["ui_review"] or (pictures == "done" and passed["ui_code"])) and "ui_review" not in out:
+        out.append("ui_review")
+    return out
+
+
+def proved_head(m, covers=None, ui=None):
+    """The head on which every gate that the mission needs has passed, else ""; covers and ui as in missing_gates."""
+    m = m if isinstance(m, dict) else {}
+    heads = []
+    for gate in needed_gates(m):  # the review first: every change that counts runs it again
+        stage, prefix = GATE_STAGES[gate]
+        heads.append(((m.get("stages") or {}).get(stage) or {}).get(prefix + "passed_head") or "")
+    return next((h for h in dict.fromkeys(heads) if h and not missing_gates(m, h, covers, ui=ui)), "")

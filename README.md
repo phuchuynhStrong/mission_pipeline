@@ -94,6 +94,11 @@ New parts of the flow are off until you switch them on: `live_cases`, `wave` and
 - `state.py flow list` prints the defaults for new missions; `state.py flow set <name> on|off` changes one
   (stored in `~/.claude/pipeline/flow.json`).
 - `state.py new ... --flow <name>=on|off` sets one part for one mission only.
+- `live_cases` (needs `mission_ops.py live-config` first): test cases are written from the ticket before the build, and the build is
+  done only when they pass on the running app. The owner page shows each case with a picture.
+- `wave`: all checks start together on a draft pull request. You get at most one card for all of them.
+- `stack` (epics only): a child starts when the missions it waits for have passed every check, before they are merged. Its
+  diff and its draft pull request show only its own work, and you get its risk gate only after they are merged.
 - A mission keeps the values it started with. A mission from before the switches has them all off.
 
 ## What the workers know about a ticket

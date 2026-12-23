@@ -6,6 +6,29 @@ on PATH and points HOME at a temp folder, so nothing touches real missions or Gi
 import json, os, stat, subprocess, sys, tempfile, unittest
 
 OPS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mission_ops.py")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I drops the script folder
+import gates  # noqa: E402
+
+CASES_OK = """<!-- cases:start -->
+### VC-01 The row shows
+family: main
+login: technician
+state: open
+data: a record
+open: /records/<id>
+source: ticket
+base: fails
+- [mobile] open the record
+expected: the row shows
+
+- no error case: it reads nothing
+- no permission case: no right
+- no empty case: never empty
+
+## Not covered
+none
+<!-- cases:end -->
+"""
 
 
 def git(*args, check=True):
@@ -1074,6 +1097,27 @@ class GateTest(OpsCase):
         self.assertEqual(self.ops("freeze-cases", "app", "m1").returncode, 3)
         self.write(self.spec, "<!-- cases:start -->\n<!-- cases:end -->\n")
         self.assertEqual(self.ops("freeze-cases", "app", "m1").returncode, 3)
+
+    def test_cases_file_has_its_own_gate_and_wins_at_the_freeze(self):
+        cases = os.path.join(self.files, "cases.md")
+        self.assertEqual(self.ops("gate", "app", "m1", "cases").returncode, 3)  # no config: no logins to check with
+        self.write(os.path.join(self.root, "live-cases.json"),
+                   json.dumps({"repo": "app", "app": "apps/one", "roles": ["technician", "limited"]}))
+        self.assertEqual(self.ops("gate", "app", "m1", "cases").returncode, 1)
+        self.write(cases, CASES_OK)
+        self.assertEqual(self.ops("gate", "app", "m1", "cases").stdout, "pass\n")
+        spec_hash = gates.cases_hash(gates.parse_cases(SPEC_OK)[0])
+        frozen = self.ops("freeze-cases", "app", "m1").stdout.strip()
+        self.assertEqual(frozen, gates.cases_hash(gates.parse_cases(CASES_OK)[0]))
+        self.assertNotEqual(frozen, spec_hash)
+        self.write(cases, "# Cases\n")
+        self.assertEqual(self.ops("freeze-cases", "app", "m1").returncode, 3)  # never falls back to the spec
+        one = CASES_OK.split("- no error")[0].replace("<!-- cases:start -->\n", "")
+        seven = "".join(one.replace("VC-01", f"VC-{i:02}") for i in range(1, 8))
+        self.write(cases, "<!-- cases:start -->\n" + seven + "- no error" + CASES_OK.split("- no error")[1])
+        self.assertEqual(self.ops("gate", "app", "m1", "cases").stdout, "pass\n")
+        self.set(risk_tier="fast")
+        self.assertEqual(self.ops("gate", "app", "m1", "cases").returncode, 1)
 
     def test_plan_gate_before_the_freeze_fails(self):
         self.assertEqual(self.ops("gate", "app", "m1", "plan").returncode, 1)

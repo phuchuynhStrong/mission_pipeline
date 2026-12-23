@@ -249,6 +249,7 @@ async function artifactsOf(m, filesDir) {
         if (/^review(?:-\d+)?\.md$/.test(fname)) add(fname.replace(/\.md$/, ''), 'path', join(filesDir, fname), true);
         else if (/^review(?:-\d+)?-fixes\.html$/.test(fname)) add(fname.replace(/\.html$/, ''), 'path', join(filesDir, fname), true);
         else if (/^ui-review-\d+\.md$/.test(fname)) add(fname.replace(/\.md$/, ''), 'path', join(filesDir, fname), true);
+        else if (/^precheck-fixes-\d+\.diff$/.test(fname)) add('precheck fixes ' + fname.match(/\d+/)[0], 'path', join(filesDir, fname), true);
         else if (/^fix-request-\d+\.md$/.test(fname)) add(fname.replace(/\.md$/, ''), 'path', join(filesDir, fname), true);
         else if (/^qa-handoff-[A-Za-z0-9_-]+\.html$/.test(fname)) {
           const tk = fname.slice('qa-handoff-'.length, -'.html'.length);
