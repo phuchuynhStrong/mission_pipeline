@@ -19,7 +19,7 @@ python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py live-needed <slug> <id> 
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py live-names <slug> <id>           # "## Names" of the spec -> <files>/names.md
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py gate <slug> <id> cases           # exit 0 pass, 1 "fail <n> <path>"
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py freeze-cases <slug> <id>         # stores the hash and a copy of cases.md; --check: exit 0 the frozen file, 5 changed; --restore: puts the frozen text back
-python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py base-worktree <slug> <id>        # path of the old code, detached; --remove at the end
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py base-worktree <slug> <id>        # -> {"path","warnings"}: the old code, detached; --remove at the end: removed: / kept: <path>; exit 5 = one was kept
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py base-needed <slug> <id>          # exit 0 "run: <ids>", 4 "skip"; --again: also the ones that could not run
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py base-verdict <slug> <id> --from <result file>   # exit 0 ok, 5 "rewrite: <ids>", 6 "bench: <ids>"; --timeout: the prover was stopped at its limit
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py live-watch <slug> <id> --role <prover|writer> --dispatch <dispatchId>   # background: exit 0 it ended, 2 "TIMEOUT: ..."
@@ -104,7 +104,8 @@ Run this step when the cases are frozen (`writer=done`), step 5 is over (the wor
 at the end of L2 and at the end of step 5; the later of the two starts it. It never holds up a build task.
 
 1. `base-needed`: exit 4 → `base-verdict` with no `--from` and point 3. Exit 0 → point 2.
-2. `base-worktree` → `{base_worktree}`. Start **prover** with `--worktree path:<repo>`, `{run_ids}` = the ids that `base-needed` printed,
+2. `base-worktree` → `{base_worktree}` = `path`. Tell the user each line of `warnings` with a notice; they mean the same as for `precheck-worktree` in `wave.md`, W3, and the list
+   of git-ignored files to copy (`check-worktree-config`) is the same one. Start **prover** with `--worktree path:<repo>`, `{run_ids}` = the ids that `base-needed` printed,
    `{result_path}`=`<files>/base-part.json`, `stages.preflight.status=active stages.preflight.prover=active stages.preflight.prover_try=1`. `base-worktree` fails → a notice, then `base-verdict --timeout`,
    and as `bench`.
 3. On `BASE:` → `base-verdict --from <files>/base-part.json`, `stages.preflight.prover=done stages.preflight.path=<files>/base-run.json`. The first word:
@@ -174,7 +175,8 @@ changed" first), `live-names`, then **case_writer** with `{task}`=`choices`, `{o
   A case with no row is on the list of what was not checked; a case that failed in the last live run and has no newer result is still a `stop`. Its worktree can be
   another folder than the one of the mission: the cases and the result files are in `<files>`, so nothing here depends on it.
 - **Owner page (8b.2):** its text gets the block "added to owner page". Fast lane (no page) → `proof-table`, and its path goes in the notice and the note.
-- **Finish**, before its step 3: `base-worktree --remove`. A failure → a notice with the path; it never blocks. **Abort**: name that worktree in what is left behind.
+- **Clean up** at Finish (before its step 3) and at Abort (last): `base-worktree --remove`. Exit 5 (`kept: <path>`) → a notice with the path: the user looks at it. It never blocks.
+  Never `--force`, never delete it yourself. Exit 3 = a prover still runs. Finish: wait for its `worker_done`. Abort: run it after `state.py abort`, which ends the lanes of the stopped workers.
 
 ## The file changed
 

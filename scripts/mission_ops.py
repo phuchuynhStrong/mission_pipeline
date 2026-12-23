@@ -53,6 +53,7 @@ import flow_rules  # noqa: E402
 import live_cases  # noqa: E402
 import later_fixes  # noqa: E402
 import wave  # noqa: E402
+import check_worktree  # noqa: E402
 
 GIT_STATE = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
 
@@ -1287,26 +1288,48 @@ def cmd_live_names(a, m):
     print(p)
 
 
+def base_worktrees(a, m, wt):
+    """The paths that the base run can use, the one that it used last first."""
+    first = os.path.join(os.path.dirname(os.path.abspath(wt)), f"{a.id}-base")
+    return list(dict.fromkeys(p for p in (stage(m, "preflight", "worktree"), first, *(f"{first}-{n}" for n in range(2, 6))) if p))
+
+
 def cmd_base_worktree(a, m):
-    """The code before the mission, in its own detached worktree. The commit is chosen one time: a later merge of the
-    base must not move it."""
+    """{"path", "warnings"}: the code before the mission, in its own detached worktree. The commit is chosen one time: a
+    later merge of the base must not move it. --remove: exit 5 = one is not clean and stays; never --force."""
     wt = stage(m, "worktree", "path")
     if not wt or not m.get("base_branch"):
         raise Refused("mission has no worktree path or base_branch")
-    p = stage(m, "preflight", "worktree") or os.path.join(os.path.dirname(wt.rstrip("/")), f"{a.id}-base")
+    repo, paths = m.get("repo") or wt, base_worktrees(a, m, wt)
+    runs = any(x.get("role") == "prover" for x in state.open_lanes(m).values())
     if a.remove:
-        if os.path.isdir(p):
-            git(m.get("repo") or wt, "worktree", "remove", p)  # never --force: a file that was left there stays
-        print(f"removed {p}")
+        if runs:
+            raise Refused("a prover still runs")
+        there = [p for p in sorted(paths) if os.path.lexists(p)]
+        gone = {p: check_worktree.remove(repo, p) for p in there}
+        print("\n".join(f"{'removed' if gone[p] else 'kept'}: {p}" for p in there) or "no worktree of a base run")
+        return 0 if all(gone.values()) else 5
+    if runs and os.path.isdir(paths[0]):  # a restart: its worker can be at work in it
+        print(json.dumps({"path": paths[0], "warnings": []}))
         return 0
     commit = stage(m, "preflight", "commit") or \
         git(wt, "merge-base", "HEAD", quality_gates.base_ref(wt, m["base_branch"])).stdout.strip()
-    if not os.path.isdir(p):
-        make_base_worktree(wt, p, commit)
-    elif git(p, "rev-parse", "HEAD", check=False).stdout.strip() != commit:
-        raise Refused(f"{p} is there, but not at {commit[:10]}")
-    live_store(a, lambda s: s.setdefault("preflight", {}).update(commit=commit, worktree=p))
-    print(p)
+    kept = []
+    for path in paths:  # a worktree with work in it stays; the next one is free
+        try:
+            _, warnings = check_worktree.make(repo, wt, path, commit)
+            break
+        except check_worktree.NotClean:
+            kept.append(f"kept, not clean: {path}")
+    else:
+        raise Refused("; ".join(kept))
+
+    def used(stages):
+        stages.setdefault("preflight", {}).update(commit=commit, worktree=path)
+        warnings.extend(check_worktree.tell_empty_list(stages))
+
+    live_store(a, used)
+    print(json.dumps({"path": path, "warnings": kept + warnings}))
 
 
 def cmd_live_watch(a, m):
@@ -1327,12 +1350,6 @@ def cmd_live_watch(a, m):
             print(f"TIMEOUT: the {a.role} ({a.dispatch}) of {a.id} runs longer than {minutes} min")
             return 2
         time.sleep(a.interval)
-
-
-def make_base_worktree(wt, path, commit):
-    """The one place that makes the worktree of the base run (files that git ignores and a build needs come here later)."""
-    git(wt, "worktree", "prune")
-    git(wt, "worktree", "add", "-q", "--detach", path, commit)
 
 
 def cmd_base_needed(a, m):

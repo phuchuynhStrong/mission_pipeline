@@ -269,7 +269,7 @@ Target: worktree {worktree_path}, branch {branch}. Spec: {spec_path}. Plan: {pla
 Review report: {review_path}. User decisions: {decisions}.
 Change: this is fix round {round}. {review_path} can name more than one `report:`: close all of them in this
 round. By `gate:`
-- `conflict`: `git fetch origin {base_branch}`, then `git merge origin/{base_branch}` (a merge commit: no rebase, no
+- `conflict`: `git fetch origin {base_branch}`, then `git merge {base_ref}` (a merge commit: no rebase, no
   history rewrite). Keep the intent of both sides in every file, run analyze and the unit tests of the files you
   resolved, and name those files in your summary. Change nothing else: a change that the base makes necessary
   goes in its own commit after the merge.
@@ -302,7 +302,7 @@ The verdict word is the contract the coordinator acts on. Three verdicts, nothin
 Target: worktree {worktree_path}, branch {branch}, base {base_branch}. Spec: {spec_path}.
 Plan: {plan_path}. Mission text: {mission_path}. Diff check: {diff_check_path} (optional).
 Previous review reports: {previous_reports} (empty on round 1). Owner choices: {owner_choices} (optional).
-Change: review `git diff origin/{base_branch}...HEAD` against the spec and the plan. Start with the ticket: read
+Change: review `git diff {base_ref}...HEAD` against the spec and the plan. Start with the ticket: read
 {mission_path} (comments, images, owner's words, product rules) and write one line in {review_path}, "Serves
 the why: yes | no | partly — <reason>", for the person who asked. "no" or "partly" is a finding, also when
 every AC passes (FIX when the ticket says what is needed, else DECISION): the spec is the author's reading
@@ -360,7 +360,7 @@ This role may run unit tests and `flutter run` through the method's skill: the c
 
 ```
 Target: worktree {worktree_path}, branch {branch}, PR #{pr_number}. Ticket(s): {TICKET} (or bundle `{TICKETS}`, spec `{spec_path}`). Method: {precheck_method}.
-Change: first look at `git diff origin/{base_branch}...HEAD --stat`. When it changes no app code (only
+Change: first look at `git diff {base_ref}...HEAD --stat`. When it changes no app code (only
 docs, specs, plans, tests, scripts or CI files), do nothing else and finish with body
 `SKIPPED: no app code`. Otherwise run the method {precheck_method}:
 - autogate: read the `autogate` skill's `SKILL.md` (from your installed skills, `~/.agents/skills/autogate/SKILL.md`, `~/.gemini/config/skills/autogate/SKILL.md`, `~/.claude/skills/autogate/SKILL.md`, or `{worktree_path}/.claude/skills/autogate/SKILL.md`) and execute its procedure for `{TICKET} --app {worktree_path} --no-save-tests`
@@ -519,6 +519,8 @@ Change: run each named case one time on the app of {base_worktree}, as it is wri
 the ban in the common tail does not apply. Run `python3 -I {plugin_root}/scripts/mission_ops.py live-config`: `app` = the folder of the app,
 `driver` = the folder of the test tool. Read the guide of that tool and use only its commands to take a simulator, start the app, sign in,
 walk and release; not its own way to plan cases. It keeps the passwords: never read or type one.
+- The worktree can be fresh: get the packages and generate the missing code first, also when generated files are there. A git-ignored file is missing: do not copy
+  or read it from another worktree. The cases are blocked, with the name of the file.
 - Order: sort the cases by `login:`, so that each login signs in one time.
 - Data: make the records of each `data:` line in the local tenant. Their names start with "{id}". Write their ids in the result:
   the builder uses the same records. Leave them there.
@@ -628,7 +630,7 @@ shots/marked/ and, for wb-ai-check, annotated shots, composites and `uiAuditSusp
 empty when there was no precheck). UI files: {ui_files}. Previous UI reviews: {previous_reports}.
 Change: load the field-ux-review skill (~/brain/skills/field-ux-review/SKILL.md) and follow it on the
 changed screens: the marked and annotated screenshots and composites, each `uiAuditSuspects` entry
-(check it; a confirmed suspect is a finding), `git diff origin/{base_branch}...HEAD` of the UI files, the ticket
+(check it; a confirmed suspect is a finding), `git diff {base_ref}...HEAD` of the UI files, the ticket
 and its design link, and the sibling screens the skill names. Also verify the Visual Polish Rubric:
   - Visual hierarchy & indentation (parent vs child items clearly distinguished, never flush by mistake).
   - Spacing rhythm, alignment, and touch targets (minimum 44x44pt interactive targets on mobile).

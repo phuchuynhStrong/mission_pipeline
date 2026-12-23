@@ -678,10 +678,7 @@ def cmd_tree(a, _, ops):
         with contextlib.suppress(FileNotFoundError):
             os.remove(fixes)  # of an earlier precheck
         trees[str(a.part)] = {"path": path, "fixes": fixes}
-        pre = m["stages"].setdefault("precheck", {})
-        if not check_worktree.read_copy() and not pre.get("copy_list_told"):  # one time for a mission
-            pre["copy_list_told"] = True
-            warnings.append("the copy list is empty: a build that needs a git-ignored file can not run (check-worktree-config)")
+        warnings += check_worktree.tell_empty_list(m["stages"])
         state.save(a.slug, a.id, m)
         print(json.dumps({"path": path, "fixes_path": fixes, "warnings": kept + warnings}))
 

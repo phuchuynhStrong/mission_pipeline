@@ -105,7 +105,7 @@ code stay in the mission's worktree, so no check changes the files of another.
 
 > Your terminal opens in another worktree of this repo. Work only in {worktree_path}: it is yours alone, detached on the commit to check. It can be fresh:
 > get the packages and generate the missing code first, also when generated files are there.
-> The worktree has no branch, so the tool can not find the base by itself: pass `--base origin/{base_branch}` to each worktree command of the method that
+> The worktree has no branch, so the tool can not find the base by itself: pass `--base {base_ref}` to each worktree command of the method that
 > reads the change (autogate: `autogate-worktrees`, actions snapshot and make; wb-ai-check: `worktrees`, snapshot and make). Do not ask for the base.
 > A build stops because a git-ignored file is missing: do not copy or read it from another worktree. Finish with `BLOCKED` and the name of the file.
 

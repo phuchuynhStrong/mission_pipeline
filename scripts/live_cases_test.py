@@ -308,21 +308,56 @@ class CommandTest(unittest.TestCase):
         os.remove(os.path.join(self.root, lc.CONFIG))
         self.assertEqual(config(), 3)
 
+    def base_worktree(self):
+        code, out = self.ops("base-worktree")
+        self.assertEqual(code, 0, out)
+        return json.loads(out)
+
     def test_the_base_worktree_keeps_its_commit(self):
         self.commit("docs/x.md", "x\n")
-        code, p = self.ops("base-worktree")
-        self.assertEqual((code, self.git("rev-parse", "HEAD", at=p)), (0, self.start))
+        p = self.base_worktree()["path"]
+        self.assertEqual((p, self.git("rev-parse", "HEAD", at=p)), (os.path.join(self.t, "m1-base"), self.start))
         self.git("switch", "-q", "main")
         self.commit("other.txt", "x\n")
         self.git("switch", "-q", "feature/m1")
         self.git("merge", "-q", "--no-edit", "main")
-        self.assertEqual(self.ops("base-worktree"), (0, p))
+        self.assertEqual((self.base_worktree()["path"], self.git("rev-parse", "HEAD", at=p)), (p, self.start))
         self.write(os.path.join(p, "left.txt"), "x")
-        self.assertNotEqual(self.ops("base-worktree", "--remove")[0], 0)  # never forced
+        self.assertEqual(self.ops("base-worktree", "--remove"), (5, f"kept: {p}"))  # never forced
         os.remove(os.path.join(p, "left.txt"))
-        self.assertEqual(self.ops("base-worktree", "--remove")[0], 0)
+        self.assertEqual(self.ops("base-worktree", "--remove"), (0, f"removed: {p}"))
         self.assertFalse(os.path.exists(p))
         self.assertEqual(self.ops("base-worktree", "--remove")[0], 0)
+
+    def test_the_base_worktree_gets_the_ignored_files_of_the_one_list(self):
+        self.commit(".gitignore", "*.env\n")
+        self.git("branch", "-f", "main")  # the code before the change ignores them too
+        self.write(os.path.join(self.wt, "apps/one/dev.env"), "SECRET=1\n")
+        out = self.base_worktree()
+        self.assertFalse(os.path.exists(os.path.join(out["path"], "apps/one/dev.env")))
+        self.assertIn("the copy list is empty", " ".join(out["warnings"]))
+        self.assertEqual(self.base_worktree()["warnings"], [])  # one time for a mission
+        config = os.path.join(self.root, "check-worktree.json")
+        self.addCleanup(os.remove, config)
+        self.write(config, json.dumps({"copy": ["**/*.env", "no/such.env"]}))
+        out = self.base_worktree()
+        self.assertTrue(os.path.exists(os.path.join(out["path"], "apps/one/dev.env")))
+        self.assertEqual(len(out["warnings"]), 1)
+        self.assertNotIn("SECRET", json.dumps(out))
+
+    def test_a_base_worktree_with_work_in_it_stays_and_the_next_one_is_used(self):
+        first = self.base_worktree()["path"]
+        self.write(os.path.join(first, "left.txt"), "x")
+        m = self.mission()
+        run = {"phase": "start", "role": "prover", "name": "base run", "dispatch": "d1", "outcome": None}
+        self.save(**{**m, "events": [{"at": "2026-01-01T10:00:00+00:00", "text": "", "lane": run}]})
+        self.assertEqual(self.base_worktree(), {"path": first, "warnings": []})  # its prover can be at work in it
+        self.assertEqual(self.ops("base-worktree", "--remove")[0], 3)
+        self.save(**m)
+        out = self.base_worktree()
+        self.assertEqual((out["path"], self.git("rev-parse", "HEAD", at=out["path"])), (first + "-2", self.start))
+        self.assertIn(f"kept, not clean: {first}", out["warnings"])
+        self.assertEqual(self.ops("base-worktree", "--remove"), (5, f"kept: {first}\nremoved: {first}-2"))
 
     def test_base_run_rewrite_one_time_then_bench(self):
         self.assertEqual(self.ops("base-needed")[0], 3)  # not frozen

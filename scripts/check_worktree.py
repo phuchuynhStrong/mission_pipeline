@@ -4,7 +4,7 @@
   make(repo, source, path, commit)  -> (path, warnings)   a clean worktree on `commit`
   remove(repo, path)                -> True when it is gone, False when it stays (it is not clean)
 
-Used by the precheck of a wave (wave.py). The base run of the live cases will use make() too.
+Used by the precheck of a wave (wave.py) and by the base run of the live cases (mission_ops.py base-worktree): one list for both.
 A build can need files that git ignores (for example env files). ROOT/check-worktree.json {"copy": ["<glob>", ...]} names them;
 the default is none, and only the owner's words change it. A file is copied only when it matches and git ignores it in the source AND
 in the new worktree: the files can hold secrets, and an untracked file goes into reports. This module never prints the content of a file. Nothing here uses --force: a worktree with work in it stays.
@@ -40,6 +40,15 @@ def read_copy():
         return [g for g in raw["copy"] if good_glob(g)]
     except (OSError, ValueError, KeyError, TypeError):
         return []
+
+
+def tell_empty_list(stages):
+    """[one warning] when the list is empty, one time for a mission; it writes that into the stages."""
+    pre = stages.setdefault("precheck", {})
+    if read_copy() or pre.get("copy_list_told"):
+        return []
+    pre["copy_list_told"] = True
+    return ["the copy list is empty: a build that needs a git-ignored file can not run (check-worktree-config)"]
 
 
 def write_copy(globs):
