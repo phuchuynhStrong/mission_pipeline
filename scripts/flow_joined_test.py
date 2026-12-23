@@ -473,6 +473,15 @@ class LateResultTest(JoinedCase):
         self.assertEqual(self.precheck("--dispatch", "ctx_new").returncode, 10)  # it has its verdict
         self.assertEqual(self.snapshot()[0], before[0])
 
+    def test_a_late_precheck_without_a_wave(self):
+        self.child_of(wave=False)
+        self.lane("ctx_old", "2026-01-01T00:00:00+00:00")
+        self.lane("ctx_new", "2026-01-01T01:00:00+00:00")
+        self.precheck("--dispatch", "ctx_new", VC_01="pass", VC_02="pass", VC_03="blocked")
+        before = self.snapshot()
+        self.assertEqual(self.precheck("--dispatch", "ctx_old").returncode, 3)
+        self.assertEqual(self.snapshot(), before)
+
     def test_a_late_base_run_and_a_late_live_loop(self):
         self.child_of(wave=False)
         self.ops("base-needed", "c")
@@ -554,6 +563,121 @@ class OlderDefectTest(JoinedCase):
         self.assertEqual(self.read(self.files("c", "base-run.json")), rows)  # one write, the state: there is no middle
         self.assertIn("base run again: VC-01", self.ops("stack-sync", "c"))
         self.assertEqual(self.ops("base-needed", "c"), "run: VC-01")
+
+
+class TwoMovesTest(OlderDefectTest):
+    """The stack moves again before the base run of the first move has ended."""
+    test_the_fix_comes_in_together_with_the_merge = test_a_dropped_loop_runs_the_precheck_and_the_page_again = None
+    test_a_stop_after_the_state_is_repaired_by_the_same_command = None
+
+    def test_the_waiting_case_waits_for_the_newest_commit(self):
+        for merged in (False, True):
+            with self.subTest(merged=merged):
+                if merged:
+                    self.tearDown()
+                    self.setUp()
+                self.live_loop(VC_01="fail", VC_02="pass", VC_03="pass")
+                self.parent_fix()
+                self.assertIn("base run again: VC-01", self.ops("stack-sync", "c"))
+                self.parent_fix(path="lib/a2.dart")
+                if merged:
+                    self.merge("a")
+                self.assertIn("base run again: VC-01", self.ops("stack-sync", "c"))
+                self.assertEqual(self.base_run(VC_01="fail"), "ok")
+                self.assertEqual(self.code("base-needed"), 4)
+                self.assertNotIn("base run again", self.ops("stack-sync", "c"))
+                self.assertEqual(self.ops("live-start", "c", code=4).split(":")[0], "skip")  # still an older defect
+
+    def test_a_result_of_the_older_commit_does_not_count(self):
+        self.stages("c", preflight={"status": "active"})
+        os.remove(self.files("c", "base-run.json"))  # the first base run: no result was read yet
+        self.ops("base-needed", "c")
+        self.ops("base-worktree", "c")
+        self.stages("c", preflight={"prover": "active"})
+        part = self.result("base-part.json", VC_01="fail", VC_02="fail", VC_03="fail")
+        self.parent_fix()
+        self.ops("stack-sync", "c")
+        said = self.ops("base-verdict", "c", "--from", part, code=7)
+        self.assertTrue(said.startswith("again: VC-01, VC-02, VC-03") and "older commit" in said, said)
+        self.assertEqual(self.ops("base-needed", "c"), "run: VC-01, VC-02, VC-03")
+        self.assertEqual(self.base_run(VC_01="pass", VC_02="fail", VC_03="fail"), "ok")
+
+
+class RiskGateTest(JoinedCase):
+    """No card and no "merge when you like" for a head that is not proved, when a switch is on."""
+
+    def gate(self):
+        r = self.run_script("mission_ops.py", "risk-gate", "app", "c")
+        card = self.run_script("state.py", "escalate", "app", "c", "--station", "risk_gate", "--question", "q", "--option", "I will merge")
+        self.assertEqual(r.returncode, card.returncode, r.stderr + card.stderr)
+        self.assertEqual(r.stderr, card.stderr)
+        self.run_script("state.py", "escalate-close", "app", "c", "--reason", "x")
+        return r.returncode, r.stderr
+
+    def by_hand(self):
+        """The gates of the flow without a wave."""
+        for gate in ("review", "greptile", "precheck", "owner_page"):
+            self.ops("gate-needed", "c", "--gate", gate)
+            self.ops("gate-pass", "c", "--gate", gate)
+        self.stages("c", ui_review={"status": "skipped"})
+        self.change("c", stage="ready")
+
+    def test_live_cases_alone(self):
+        self.child_of(wave=False, stack=False)
+        self.base_run(VC_01="fail", VC_02="fail", VC_03="fail")
+        self.live_loop()
+        self.by_hand()
+        self.assertEqual(self.gate()[0], 0)
+        self.stages("c", build={"live": "active"}, precheck={"started_head": "x"})
+        code, said = self.gate()
+        self.assertEqual((code, "live loop" in said, "precheck" in said, "greptile" in said), (3, True, True, False), said)
+
+    def test_a_stack_that_is_gone_before_the_pull_request(self):
+        self.proved("a")
+        self.child_of("a", live=False, wave=False)
+        self.merge("a")
+        self.ops("stack-sync", "c")
+        self.change("c", stage="ready")
+        self.assertIn("review", self.gate()[1])
+        self.by_hand()
+        self.assertEqual(self.gate()[0], 0)
+
+    def test_a_commit_after_the_wave_and_a_page_that_failed(self):
+        self.child_of(live=False, stack=False)
+        self.stages("c", pr={"number": 9})
+        self.wave()
+        self.wave_passes()
+        git(self.wt("c"), "push", "-q", "origin", "feature/c")
+        self.ops("pr-ready", "c")
+        self.ops("gate-needed", "c", "--gate", "owner_page")
+        self.change("c", stage="ready")
+        self.assertIn("owner_page", self.gate()[1])
+        self.stages("c", handoff={"page_failed": True})
+        self.assertEqual(self.gate()[0], 0)
+        self.commit(self.wt("c"), "lib/c_service.dart", "late\n")
+        code, said = self.gate()
+        self.assertEqual((code, "review" in said, "precheck" in said, "owner_page" in said), (3, True, True, False), said)
+        self.ops("gate-needed", "c", "--gate", "owner_page")  # a new page starts
+        self.assertNotIn("page_failed", self.load("c")["stages"]["handoff"])
+
+    def test_all_switches_off(self):
+        self.child_of(live=False, wave=False, stack=False)
+        self.assertEqual(self.gate(), (0, ""))
+
+    def test_a_ui_check_that_is_not_needed_any_more(self):
+        self.child_of(live=False, stack=False)
+        self.stages("c", pr={"number": 9})
+        self.commit(self.wt("c"), "lib/widgets/row.dart", "class R {}\n")
+        self.wave()
+        for gate, word in (("review", "APPROVED"), ("greptile", "GREPTILE_OK:"), ("ui_code", "FIX:"), ("precheck", "go"), ("ui_review", "APPROVED")):
+            self.store(gate, word)
+        self.ops("wave-fix", "c")
+        git(self.wt("c"), "rm", "-q", "lib/widgets/row.dart")
+        git(self.wt("c"), "commit", "-q", "-m", "fix: no row")
+        self.wave()
+        self.wave_passes()
+        self.page()
+        self.assertEqual(self.gate()[0], 0)
 
 
 class StopBetweenTwoWritesTest(JoinedCase):

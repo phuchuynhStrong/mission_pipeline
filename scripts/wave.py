@@ -352,6 +352,9 @@ def cmd_start(a, _, ops):
             st = m.setdefault("stages", {}).setdefault("ui_review", {})
             if ui:
                 set_pass(m, "ui_review", head, ops)
+            else:  # a check that asked for something in a file that is not in the change any more
+                st.pop("started_head", None)
+                st.pop("code_started_head", None)
             st["status"] = "done" if ui else "skipped"
         elif ops.stage(m, "ui_review", "status") == "skipped":  # it was skipped for older code
             m["stages"]["ui_review"]["status"] = "pending"

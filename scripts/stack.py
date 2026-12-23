@@ -132,6 +132,24 @@ def proved(slug, m):
     return "" if head and built_on_closed(slug, m) else head
 
 
+def risk_gate(slug, m):
+    """What is missing before the owner may decide about the merge; [] = nothing. All switches off: the steps of the coordinator
+    decide, as before."""
+    if not any((m.get("flow") or {}).values()):
+        return []
+    out = ["the merge of the missions that it is built on"] if m.get("stack") else []
+    wt = worktree_of(m)
+    if not wt:
+        return out + ["the worktree"]
+    if built_on_closed(slug, m):
+        out.append("a new start without a closed mission")
+    return out + flow_rules.missing_gates(m, sha_of(wt, "HEAD"), covers_of(m), page_may_fail=True)
+
+
+def risk_gate_line(missing):
+    return f"refused: no risk gate and no \"merge when you like\" yet; missing on the newest commit: {', '.join(missing)}"
+
+
 def fetch_base(m, merged):
     """origin/<base> after a fetch. Every mission of `merged` must be in it: else its work would be lost in silence."""
     repo, base = m["repo"], m["base_branch"]

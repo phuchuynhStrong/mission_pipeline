@@ -799,6 +799,8 @@ def cmd_precheck_verdict(a, m):
         if why:
             print(f"not stored: precheck: {why}")
             return 10
+    else:
+        newest_worker(m, a.dispatch)
     try:
         with open(a.src, encoding="utf-8") as f:
             doc = json.load(f)
@@ -920,6 +922,7 @@ def cmd_gate_needed(a, m):
             fresh["started_cases"] = cases_now  # cases_hash is the list of the last pass
         if a.gate == "precheck":
             fresh["walk"] = rule  # precheck-verdict: a run of all cases starts a new list of what was not checked
+        fresh.pop("page_failed", None)
 
     store_gate(a, begin)
     if files or by_hand or new_text:
@@ -934,6 +937,7 @@ def cmd_gate_needed(a, m):
 
 def cmd_gate_pass(a, m):
     """The gate passed: what it saw is the head at its start, not a commit that came while it ran."""
+    other = a.gate == "ui_review" and any((m.get("flow") or {}).values())
     st, started, passed = gate_fields(m, a.gate)
     if not st.get(started):
         raise Refused(f"{a.gate} has no start: run gate-needed before the gate (nothing stored, so it runs again)")
@@ -941,6 +945,8 @@ def cmd_gate_pass(a, m):
     def end(fresh, started_at, passed_at):
         fresh[passed_at] = fresh.pop(started_at, st[started])
         pass_list(fresh)
+        if other:  # the later UI check stands for the one from the code, also when that one was only started
+            fresh.pop("code_started_head", None)
 
     store_gate(a, end)
     print(st[started])
@@ -953,6 +959,15 @@ def cmd_stack(a, m):
         line += base_moved(a)
     print(line, file=sys.stderr if code == 3 else sys.stdout)
     return code
+
+
+def cmd_risk_gate(a, m):
+    """Before step 8b.3, for each risk level: is this head proved? Exit 0 yes, or all switches are off; 3 = the names of what is missing."""
+    missing = stack.risk_gate(a.slug, m)
+    if missing:
+        print(stack.risk_gate_line(missing), file=sys.stderr)
+        return 3
+    print("ready for the risk gate")
 
 
 def cmd_merge_watch(a, m):
@@ -1393,7 +1408,7 @@ def cmd_base_worktree(a, m):
         raise Refused("; ".join(kept))
 
     def used(stages):
-        stages.setdefault("preflight", {}).update(commit=commit, worktree=path)
+        stages.setdefault("preflight", {}).update(commit=commit, worktree=path, ran_on=commit)  # ran_on = what this prover gets
         warnings.extend(check_worktree.tell_empty_list(stages))
 
     live_store(a, used)
@@ -1434,13 +1449,19 @@ def base_moved(a):
     if flow_rules.change_kind(files) in ("ui", "logic"):
         rows, older = base_rows(a), older_defects(a, cases)
         gone = [c["id"] for c in cases if c["id"] in rows and (not os.path.exists(live_file(a, LIVE_RUN)) or c["id"] in older)]
+        waits = [cid for cid in stage(m, "preflight", "again") or {} if cid not in rows]  # an earlier move, and no result since
+        # a base run that is not read yet can still bring rows of the older commit
+        unread = [c["id"] for c in cases if c["id"] not in rows] if stage(m, "preflight", "status") == "active" else []
+        again = dict.fromkeys([*gone, *waits, *unread], now)
 
         def moved(stages):  # one write: base_rows leaves the old rows out from here on
             pre, live = stages["preflight"], (stages.get("build") or {}).get("live")
             pre["commit"] = now
             pre.pop("left_stack", None)
+            if again:
+                pre.update(status="active", again={**(pre.get("again") or {}), **again})
             if gone:
-                pre.update(status="active", prover="", again={**(pre.get("again") or {}), **{cid: now for cid in gone}})
+                pre["prover"] = ""
                 if live == "done":
                     stages["build"]["live"] = ""
             if live == "skipped" and set(gone) & set(older):  # no loop looks at it: the precheck and the page excused this failure
@@ -1489,6 +1510,7 @@ def cmd_base_verdict(a, m):
         print(CHANGED_CASES)
         return 5
     newest_worker(m, a.dispatch)
+    old = []
     commit, rows, late = stage(m, "preflight", "commit"), base_rows(a), bool(stage(m, "preflight", "timed_out")) or a.timeout
     if a.timeout:
         live_store(a, lambda s: s.setdefault("preflight", {}).update(timed_out=True))
@@ -1496,11 +1518,18 @@ def cmd_base_verdict(a, m):
         try:
             if stage(m, "preflight", "asked_hash") not in ("", m["cases_hash"]):
                 raise Refused("that prover got another list of cases: run base-needed")
-            rows = {**rows, **result_rows(a, cases, commit)}
+            ran_on = stage(m, "preflight", "ran_on") or commit
+            new, again = result_rows(a, cases, ran_on), stage(m, "preflight", "again") or {}
+            old = [cid for cid in new if again.get(cid, ran_on) != ran_on]
+            rows = {**rows, **{cid: r for cid, r in new.items() if cid not in old}}
         except Refused:
             if not a.timeout:  # a stopped worker can leave half a file, or none
                 raise
         state.write_json(live_file(a, "base-run.json"), {"commit": commit, "cases_hash": m["cases_hash"], "cases": rows})
+    said_old = f"{', '.join(old)} ran on an older commit than the one that the mission is built on now, so the result does not count" if old else ""
+    if old and not late:
+        print(f"again: {', '.join(old)} ({said_old}: run base-needed)")
+        return 7
     t = live_cases.base_table(cases, rows, late or stage(m, "preflight", "rewrite") == "done")
     if t["bench"]:
         have = live_cases.valid(rows, cases)
@@ -1508,7 +1537,7 @@ def cmd_base_verdict(a, m):
             f"- {c['id']} {c['title']} (login {c['login']}): {have.get(c['id'], {}).get('reason') or ('no result, the base run was ended' if late else 'no result')}\n"
             for c in cases if c["id"] in t["bench"]))
     word = "rewrite" if t["rewrite"] else "bench" if t["bench"] else "ok"
-    said = f"{len(t['ok'])} as expected, {len(t['before'])} failed before, {len(t['already'])} passed before the change, {len(t['bench'])} could not run"
+    said = f"{len(t['ok'])} as expected, {len(t['before'])} failed before, {len(t['already'])} passed before the change, {len(t['bench'])} could not run" + (f"; {said_old}" if old else "")
     print(f"{word}: {', '.join(t[word])} ({said})" if word != "ok" else f"ok: {said}")
     return {"ok": 0, "rewrite": 5, "bench": 6}[word]
 
@@ -1922,7 +1951,7 @@ def main():
                      ("greptile-delay", cmd_greptile_delay), ("greptile-wait", cmd_greptile_wait),
                      ("ticket-pack", cmd_ticket_pack), ("choices", cmd_choices), ("choices-answer", cmd_choices_answer),
                      ("base-check", cmd_base_check), ("precheck-verdict", cmd_precheck_verdict),
-                     ("gate-pass", cmd_gate_pass), ("gate-needed", cmd_gate_needed), ("merge-watch", cmd_merge_watch),
+                     ("gate-pass", cmd_gate_pass), ("gate-needed", cmd_gate_needed), ("risk-gate", cmd_risk_gate), ("merge-watch", cmd_merge_watch),
                      *((name, cmd_stack) for name in stack.COMMANDS)):
         s = sub.add_parser(name)
         s.add_argument("slug")

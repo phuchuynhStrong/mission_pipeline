@@ -1145,6 +1145,13 @@ def cmd_escalate(a):
         if station == "risk_gate" and m.get("stack"):
             print("refused: built on missions that are not merged yet; no risk gate before their merge", file=sys.stderr)
             sys.exit(3)
+        if station == "risk_gate" and any((m.get("flow") or {}).values()):
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I drops the script folder
+            import stack
+            missing = stack.risk_gate(a.slug, m)
+            if missing:
+                print(stack.risk_gate_line(missing), file=sys.stderr)
+                sys.exit(3)
         run_id = m.get("run_id")
         if not isinstance(run_id, str) or not run_id:
             print(f"refused: mission {a.slug}/{a.id} has no run_id", file=sys.stderr)

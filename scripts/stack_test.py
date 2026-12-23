@@ -651,6 +651,8 @@ class PullRequestTest(StackCase):
         m = self.load("c")
         m.pop("stack")
         self.write(self.path("c"), json.dumps(m))
+        self.assertEqual(card("risk_gate"), 3)  # no gate has passed
+        self.prove("c")
         self.assertEqual(card("risk_gate"), 0)
 
 

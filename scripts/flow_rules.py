@@ -232,49 +232,60 @@ def gate_rule(gate, kind):
 
 
 # ---------- is a mission proved ----------
-def proved_head(m, covers=None):
-    """The head on which every gate that the mission needs has passed, else "". Reads the *started_head and
-    *passed_head fields, and with live cases or a wave also what those two say about the loop, the frozen list and an open check. covers(gate, seen, head) says that a pass on `seen` is still valid on `head` (gate-needed skips
-    that gate); without it only passes on one and the same head count."""
+def needed_gates(m):
+    """The gates that every mission of this kind passes; the UI checks have a rule of their own."""
+    stages = m.get("stages") or {}
+    out = ["review", "greptile"] + (["precheck"] if m.get("ticket") or m.get("tickets") else [])
+    if (stages.get("handoff") or {}).get("status") != "skipped":  # the fast lane skips it, in step 8b.2 of each round
+        out.append("owner_page")
+    return out
+
+
+def missing_gates(m, head, covers=None, page_may_fail=False):
+    """What is not proved on this head, as names; [] = everything. covers(gate, seen, head) says that a pass on `seen` is still valid
+    on `head` (gate-needed skips that gate); without it only a pass on the same head counts. page_may_fail: an owner page that
+    failed (stages.handoff.page_failed) is not missing, because the owner then gets the card without it."""
     m = m if isinstance(m, dict) else {}
-    if m.get("stage") in ("build", "done", "aborted") or m.get("pr_closed") or m.get("choices_pending"):
-        return ""
-    stages, wave = m.get("stages") or {}, m.get("wave") or {}
+    stages, wave, out = m.get("stages") or {}, m.get("wave") or {}, []
+    of = lambda name: stages.get(name) or {}
+    live_on, build = (m.get("flow") or {}).get("live_cases") is True, of("build")
+    if m.get("stage") in ("done", "aborted"):
+        out.append("the mission is closed")
+    if m.get("stage") == "build" or build.get("status") == "active":
+        out.append("the build")
+    if m.get("pr_closed"):
+        out.append("an open pull request")
+    if m.get("choices_pending"):
+        out.append("a changed early choice")
     if wave and wave.get("end") in (None, "", "fix"):  # a check still runs, or one result, also a wish of the owner, is no pass
-        words = [r.get("verdict") for r in (wave.get("results") or {}).values()]
-        if wave.get("open") or wave.get("end") == "fix" or not set(words) <= {"pass", "skipped", "none", "unknown", "accepted"}:
-            return ""
-    build, frozen = stages.get("build") or {}, ""
-    if (m.get("flow") or {}).get("live_cases") is True:
-        if build.get("live") not in ("done", "skipped"):
-            return ""
-        frozen = m.get("cases_hash") or ""
-    fields = {}
+        bad = [g for g, r in (wave.get("results") or {}).items() if r.get("verdict") not in ("pass", "skipped", "none", "unknown", "accepted")]
+        if wave.get("open") or bad or wave.get("end") == "fix":
+            out.append(f"the wave of checks ({', '.join([*(wave.get('open') or []), *bad]) or 'its fix round'})")
+    fits = lambda gate, seen: bool(seen) and (seen == head or bool(covers and covers(gate, seen, head)))
+    if live_on:  # a loop that is done with no head: no case could run, then the precheck is the proof
+        seen = build.get("live_passed_head")
+        if build.get("live") not in ("done", "skipped") or (build["live"] == "done" and seen and not fits("precheck", seen)):
+            out.append("the live loop")
+    frozen, passed = (m.get("cases_hash") or "") if live_on else "", {}
     for gate, (stage, prefix) in GATE_STAGES.items():
-        st = (m.get("stages") or {}).get(stage) or {}
-        if st.get(prefix + "started_head"):  # it runs, or it did not pass
-            return ""
+        st = of(stage)
         same_list = gate not in CASE_GATES or not frozen or st.get("cases_hash") == frozen
-        fields[gate] = (st.get(prefix + "passed_head") or "" if same_list else "", st.get("status"))
+        passed[gate] = not st.get(prefix + "started_head") and same_list and fits(gate, st.get(prefix + "passed_head"))
+        excused = gate == "owner_page" and page_may_fail and st.get("page_failed") is True
+        if not excused and not passed[gate] and (gate in needed_gates(m) or st.get(prefix + "started_head")):
+            out.append(gate)
+    # no UI file changed; or the pictures passed; or there was no new picture and the check from the code passed
+    pictures = of("ui_review").get("status")
+    if not (pictures == "skipped" or passed["ui_review"] or (pictures == "done" and passed["ui_code"])) and "ui_review" not in out:
+        out.append("ui_review")
+    return out
 
-    def passed(gate, head):
-        seen = fields[gate][0]
-        return bool(seen) and (seen == head or bool(covers and covers(gate, seen, head)))
 
-    needed = ["review", "greptile"]
-    if m.get("ticket") or m.get("tickets"):
-        needed.append("precheck")
-    if fields["owner_page"][1] != "skipped":  # the fast lane skips it, in step 8b.2 of each round
-        needed.append("owner_page")
-    pictures = fields["ui_review"][1]
-    # the head of the live loop; "" after a loop that no case could run in: then the precheck is the proof
-    loop = (build.get("live_passed_head") or "") if build.get("live") == "done" and (m.get("flow") or {}).get("live_cases") is True else ""
-    for head in dict.fromkeys(fields[g][0] for g in needed):  # the review first: every change that counts runs it again
-        if not head or not all(passed(g, head) for g in needed):
-            continue
-        if loop and loop != head and not (covers and covers("precheck", loop, head)):  # the rule of live-start
-            continue
-        # no UI file changed; or the pictures passed; or there was no new picture and the check from the code passed
-        if pictures == "skipped" or passed("ui_review", head) or (pictures == "done" and passed("ui_code", head)):
-            return head
-    return ""
+def proved_head(m, covers=None):
+    """The head on which every gate that the mission needs has passed, else ""."""
+    m = m if isinstance(m, dict) else {}
+    heads = []
+    for gate in needed_gates(m):  # the review first: every change that counts runs it again
+        stage, prefix = GATE_STAGES[gate]
+        heads.append(((m.get("stages") or {}).get(stage) or {}).get(prefix + "passed_head") or "")
+    return next((h for h in dict.fromkeys(heads) if h and not missing_gates(m, h, covers)), "")
