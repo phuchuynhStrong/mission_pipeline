@@ -359,7 +359,7 @@ class CommandTest(unittest.TestCase):
         part = self.result("base-part.json", VC_01="fail", VC_02="pass", VC_04="fail")
         code, said = self.ops("base-verdict", "--from", part, "--timeout")
         self.assertEqual((code, said.split(" (")[0]), (6, "bench: VC-03"))  # no way back to the writer any more
-        self.assertIn("the time limit", self.read("base-gaps.md"))
+        self.assertIn("the base run was ended", self.read("base-gaps.md"))
         self.assertEqual(self.ops("base-needed")[0], 4)
         self.assertEqual(self.ops("base-needed", "--again")[0], 4)  # no build waits for it any more
         self.assertEqual(self.ops("base-verdict")[0], 6)

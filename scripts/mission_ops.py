@@ -1348,7 +1348,7 @@ def cmd_base_verdict(a, m):
     if t["bench"]:
         have = live_cases.valid(rows, cases)
         state.write_text(live_file(a, "base-gaps.md"), "# Cases that could not run on the code before the change\n\n" + "".join(
-            f"- {c['id']} {c['title']} (login {c['login']}): {have.get(c['id'], {}).get('reason') or ('no result before the time limit' if late else 'no result')}\n"
+            f"- {c['id']} {c['title']} (login {c['login']}): {have.get(c['id'], {}).get('reason') or ('no result, the base run was ended' if late else 'no result')}\n"
             for c in cases if c["id"] in t["bench"]))
     word = "rewrite" if t["rewrite"] else "bench" if t["bench"] else "ok"
     said = f"{len(t['ok'])} as expected, {len(t['before'])} failed before, {len(t['already'])} passed before the change, {len(t['bench'])} could not run"

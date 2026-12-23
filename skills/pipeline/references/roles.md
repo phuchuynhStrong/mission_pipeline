@@ -452,7 +452,8 @@ not-run and the reason. Your own cases have no `vc`. The app is `app` in the out
 Cases on the running app: after the page is compiled and valid, run
 `python3 -I {plugin_root}/scripts/mission_ops.py proof-table {slug} {id} --into {page_path}`. It puts one table in the page: each case with
 its login, state, result and picture, the open ones first. Run it again after each new compile. Do not write such a table yourself.
-A case "Failed before this change" is an older defect: name it in one line as a follow-up, it is not a risk of this change.
+A case "Failed before AND after this change" is an older defect, or a case that is wrong about today's app. The checks did not stop for it, so the
+owner must decide: name each one above the hand tests, with that sentence, its expected result and what the app shows. Never call it safe.
 ```
 
 ## case_writer
@@ -491,12 +492,17 @@ Rules:
 By {task}
 - `first`: write the file.
 - `errors`: {task_file} lists what the check of the form found. Repair those lines, nothing else.
-- `choices`: the owner changed answers. Change only the cases that follow from them, with `source: choice A<n>`. Keep every id.
-- `rewrite <ids>`: these cases say `base: fails`, but they pass on the code before the change, so they prove nothing. Make the expected
-  result exact enough to fail there, or, when the behaviour is there already, change the line to `base: passes`.
+- `choices`: the owner changed answers. Change only the cases that follow from them, with `source: choice A<n>` (`source: owner` for words of
+  his own that name no choice).
+- `rewrite <ids>`: the code before the change does not do what the `base:` line of these cases says. `base: fails`, but it passes there: the case proves
+  nothing. Make the expected result exact enough to fail there, or, when the behaviour is there already, write `base: passes`. `base: passes`, but it fails
+  there: new behaviour → write `base: fails`; the case is wrong about the app → correct it; an older defect → leave it as it is.
 - `wrong <id>`: the builder says that this case is wrong; {task_file} has the reason and the line of the design. Decide by this order: the
   owner's answer, the ticket, the design, the sibling screen. Where the ticket is silent, the design wins and the case changes. The
   case is right → do not touch {cases_path}. Either way add one line to {task_file}: `- <id> | case writer: <your reading and its source>`.
+- `remove <id>`: the owner takes this case out. Remove it and write under "## Not covered": `- <id> <title>: removed by the owner`.
+After the first run a script compares the file with the one before: no id may disappear (but for `remove`), and no case may change that the task
+does not name. So a case that is wrong is written again under its id, never removed.
 Ownership: {cases_path}, and one line in {task_file} for `wrong`. No code changes, no commit.
 Observable acceptance, one of:
 - worker_done --outcome succeeded, body starts `CASES: <n>`, --report-path {cases_path}.
@@ -524,7 +530,8 @@ walk and release; not its own way to plan cases. It keeps the passwords: never r
   role. You cannot → blocked, with the exact reason. Never call a setup problem fail.
 - Save one picture for each case at its last step, beside {result_path}.
 {result_path}: {"cases": [{"case": "VC-01", "result": "pass|fail|blocked", "reason": "<one line>", "records": ["<id>"], "picture": "<file name>"}]},
-one row for each id of {run_ids}. Write it after each case, so that a stop does not lose the run.
+one row for each id of {run_ids}. Write it after each case: at a time limit you are stopped, and only what is in the file counts. So do not repair
+one broken setup again and again: after two tries it is blocked, and the next case runs.
 At the end stop the app, release the simulator and leave {base_worktree} with no changed and no new file.
 Ownership: {result_path} and its pictures. No code changes, no commit, no change of {cases_path}.
 Observable acceptance: {result_path} has a row for each id; worker_done --outcome succeeded, body starts `BASE: <n> cases run`,
