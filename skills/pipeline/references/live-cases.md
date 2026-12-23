@@ -197,14 +197,12 @@ restore, then L4 point 2 one time; `stages.build.live` stays `active`, so the lo
 
 ## Restart
 
-**The order is the same in `wave.md`, `live-cases.md` and `stack.md`: first the build, then the live loop, then the wave.**
+First points 0 and 1 of "Restart" in `wave.md` (also without a wave), then this table, then the wave. This table is used for each open mission with `flow.live_cases` whose `stages.build.live` is
+not `done` or `skipped`, or whose `stages.preflight.status` is `active`; also before the build, and beside a build or a fix round.
 
-`stages.build.status` is not `done` → a build or a fix round runs: look only at its builder (`worker-show`). It still runs → wait. It ended with a `worker_done` → that step.
-It ended with nothing → `lane … end --outcome failed`, `settled+=`, and the same request again, never a new one: `<files>/fix-request-<n>.md`, `n` from the newest event
-`back to build: … #<n>`, as point 3 of step 8c, with no `gate-block` and no `wave-fix`. No such event → the rule of step 6 for a failed implementer.
-
-The build is done, or its first tasks still run and only the writer or the prover is in question: at Binding, for each open mission with `flow.live_cases` whose `stages.build.live` is not `done` or `skipped`, or whose `stages.preflight.status` is `active`: `worker-show` on its last dispatch without `settled`.
-Still running → arm `live-watch` for a writer or a prover, and wait. Ended with a `worker_done` → take the step of that role. Ended with none → `lane … end --outcome failed`, `settled+=`, then the first row below that fits.
+Look at each case writer and each prover without `settled` (`worker-show`), also when a builder runs. Still running → arm `live-watch` for it, and wait. Ended with a `worker_done` → take the step
+of that role. Ended with none → `lane … end --outcome failed`, `settled+=`, then the first row below that fits. The builder of the live loop: the same, while `stages.build.live=active`.
+A builder of a task or of a fix round is point 1 of `wave.md`, never a row here.
 
 The same table is the way on after `stack-restart` (`stack.md`), when E5 is over.
 
@@ -217,7 +215,7 @@ The same table is the way on after `stack-restart` (`stack.md`), when E5 is over
 | `writer=done`, `prover` not `active`, `preflight.status=active` | L3 |
 | `prover=active` | `base-verdict --from <files>/base-part.json --dispatch <its dispatchId>`, then L3 point 1: only the cases with no result run |
 | `preflight.status=done`, `build.status=done`, `done == tasks`, `build.live` empty | L4 |
-| `writer=done`, `build.live=active` | `live-verdict --dispatch <dispatchId of its builder>`: exit 0 → L4 point 3; else L4 point 2, the count goes on |
+| `writer=done`, `build.status=done`, `build.live=active` | `live-verdict --dispatch <dispatchId of its builder>`: exit 0 → L4 point 3; else L4 point 2, the count goes on |
 | `build.live=failed` | the open card of the stop; none → write it again |
 
 Each command can run two times: a second run gives the same answer and counts nothing twice.

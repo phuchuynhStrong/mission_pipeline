@@ -67,7 +67,7 @@ because the list is new, also when the fix changed no file of the app. In an ope
 
 | Stop after | What brings it back |
 |---|---|
-| 1 to 9 | the table "Restart" of `live-cases.md` |
+| 1 to 9 | points 0 to 2 of "Restart" in `wave.md`, with the table of `live-cases.md` |
 | 8, between the branch and the state, or before the line about the base run was read | `stack-sync` again; `preflight.status=active` with no prover → L3 |
 | 9 done, no wave yet | `wave.md` Restart: no wave → W1 |
 | 11, PR open and no wave | W1 finds `pr.number` |
@@ -77,6 +77,19 @@ because the list is new, also when the fix changed no file of the app. In an ope
 | 18 | `stack.base` or no `stack` → `stack-pr`, `stack-sync`, W1 |
 | 19, 20 | `pr-ready` gives the same word; `greptile_draft` stays until Greptile had its turn |
 | `stack-restart` in the middle | the field `restart`: the same command does the rest |
+
+### The restart rule for each state of the build
+
+The rule is written one time: "Restart" in `wave.md`. The field `restart` comes before every cell. Point 2 (the case writer and the prover) is looked at in every cell with `flow.live_cases`.
+"Wrong state" = no step writes it: a notice with both values, start nothing for the build, wait for the user's word.
+
+| `stage` | `build.status=pending` | `active` | `done` |
+|---|---|---|---|
+| `plan` (also `spec`, `worktree`) | the step of the stage: its planner or senior; L1 to L3 beside it | wrong state | wrong state |
+| `recheck` | E5, also after `stack-restart`; it is over → step 6, task 1; L1 to L3 beside it | wrong state | wrong state |
+| `build` | the start was not recorded: Recovery, else step 6 with task `done` + 1 | point 1: its builder runs → wait; ended with nothing → the same fix request, or the rule of step 6 after a new start | `done` < tasks → step 6 with task `done` + 1. Else the live loop (L4), then W1; without a wave step 7 |
+| `pr` | wrong state | point 1. A fix round began, but the stage was not written: also `stage=build` | the live loop when it is not over, then point 3: `wave-result`, or W1 without a wave of this round; without the switch Binding point 7 |
+| `ready` | wrong state | point 1, as for `pr` | point 3: `wave-result` → W8; the hold for a stacked mission; else 8b |
 
 ## Gaps that the walk found
 
@@ -117,6 +130,7 @@ because the list is new, also when the fix changed no file of the app. In an ope
 | 33 | Without a wave the result of a replaced precheck was taken | a31da3d |
 | 34 | A UI check whose file left the change kept the mission unproved | a31da3d |
 | 35 | The risk card, and "merge when you like" for risk Low, asked no script if the head is proved | a31da3d |
+| 36 | The restart rule gave the builder a fix request of the old branch after `stack-restart`, and took a mission before its build for a failed one (texts; one rule in place of three copies) | the commit after 6fe7cdb |
 
 Points that held already and got only a test: the base run of a stacked child starts on the stack; a late verdict of an old wave writes nothing; no worktree has the name of the branch.
 

@@ -223,19 +223,38 @@ is still valid is skipped, then the risk gate.
   verdict is not stored: only release it.
 - **CLOSED:** `wave-end --reason closed`, then as step 8. He says go on, and the PR is open again → W1.
 - **Abort:** `wave-end --reason aborted`, then step 10.
-- **Restart (Binding):** first the messages of `handled open`: a verdict can wait there. **The order is the same in `wave.md`, `live-cases.md` and `stack.md`: first the build, then the live loop, then the wave.**
-  1. `stages.build.status` is not `done` → a build or a fix round runs: look only at its builder (`worker-show`). It still runs → wait. It ended with a `worker_done` → that step.
-     It ended with nothing → `lane … end --outcome failed`, `settled+=`, and the same request again, never a new one: `<files>/fix-request-<n>.md`, `n` from the newest event
-     `back to build: … #<n>`, as point 3 of step 8c, with no `gate-block` and no `wave-fix`. No such event → the rule of step 6 for a failed implementer.
-  2. With `flow.live_cases` and `stages.build.live` not `done` or `skipped` → the table "Restart" of `live-cases.md`.
-  3. Only then the wave. For each mission whose `wave` has an empty `end`, `wave-result` (exit 3 `a fix round runs` → point 1):
-  - `(no worker: start it)` → first look in `worker-list` (Recovery) for a worker with this task title; none → W2.
-  - `greptile` is open and has no open lane → arm `wave-greptile` again. In a mission with a wave never `greptile-wait` (Binding point 7).
-  - parts → `precheck-split` prints them with `done`; start each part that is not done and has no live worker.
-  - `card` with `attention` set → the card is there: wait. `fix`, `pass`, `old` → W7, W8, W1.
-  - Arm `wave-watch` again, and the merge watcher as always.
+- **Restart (Binding):** the section "Restart" below.
 
-  No wave, or one with the `end` `fix` whose fix round is over: `stages.build.status=done`, the live loop is over (or off) and no worker runs → W1.
+## Restart
 
-  A wave that has an `end`: `pass` with `stage=pr` → W8 from point 2. `fix`, and no event `back to build: … #<wave.fix.round>` → W7 from point 2
-  (`wave-fix` prints the same request again).
+For each open mission with a switch on, also without a wave: `live-cases.md` and `stack.md` point here. First the messages of `handled open`: a verdict can wait there.
+Then in this order; a point that starts a worker or waits for one does not stop point 2.
+
+**0. A start again comes first.** The field `restart` is there → `stack-restart` (`stack.md`). `stage` is `worktree`, `spec`, `plan` or `recheck` → no build has started: go on with that
+step (`recheck` → E5), not with point 1. Then point 2.
+
+**1. The build.** `stages.build.status` is `active` → a build or a fix round runs. Look at its builder (`worker-show`):
+- `attention` is set → its card is open: wait for the answer, start no builder.
+- It still runs → wait. It ended with a `worker_done` → take that step (step 6, point 4 of W7, or 8c).
+- It ended with nothing → `lane … end --outcome failed`, `settled+=`. Then the newest event `back to build: … #<n>` decides, but only when it is newer than the last event
+  `started again on ...` (or there is none of those): the same request again, never a new one: `<files>/fix-request-<n>.md`, as point 3 of step 8c, with no `gate-block` and no `wave-fix`.
+- No such event, or it is older than `started again on ...` (that request was for the old branch) → the rule of step 6 for a failed implementer, for the task that is open.
+
+`pending` with `stage=build` → the first builder was not recorded: Recovery (`worker-list`), none there → step 6 with task `done` + 1.
+`done`, but fewer tasks are done than planned → step 6 with task `done` + 1. `done` → points 2 and 3. `active` with another `stage` than `build` → also `stage=build`.
+`pending` with `stage` `pr` or `ready` → no step writes this: a notice with both values, start nothing, wait for the user's word.
+
+**2. The live cases** (`flow.live_cases`): the table "Restart" of `live-cases.md`. The case writer and the prover are looked at each time, also before the build and beside a build or a
+fix round. The rows of the live loop (L4) need `stages.build.status=done`.
+
+**3. The wave** (`flow.wave`), only with `stages.build.status=done` and a live loop that is over or off. For each mission whose `wave` has an empty `end`, `wave-result` (exit 3 `a fix round runs` → point 1):
+- `(no worker: start it)` → first look in `worker-list` (Recovery) for a worker with this task title; none → W2.
+- `greptile` is open and has no open lane → arm `wave-greptile` again. In a mission with a wave never `greptile-wait` (Binding point 7).
+- parts → `precheck-split` prints them with `done`; start each part that is not done and has no live worker.
+- `card` with `attention` set → the card is there: wait. `fix`, `pass`, `old` → W7, W8, W1.
+- Arm `wave-watch` again, and the merge watcher as always.
+
+No wave, or one with the `end` `fix` whose fix round is over: `stages.build.status=done`, the live loop is over (or off) and no worker runs → W1.
+
+A wave that has an `end`: `pass` with `stage=pr` → W8 from point 2. `fix`, and no event `back to build: … #<wave.fix.round>` → W7 from point 2
+(`wave-fix` prints the same request again).

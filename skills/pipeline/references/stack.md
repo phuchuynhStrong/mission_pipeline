@@ -86,7 +86,7 @@ The fix round merges `stack/<id>` (a plain `git merge stack/<id>`), never `origi
 - He declines a Greptile finding ("Accept as is") → `gate-pass --gate greptile` too, else the mission never counts as proved.
 - **Back to build** (8c, or W7 of `wave.md`), any gate → in the same `set` also `stages.ui_review.status=pending stages.handoff.status=pending`, so that a `skipped` of the
   last round does not count for the new code.
-- **Hold before the risk gate.** After 8b.2 (page passed or skipped) and the mission is stacked → do not run 8b.3, for any risk level:
+- **Hold before the risk gate.** After 8b.2 (page passed, skipped or failed) and the mission is stacked → do not run 8b.3 and no `risk-gate`, for any risk level:
   `stages.handoff.status=pending` (leave `skipped` as it is) `note="ready: proved; waits for the merge of <TICKET>, ..."`, then E4 (its own children can start now), end the
   turn. No inbox item and no "merge when you like". The `set` of 8b.2 that records `stages.handoff.risk` also says `stages.handoff.line='<the line of RISK:>'`: after the merges the page
   is skipped, and `<line>` of the card in 8b.3 comes from this field. `state.py escalate --station risk_gate` refuses (exit 3) while the mission is stacked.
@@ -175,12 +175,12 @@ normal change of the base.
 
 ## After a restart (Binding)
 
-Every command here can run again. **The order is the same in `wave.md`, `live-cases.md` and `stack.md`: first the build, then the live loop, then the wave.** The build is not done → point 1 of "Restart" in `wave.md`,
-also without a wave: it is about the builder only. For each building epic: E4, then for each id that `epic stacked` prints `stack-pr` and `stack-sync`.
+Every command here can run again. For each mission points 0 and 1 of "Restart" in `wave.md` come first, also without a wave.
+For each building epic: E4, then for each id that `epic stacked` prints `stack-pr` and `stack-sync`.
 - `stage=queue` with `stack` and no `stages.worktree.path` → `stack-start` again (it prints the same ref), then step 5.
 - The field `restart` is there → `stack-restart` stopped in the middle: run it again before anything else. It does the rest of the same plan.
 - `stack-sync` exit 7 and the event `answer: start again` is newer than the last `epic wait` → `stack-restart` again.
-- `stage=recheck`, `stages.recheck.status=pending` → E5: `stack-restart` was the last step.
+- `stage=recheck`, `stages.recheck.status=pending` → E5: `stack-restart` was the last step. Never a fix request of the old branch.
 - `stage=ready`, `stages.handoff.status=pending`, stacked → the hold above, not a missing owner page.
 - With `flow.wave` on, `wave.md` (Restart) takes the place of the next line.
 - For every open child of the epic with an open PR, also one that `epic stacked` does not print: `stages.pr.draft=true` or
