@@ -557,7 +557,8 @@ passwords: never read or type one. openRoute(<path>) opens a screen; failReads(<
 1. {run_rule} = `all`: run every case. `changed`: run the cases of the screens that the files in {changed_path} draw, and each case it names.
    Sort them by `login:`, so that each login signs in one time.
 2. After each run write {result_path} (the form is below) and run
-   `python3 -I {plugin_root}/scripts/mission_ops.py live-round {slug} {id} --from {result_path}`. Its first word says what is next:
+   `python3 -I {plugin_root}/scripts/mission_ops.py live-round {slug} {id} --from {result_path} --dispatch <the dispatch id of this task>`. `refused: the worker ... was replaced` = another
+   worker has your work: commit nothing more and finish as failed. Else its first word says what is next:
    - `fix`: find the cause of each named case and repair it in the app. Unit test for a changed rule, `flutter analyze` clean, commit with
      `#{TICKET} fix({scope}): <what>`. Then run the named cases again, and step 2 again.
    - `full`: commit your work, then run the named cases on that commit, and step 2 again. The line names each file that is in no commit: add it,

@@ -19,16 +19,16 @@ python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py live-needed <slug> <id> 
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py live-names <slug> <id>           # "## Names" of the spec -> <files>/names.md
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py gate <slug> <id> cases           # exit 0 pass, 1 "fail <n> <path>"
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py freeze-cases <slug> <id>         # stores the hash and a copy of cases.md; --check: exit 0 the frozen file, 5 changed; --restore: puts the frozen text back
-python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py base-worktree <slug> <id>        # -> {"path","warnings"}: the old code, detached; --remove at the end: removed: / kept: <path>; exit 5 = one was kept
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py base-worktree <slug> <id>        # -> {"path","warnings"}: the old code, detached; --remove at the end: removed: / kept: <path> (<why>); exit 5 = one was kept
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py base-needed <slug> <id>          # exit 0 "run: <ids>", 4 "skip"; --again: also the ones that could not run
-python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py base-verdict <slug> <id> --from <result file>   # exit 0 ok, 5 "rewrite: <ids>", 6 "bench: <ids>"; --timeout: the prover was stopped at its limit
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py base-verdict <slug> <id> --from <result file> --dispatch <its dispatchId>   # exit 0 ok, 3 refused (also: that prover was replaced), 5 "rewrite: <ids>", 6 "bench: <ids>"; --timeout: the prover was stopped at its limit
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py live-watch <slug> <id> --role <prover|writer> --dispatch <dispatchId>   # background: exit 0 it ended, 2 "TIMEOUT: ..."
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py live-drop <slug> <id> --why '<why>'   # go on without the loop: exit 0 nothing was frozen, 5 "kept: ...": the cases stay
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py live-note <slug> <id> --line '<line>'   # one line for the list of what was not checked; it stays there
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py live-reset <slug> <id>           # before a second list (the spec ran again); exit 3: the prover still runs, or a live run used the list
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py live-remove <slug> <id> --case <VC-n>   # only on the owner's word: exit 0 removed and frozen again, 5 it was the only case
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py live-start <slug> <id>           # before each start of the loop: exit 0 "run all" | "run changed: <path>", 4 "skip", 5 "stop"
-python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py live-verdict <slug> <id>         # after "LIVE:": exit 0 "done: ...", 6 "bench", 5 "stop: ..."
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py live-verdict <slug> <id> --dispatch <its dispatchId>   # after "LIVE:": exit 3 that builder was replaced, 0 "done: ...", 6 "bench", 5 "stop: ..."
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py live-wrong <slug> <id> --case <VC-n> --why '<why>' --dispatch <its dispatchId>   # exit 0 the case writer decides, 5 "owner: ..."
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py proof-table <slug> <id>          # -> <files>/proof-table.html
 ```
@@ -67,7 +67,7 @@ that still runs: the time counts from the start of its lane). Exit 0 → nothing
 `settled+=` (a late `worker_done` then does nothing), a notice with the line, and then:
 - case writer → L2 as if it had sent `CASES:`, but with `gate <slug> <id> cases --timeout`: a whole new file counts, a file that did not change is exit 1.
   After it, start the same task again, not `errors`.
-- prover → `base-verdict --from <files>/base-part.json --timeout`, `stages.preflight.prover=done stages.preflight.path=<files>/base-run.json stages.preflight.status=done`. The word is `ok` or
+- prover → `base-verdict --from <files>/base-part.json --timeout --dispatch <dispatchId>`, `stages.preflight.prover=done stages.preflight.path=<files>/base-run.json stages.preflight.status=done`. The word is `ok` or
   `bench`, never `rewrite`: L3 point 3. No build of this mission waits for a base run again: `base-needed` says `skip` from now on.
 
 The lane of a prover always starts with `--role prover --name 'base run'`: the 120 minutes of all base runs of a mission are counted from these lanes, so a
@@ -102,7 +102,8 @@ restart changes nothing. `live-watch` ends earlier when less than 45 of them are
 
 The code before the change is the commit where the mission's own work starts: `{base_ref}`, so for a stacked mission the stack with the awaited missions in it. A merge of the base
 never moves it. A new commit of an awaited mission does (`stack-sync` prints `base run again: <ids>`): every case before the first live run, after it only the cases that
-"failed before". Then this step runs for them, and L4 after it.
+"failed before". The line comes again until this base run is over. Then this step runs for them, and L4 after it. The loop was dropped → no L4:
+`gate-needed` runs the precheck and the owner page again when one of these cases had failed before (with a wave: W1 after this base run).
 
 Run this step when the cases are frozen (`writer=done`), step 5 is over (the worktree has its commit with the spec) and no prover runs. So:
 at the end of L2 and at the end of step 5; the later of the two starts it. It never holds up a build task.
@@ -112,7 +113,7 @@ at the end of L2 and at the end of step 5; the later of the two starts it. It ne
    of git-ignored files to copy (`check-worktree-config`) is the same one. Start **prover** with `--worktree path:<repo>`, `{run_ids}` = the ids that `base-needed` printed,
    `{result_path}`=`<files>/base-part.json`, `stages.preflight.status=active stages.preflight.prover=active stages.preflight.prover_try=1`. `base-worktree` fails → a notice, then `base-verdict --timeout`,
    and as `bench`.
-3. On `BASE:` → `base-verdict --from <files>/base-part.json`, `stages.preflight.prover=done stages.preflight.path=<files>/base-run.json`. The first word:
+3. On `BASE:` → `base-verdict --from <files>/base-part.json --dispatch <dispatchId>` (exit 3 with `was replaced` → release that worker, nothing more), `stages.preflight.prover=done stages.preflight.path=<files>/base-run.json`. The first word:
    - `ok` → `stages.preflight.status=done events+="base run: <line>"`.
    - `rewrite` → **case_writer** with `{task}`=`rewrite <ids>`, `writer=rewrite named='<ids>' writer_try=1 rewrite=asked`; then L2, and L3 runs only the new texts.
      These are the cases whose `base:` line is not what the old code shows, in both directions. It comes back one time only: with `rewrite=done` the
@@ -142,7 +143,7 @@ the place of step 7 here and in every line below that says step 7. `stages.build
    second word), `{changed_path}` = the printed path or empty, `{base_run_path}`=`<files>/base-run.json`, `{result_path}`=`<files>/live-part.json`,
    `{decisions}` or empty. `stages.build.live=active note="live loop"`, end the turn.
 3. On its `worker_done`, the first word:
-   - `LIVE:` → `live-verdict`, before any `stack-sync` (it asks for results on the last commit). Exit 0 → `stages.build.live=done events+="live loop: <line>"`, step 7. Exit 6 → the same, and the bench card when the mission has
+   - `LIVE:` → `live-verdict --dispatch <dispatchId>` (exit 3 with `was replaced` → release that worker, nothing more), before any `stack-sync` (it asks for results on the last commit). Exit 0 → `stages.build.live=done events+="live loop: <line>"`, step 7. Exit 6 → the same, and the bench card when the mission has
      none yet (`--detail <files>/not-checked.md`). Exit 5 → as `STOP:` with the printed line.
    - `CASE_WRONG: <id> — <why>` → L6.
    - `STOP:`, or `failed` with no such word → `stages.build.live=failed` and the stop of step 6 for a failed implementer (station `implementer_failed`, the

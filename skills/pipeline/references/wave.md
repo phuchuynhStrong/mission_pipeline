@@ -26,7 +26,7 @@ python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py pr-text <slug> <id> --sc
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py pr-ready <slug> <id>
 # the worktree of a precheck worker, and one precheck on several devices
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py precheck-worktree <slug> <id> [--part <k>]   # -> {"path","fixes_path","warnings"}
-python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py precheck-worktree-remove <slug> <id>         # removed: / kept: <path>; exit 5 = one was kept
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py precheck-worktree-remove <slug> <id>         # removed: / kept: <path> (<why>); exit 5 = one was kept
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py precheck-split <slug> <id>                       # the frozen cases over the devices; exit 5 = cases.md changed after it was frozen (live-cases.md)
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py precheck-part <slug> <id> --part <k> --json <json> --dispatch <dispatchId>
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py precheck-part <slug> <id> --part <k> --missing '<why>'
@@ -99,7 +99,7 @@ code stay in the mission's worktree, so no check changes the files of another.
 1. `precheck-pick`, then `precheck-split`. `{"parts": []}` → one worker. Else one worker for each part.
 2. For each worker `precheck-worktree [--part <k>]`. In its spec `{worktree_path}` = `path` and `{fixes_path}` = `fixes_path`. The same command again
    (after a restart) prints the same worktree. Tell the user each line of `warnings` with a notice: `not copied` = a file of the list was left out, with the
-   reason; `the copy list is empty` comes one time for a mission; `kept, not clean` = an older worktree has work in it. It stays, and this precheck uses another one.
+   reason; `the copy list is empty` comes one time for a mission; `kept, <why>` = an older worktree has work in it (not clean, on a branch, on a commit of its own), or somebody else made it. It stays, and this precheck uses another one.
    Exit 3 → a notice with the reason. An older precheck worker still runs → stop it as in W5, then again. Any other reason → store `--verdict failed` with `--head`.
 3. Start it as in step 8b, still with `--worktree name:<id>`, and add to its spec (every worker, also each of the parts 1 to n):
 
@@ -142,8 +142,9 @@ Release the worker (a `NEEDS_USER` of the reviewer or the Greptile reviewer keep
 - **Greptile reviewer:** `GREPTILE_OK:` or `NEEDS_USER:`, `--line` = the whole first line (the score is read from it), `--report <files>/greptile-review.md`.
 - **`wave-greptile` ended:** last line `wrote <sha>` → start the Greptile reviewer. `none <sha>` or `unknown <sha>` → store that word with `--head <sha>`;
   `unknown` also gets a notice. No such last line (any other exit) → store `unknown` with `--head <head of the wave>`, and a notice. It asks GitHub a second time by itself: do not arm it again.
-- **precheck:** first the A/B metrics and the ticket post of step 8b (1a and 1b). Then `SKIPPED` → `--verdict skipped`. Any other gate
-  word with a JSON → `precheck-verdict --from <json>`, and store its word: `--verdict <go|retry|stop> --line '<its line>' --report <report path>
+- **precheck:** after `precheck-verdict` did not say exit 10: the A/B metrics and the ticket post of step 8b (1a and 1b). `SKIPPED` → `--verdict skipped`. Any other gate
+  word with a JSON → `precheck-verdict --from <json> --dispatch <dispatchId>` (for joined parts `--head <head of the wave>`). Exit 10 (`not stored: ...`) = the worker was replaced or
+  the wave is over: it wrote nothing. Release that worker, nothing more: no metrics, no ticket post. Else store its word: `--verdict <go|retry|stop> --line '<its line>' --report <report path>
   --json <json>`. No JSON, no gate word, or `failed` → `--verdict failed`. Then `state.py set ... stages.precheck.gate=<gate word>`:
   the word of the worker (`GREEN`, `RED`, `BLOCKED`; `skipped`; `failed` when there is none), for parts the `gate` of the joined file. Never `go`, `retry` or `stop`.
 - **A worker that stopped without a verdict** (an `escalation` with `stopReason`, or `failed` with no verdict word): end its lane with
@@ -158,7 +159,7 @@ Then do what the result line says. On `again`:
 ## W5. A gate is late
 
 `wave-watch` exit 5, or `(late)` in a `wait` line. A worker that died sends no mail, so without this step the wave waits for ever.
-Release its worker (`worker-release`; `worker-stop` then `worker-abandon` when it still runs), end its lane with `--outcome failed`, and store `--verdict
+Release its worker (`worker-release`; `worker-stop` then `worker-abandon` when it still runs), end its lane with `--outcome failed`, `settled+=<dispatchId>` (a late `worker_done` then does nothing), and store `--verdict
 failed --dispatch <dispatchId> --line 'no result after <n> min'`. No worker is there (Greptile, or one that never started) → `--head <head of the
 wave>` (`wave.head`) in place of `--dispatch`. With parts: `precheck-part --missing` for each part that is not done. A stopped precheck can leave a simulator
 running: a notice. Then the result line, and arm `wave-watch` again while a check is open.

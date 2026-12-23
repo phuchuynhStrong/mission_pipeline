@@ -99,6 +99,15 @@ because the list is new, also when the fix changed no file of the app. In an ope
 | 15 | Two commands could end one draft. `pr-ready` did not ask if the commit is pushed, and left the PR on a base that is gone | b39a7c2 |
 | 16 | The refusal text of `freeze-cases` changed also with all switches off | 8826326 |
 | 17 | Finish and Abort in `SKILL.md` did not name the worktree of the base run and the stack | 8826326 |
+| 18 | The list of cases was stored at the start of the precheck and of the owner page: a check that failed, or that was started twice, was skipped the next time | bdb6be1 |
+| 19 | `precheck-verdict` wrote the result of a replaced worker into the proof table. The same check is now in `base-verdict`, `live-round` and `live-verdict` | bdb6be1 |
+| 20 | A fix of an awaited mission that came in together with its merge did not run the older defects again | bdb6be1 |
+| 21 | With a dropped loop, a failure that is no older defect any more stayed excused | bdb6be1 |
+| 22 | A stop inside `freeze-cases`, `live-remove` or `stack-sync` was not repaired by the same command | bdb6be1 |
+| 23 | A wish of the owner in an open wave did not take the proof away | bdb6be1 |
+| 24 | `pr-ready`, `wave-accept` and `precheck-worktree` saved an old copy of the mission: a message of that moment was lost | bdb6be1 |
+| 25 | `stack-start` moved a branch `stack/<id>` that it did not make; a check worktree with a commit or a branch of its own was used again or removed | bdb6be1 |
+| 26 | An awaited mission with `merged` and no `merge_sha` was taken as merged into the base | bdb6be1 |
 
 Points that held already and got only a test: the base run of a stacked child starts on the stack; a late verdict of an old wave writes nothing; no worktree has the name of the branch.
 

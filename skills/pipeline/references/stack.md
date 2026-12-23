@@ -19,7 +19,7 @@ python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py epic stacked <slug> <eid>     
 | Exit | Meaning | You do |
 |---|---|---|
 | 0 | done, or nothing to do | go on |
-| 3 | refused, one line on stderr (uncommitted files, a local file that the merge would overwrite, wrong branch, a merge in progress, GitHub error) | a notice with the line; the child stays where it is |
+| 3 | refused, one line on stderr (uncommitted files, a local file that the merge would overwrite, wrong branch, a merge in progress, GitHub error; a branch `stack/<id>` that this mission did not make; an awaited mission that is merged and has no `merge_sha`) | a notice with the line; the child stays where it is |
 | 4 | not now: a worker of the child runs, its live loop or a wave of checks runs, or an awaited mission is not proved | nothing; run it again at the next point. The named worker is gone → **A worker that stopped** below |
 | 5 | `stack-sync`: conflict in the child. `stack-start`, `stack-restart`: the awaited missions conflict with each other | **A conflict** / **Release** / **Closed** below |
 | 6 | `stack-sync`: a new commit of an awaited mission conflicts with another awaited one | a notice once; go on with the old commit |
@@ -97,6 +97,7 @@ After `merged=true merge_sha=<sha>`, in E4, for each id that `epic stacked` prin
 2. `stack-sync`. Other awaited missions are still open → the child stays stacked, nothing else changes.
 
 **After the last merge** the same `stack-sync` merges the base in and deletes `stack/<id>`. From here on the prompts say `origin/<base>` again:
+- The line ends with `base run again: <ids>` → L3 and L4 of `live-cases.md` first, as in "The point": the last merge can bring a fix of an awaited mission.
 - Build not done → go on with the build.
 - No PR yet → step 7 (W1 with a wave).
 - PR open, with a wave → W1. Only the review runs, then W8 in full: its `pr-ready` ends the draft.
