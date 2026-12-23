@@ -35,7 +35,7 @@
   state.py lane <slug> <id> end (--dispatch D | --role R --name N) [--outcome succeeded|failed]
   state.py role list [--json] | get <role> [--json] [--flags]
   state.py epic new <slug> <eid> --run-id R (--children a,b | --kept-tickets T1,T2 [--joined j1]) [--ticket T --title S --repo P --base-branch B]
-  state.py epic set <slug> <eid> k=v.. | show | path | list [--all] | status | ready | blocked <slug> <eid>
+  state.py epic set <slug> <eid> k=v.. | show | path | list [--all] | status | ready | stacked | blocked <slug> <eid>
                     # status: chunking | waiting <n> | all-planned | all-closed
   state.py epic apply-chunks <slug> <eid> (<chunks.json> | --solo)  # exit 3 + one reason line on bad chunks
   state.py epic regroup <slug> <eid>                                # reset pre-build children into chunking; prints JSON
@@ -1142,6 +1142,9 @@ def cmd_escalate(a):
         except (OSError, ValueError):
             print(f"refused: no readable mission {path_of(a.slug, a.id)}", file=sys.stderr)
             sys.exit(3)
+        if station == "risk_gate" and m.get("stack"):
+            print("refused: built on missions that are not merged yet; no risk gate before their merge", file=sys.stderr)
+            sys.exit(3)
         run_id = m.get("run_id")
         if not isinstance(run_id, str) or not run_id:
             print(f"refused: mission {a.slug}/{a.id} has no run_id", file=sys.stderr)
@@ -2189,6 +2192,15 @@ def is_merged(m):
     return bool(m) and (m.get("merged") is True or m.get("stage") == "merged")
 
 
+def wait_is_met(slug, child, awaited):
+    """A merge meets a wait. With the switch `stack` of the child, also a mission that passed all its gates."""
+    if is_merged(awaited) or not awaited or not flow_on(child, "stack"):
+        return is_merged(awaited)
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I drops the script folder
+    import stack
+    return bool(stack.proved(slug, awaited))
+
+
 def open_epics():
     base = os.path.join(ROOT, EPICS)
     for s in sorted(os.listdir(base)) if os.path.isdir(base) else []:
@@ -2597,7 +2609,12 @@ def cmd_epic(a):
             planner = m.get("choices_planner")
             if m.get("choices_pending") or (planner and planner not in (m.get("settled") or [])):
                 continue
-            if all(is_merged(kid_of(a.slug, w)) for w in m.get("waits_for") or []):
+            if all(wait_is_met(a.slug, m, kid_of(a.slug, w)) for w in m.get("waits_for") or []):
+                print(c)
+    elif act == "stacked":
+        for c in load_epic(a.slug, a.eid)["children"]:
+            m = kid_of(a.slug, c)
+            if m and m.get("stack") and m.get("stage") not in TERMINAL:
                 print(c)
     elif act == "blocked":
         epic = load_epic(a.slug, a.eid)
@@ -2741,7 +2758,7 @@ def main():
     en.add_argument("--ticket"); en.add_argument("--title"); en.add_argument("--repo"); en.add_argument("--base-branch")
     en.add_argument("--children"); en.add_argument("--kept-tickets"); en.add_argument("--joined"); en.add_argument("--autopilot", action="store_true")
     es_ = eps.add_parser("set"); es_.add_argument("slug"); es_.add_argument("eid"); es_.add_argument("pairs", nargs="+")
-    for name in ("show", "path", "status", "ready", "blocked", "regroup"):
+    for name in ("show", "path", "status", "ready", "stacked", "blocked", "regroup"):
         x = eps.add_parser(name); x.add_argument("slug"); x.add_argument("eid")
     eps.add_parser("list").add_argument("--all", action="store_true")
     ec = eps.add_parser("apply-chunks"); ec.add_argument("slug"); ec.add_argument("eid"); ec.add_argument("chunks", nargs="?")

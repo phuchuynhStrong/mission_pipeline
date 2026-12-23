@@ -14,7 +14,8 @@ ROOT = "/abs/plugin"
 DOCS = [os.path.join(REPO, "skills", "pipeline", "SKILL.md"),
         os.path.join(REPO, "skills", "pipeline", "references", "orca-commands.md"),
         os.path.join(REPO, "skills", "pipeline", "references", "live-cases.md"),
-        os.path.join(REPO, "skills", "pipeline", "references", "wave.md")]
+        os.path.join(REPO, "skills", "pipeline", "references", "wave.md"),
+        os.path.join(REPO, "skills", "pipeline", "references", "stack.md")]
 CHECKED = ("orca ", "gh ", "python3 ")
 RAW = ("git ", "rm ", "mv ", "cp ", "sed ")
 

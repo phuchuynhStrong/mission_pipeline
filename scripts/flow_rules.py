@@ -6,6 +6,7 @@
   precheck_verdict(doc)       go on, retry or stop after a dev precheck, and what was not checked
   change_kind(files, merges)  what a fix changed: nothing, docs, merge, tests, ui or logic
   gate_rule(gate, kind)       does this gate run again for that kind of change
+  proved_head(m)              the head on which every gate of the mission has passed
 """
 import re
 
@@ -228,3 +229,37 @@ def gate_rule(gate, kind):
     if gate not in RUNS_AGAIN[kind]:
         return "skip"
     return "changed" if gate == "precheck" and kind == "ui" else "all"
+
+
+# ---------- is a mission proved ----------
+def proved_head(m, covers=None):
+    """The head on which every gate that the mission needs has passed, else "". Reads only the *started_head and
+    *passed_head fields. covers(gate, seen, head) says that a pass on `seen` is still valid on `head` (gate-needed skips
+    that gate); without it only passes on one and the same head count."""
+    m = m if isinstance(m, dict) else {}
+    if m.get("stage") in ("build", "done", "aborted") or m.get("pr_closed") or m.get("choices_pending"):
+        return ""
+    fields = {}
+    for gate, (stage, prefix) in GATE_STAGES.items():
+        st = (m.get("stages") or {}).get(stage) or {}
+        if st.get(prefix + "started_head"):  # it runs, or it did not pass
+            return ""
+        fields[gate] = (st.get(prefix + "passed_head") or "", st.get("status"))
+
+    def passed(gate, head):
+        seen = fields[gate][0]
+        return bool(seen) and (seen == head or bool(covers and covers(gate, seen, head)))
+
+    needed = ["review", "greptile"]
+    if m.get("ticket") or m.get("tickets"):
+        needed.append("precheck")
+    if fields["owner_page"][1] != "skipped":  # the fast lane skips it, in step 8b.2 of each round
+        needed.append("owner_page")
+    pictures = fields["ui_review"][1]
+    for head in dict.fromkeys(fields[g][0] for g in needed):  # the review first: every change that counts runs it again
+        if not head or not all(passed(g, head) for g in needed):
+            continue
+        # no UI file changed; or the pictures passed; or there was no new picture and the check from the code passed
+        if pictures == "skipped" or passed("ui_review", head) or (pictures == "done" and passed("ui_code", head)):
+            return head
+    return ""

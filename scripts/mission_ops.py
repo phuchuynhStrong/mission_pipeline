@@ -31,6 +31,8 @@
   mission_ops.py live-config [--repo R --app A [--shared D]... --role L... [--driver D]]  # the app of the live cases; prints it
   mission_ops.py live-needed|live-names|base-worktree|base-needed|base-verdict|live-start|live-round|live-verdict|
                  live-wrong|live-drop|live-watch|live-note|live-reset|live-remove|proof-table <slug> <id> ...  # live cases: skills/pipeline/references/live-cases.md
+  mission_ops.py stack-start|stack-sync|stack-pr [--ready]|stack-restart|stack-drop <slug> <id>
+                                                     # build on missions that are not merged: stack.py, references/stack.md
   mission_ops.py patterns-add <slug> <id> --stage S --key K [--class C]
   mission_ops.py patterns-escaped <slug> <id> --ticket T
   mission_ops.py patterns-repeat [--min 2] [--notice]  # keys seen in <min> or more missions, one JSON line each
@@ -40,7 +42,7 @@ Each one reads the mission with state.load and touches only its repo, worktree,
 branch and files folder (ROOT/files/<slug>/<id>/). Exit codes: 0 ok, 3 refused or
 bad mission, 2 merge-watch timeout, 1 prep-status not committed, a gate that failed or a comment-check hit; a failing git/gh step
 passes its exit code through with its output on stderr. A gate reads only and writes only its own error file
-`gate-<stage>.md` and the pattern log; `freeze-cases` writes the hash of the cases into the mission. Never --force, --no-verify or --amend.
+`gate-<stage>.md` and the pattern log; `freeze-cases`, the live, wave and stack commands write mission state. Never --force, --no-verify or --amend.
 """
 import argparse, http.client, json, os, re, shutil, subprocess, sys, time, urllib.parse, urllib.request
 
@@ -51,6 +53,7 @@ import gates  # noqa: E402
 import quality_gates  # noqa: E402
 import flow_rules  # noqa: E402
 import live_cases  # noqa: E402
+import stack  # noqa: E402
 import later_fixes  # noqa: E402
 import wave  # noqa: E402
 import check_worktree  # noqa: E402
@@ -290,7 +293,7 @@ def cmd_pr_create(a, m):
         draft = wave.open_early(a, m, sys.modules[__name__])
     with open(os.path.join(d, "pr-title.txt")) as f:
         title = f.read().strip("\n")
-    r = subprocess.run(["gh", "pr", "create", "--repo", repo, "--base", m["base_branch"], "--head", branch,
+    r = subprocess.run(["gh", "pr", "create", "--repo", repo, "--base", stack.pr_target(a.slug, m), "--head", branch,
                         "--title", title, "--body-file", os.path.join(d, "pr-body-rest.md"),
                         *(["--draft"] if draft else [])],
                        capture_output=True, text=True)
@@ -767,12 +770,17 @@ def cmd_choices_answer(a, m):
 
 
 def cmd_base_check(a, m):
-    """Does the branch merge with the newest base? Touches no file of the worktree. Exit 0 = clean, 5 = conflict."""
+    """Does the branch merge with the newest base? Touches no file of the worktree. Exit 0 = clean, 5 = conflict.
+    A mission on a stack is checked against its stack: the base comes in after the awaited missions are merged."""
     wt, base = stage(m, "worktree", "path"), m.get("base_branch") or ""
     if not wt or not base:
         raise Refused("mission has no worktree path or base_branch")
-    git(wt, "fetch", "-q", "origin", base)
-    r = git(wt, "merge-tree", "--write-tree", "--name-only", "--no-messages", "HEAD", "FETCH_HEAD", check=False)
+    stack_ref, other = quality_gates.stack_mark(wt)[0], "FETCH_HEAD"
+    if stack_ref:
+        base = other = stack_ref
+    else:
+        git(wt, "fetch", "-q", "origin", base)
+    r = git(wt, "merge-tree", "--write-tree", "--name-only", "--no-messages", "HEAD", other, check=False)
     if r.returncode == 0:
         print("clean")
         return 0
@@ -839,17 +847,19 @@ def store_gate(a, change):
 
 
 def mission_changes(wt, base, seen, head):
-    """(files of the mission's own commits, files a merge resolved by hand, merges of the base) from seen to head."""
+    """(files of the mission's own commits, files a merge resolved by hand, merges of the base) from seen to head.
+    A merge of the mission's stack, also of one that is gone, is a merge of the base."""
     files, by_hand, merges = set(), set(), 0
     names = lambda *args: set(git(wt, *args).stdout.split("\n")) - {""}
-    ref = quality_gates.base_ref(wt, base)
+    bases = [quality_gates.base_ref(wt, base), *quality_gates.stack_mark(wt)[1]]
+    of_base = lambda p: any(git(wt, "merge-base", "--is-ancestor", p, ref, check=False).returncode == 0 for ref in bases)
     # --first-parent: the commits that a merge brings in are not commits of this branch
     for line in git(wt, "rev-list", "--first-parent", "--parents", f"{seen}..{head}").stdout.splitlines():
         sha, first, *others = line.split() + [""]
         others = [p for p in others if p]
         if not others:
             files |= names("diff-tree", "-r", "--no-commit-id", "--name-only", sha)
-        elif all(git(wt, "merge-base", "--is-ancestor", p, ref, check=False).returncode == 0 for p in others):
+        elif all(of_base(p) for p in others):
             merges += 1
             by_hand |= names("show", "--remerge-diff", "--format=", "--name-only", sha)
         else:  # another branch came in: all its files are new to the gates
@@ -919,6 +929,13 @@ def cmd_gate_pass(a, m):
 
     store_gate(a, end)
     print(st[started])
+
+
+def cmd_stack(a, m):
+    """stack-start, stack-sync, ...: the work is in stack.py."""
+    code, line = stack.run(a.cmd, a.slug, a.id, m, **({"ready": a.ready} if a.cmd == "stack-pr" else {}))
+    print(line, file=sys.stderr if code == 3 else sys.stdout)
+    return code
 
 
 def cmd_merge_watch(a, m):
@@ -1816,7 +1833,8 @@ def main():
                      ("greptile-delay", cmd_greptile_delay), ("greptile-wait", cmd_greptile_wait),
                      ("ticket-pack", cmd_ticket_pack), ("choices", cmd_choices), ("choices-answer", cmd_choices_answer),
                      ("base-check", cmd_base_check), ("precheck-verdict", cmd_precheck_verdict),
-                     ("gate-pass", cmd_gate_pass), ("gate-needed", cmd_gate_needed), ("merge-watch", cmd_merge_watch)):
+                     ("gate-pass", cmd_gate_pass), ("gate-needed", cmd_gate_needed), ("merge-watch", cmd_merge_watch),
+                     *((name, cmd_stack) for name in stack.COMMANDS)):
         s = sub.add_parser(name)
         s.add_argument("slug")
         s.add_argument("id")
@@ -1854,6 +1872,7 @@ def main():
     cmds["merge-watch"][1].add_argument("--interval", type=float, default=300)
     cmds["merge-watch"][1].add_argument("--deadline", type=float, default=6 * 3600)
     add_live_commands(sub, cmds)
+    cmds["stack-pr"][1].add_argument("--ready", action="store_true")
     a = p.parse_args()
     if a.cmd == "live-config":  # one per machine: no mission argument
         try:
@@ -1886,7 +1905,11 @@ def main():
         print(f"mission {a.slug}/{a.id}: {e}", file=sys.stderr)
         return 3
     try:
+        stack.bind(m)
         return cmds[a.cmd][0](a, m) or 0
+    except stack.Stop as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 3
     except Refused as e:
         print(f"refused: {e}", file=sys.stderr)
         return 3
