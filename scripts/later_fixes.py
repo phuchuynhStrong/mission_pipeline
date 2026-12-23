@@ -7,9 +7,13 @@ product lines that git blame gives to the mission.
 The result is ROOT/later-fixes.json (form: inbox/CONTRACT.md "Later fixes").
 
 Known limits:
-- A title that names a bug or a fix only as a topic ("feat: show the bug list", "in fixed places") counts. --not-a-defect takes it out.
+- A title that names a bug or a fix only as a topic ("feat: show the bug list") counts. --not-a-defect takes it out.
 - A second pull request of a mission counts as an outside fix when it has no metrics line.
 - A branch that came to the base with a fast-forward has no merge commit: only its last commit is known as the mission's.
+- When the base is deleted, a fix on the default branch counts from its commit time, also when it never was on the base.
+- When a branch is merged to the default branch first and to its base later, only the merge commit is known as the mission's.
+- A fix that is cherry-picked from the default branch to a base that is merged back after that is listed two times. The share stays correct.
+- Code after a comment on one line is read as a comment, and a CSS comment line with no mark is read as code.
 """
 import collections, concurrent.futures, datetime, json, os, re, subprocess, time
 
@@ -19,7 +23,9 @@ import state
 OUT = os.path.join(state.ROOT, "later-fixes.json")
 DAY = 86400
 SHA = re.compile(r"[0-9a-f]{7,64}")
-FIX_TITLE = re.compile(r"\b(?:(?:hot|bug)?fix(?:es|ed|ing)?|bugs?|regressions?|reverts?)\b", re.I)
+FIX_TITLE = re.compile(r"\b(?:(?:hot|bug)?fix(?:es)?|bugs?|regressions?|reverts?)\b", re.I)
+# "fixed" is often an adjective ("in fixed places"): it counts only as the first word, after a ticket id and a type like "feat(x):"
+FIXED_TITLE = re.compile(r"(?:(?:#?\[?[a-z]+-\d+\]?:?|#\d+)\s+)?(?:\w+(?:\([^)]*\))?!?:\s*)?(?:fixed|fixing)\b", re.I)
 STYLE = (".css", ".scss", ".less", ".html")  # what a person sees, beside the code files of quality_gates
 DOCS = re.compile(r"(?:^|/)docs?/", re.I)
 HASH = (".py", ".rb")  # their comments start with #
@@ -41,7 +47,7 @@ class Unreadable(Exception):
 
 # ---------- rules ----------
 def is_fix_title(title):
-    return bool(FIX_TITLE.search(title))
+    return bool(FIX_TITLE.search(title) or FIXED_TITLE.match(title))
 
 
 def is_product(path):
@@ -174,13 +180,29 @@ class Repo:
     def __init__(self, path, bases, fetch):
         self.path, self.default = path, default_branch(path)
         self.refs, self.tip_at, self.status = {}, {}, {}  # each by branch name
-        for branch in sorted({*bases, self.default} - {""}):
-            self.status[branch] = fetch_branch(path, branch) if fetch else "failed"
+        needed = {*bases, self.default} - {""}
+        if fetch:
+            self._drop_refs(needed)
+        for branch in sorted(needed):
+            self.status[branch] = fetch_branch(path, branch) if fetch and bases else "failed"
             own = f"{OWN_REFS}{branch}"
             tips = {ref: at for ref in (own, f"refs/remotes/origin/{branch}") if (at := self._time(ref)) is not None}
             if tips:  # without a fetch the ref that git moved last is the newer one
                 ref = own if self.status[branch] == "fetched" else max(tips, key=tips.get)
                 self.refs[branch], self.tip_at[branch] = ref, tips[ref]
+
+        if self.status.get(self.default) == "gone":
+            tell(f"later-fixes: origin/HEAD of {path} names the branch {self.default}, but origin does not have it. "
+                 "Run in that repo: git remote set-head origin -a")
+
+    def _drop_refs(self, needed):
+        """Delete the own refs that no open line needs: a ref of the deleted branch "rel" blocks a new branch "rel/1"."""
+        for ref in git(self.path, "for-each-ref", "--format=%(refname)", OWN_REFS).split():
+            if ref.removeprefix(OWN_REFS) not in needed:
+                try:
+                    git(self.path, "update-ref", "-d", ref)
+                except Unreadable:
+                    pass  # another run has it now
 
     def _time(self, ref):
         try:
@@ -189,7 +211,8 @@ class Repo:
             return None
 
     def branches(self, base):
-        return [b for b in dict.fromkeys([base, self.default]) if b]
+        """The base and the default branch, without a default branch that origin does not have."""
+        return [base] + [b for b in [self.default] if b not in ("", base) and self.status[b] != "gone"]
 
     def has(self, branch, sha):
         return branch in self.refs and is_ancestor(self.path, sha, self.refs[branch])
@@ -306,6 +329,15 @@ def read_doc():
     return {**doc, "lines": {lid: e for lid, e in doc.get("lines", {}).items() if good(e)}}  # a bad entry is read again
 
 
+def tell(text):
+    """One notice, one time: this command runs after each merge."""
+    try:
+        if text not in {n.get("line") for n in state.read_notices().values()}:
+            state.notice_add("metrics", text)
+    except SystemExit:
+        pass  # state.py has printed that the notices file is bad
+
+
 def readable_lines():
     """The metrics lines that name a mission. Each other line gives one notice, one time."""
     good, bad = {}, []
@@ -315,14 +347,8 @@ def readable_lines():
             good[lid] = line
         else:
             bad.append(f"later-fixes skipped the metrics line {lid}: it names no mission")
-    if bad:
-        try:
-            told = {n.get("line") for n in state.read_notices().values()}
-            for text in bad:
-                if text not in told:
-                    state.notice_add("metrics", text)
-        except SystemExit:
-            pass  # state.py has printed that the notices file is bad
+    for text in bad:
+        tell(text)
     return good
 
 
@@ -435,7 +461,7 @@ def run(days=14, fetch=True, now=None):
         except Unreadable as e:
             if not done:
                 entries[lid] = e
-    repos = {path: Repo(path, set(bases), fetch and bool(bases)) for path, bases in todo.items()}
+    repos = {path: Repo(path, set(bases), fetch) for path, bases in todo.items()}
     for lid, line in ordered:
         if lid not in places:
             continue

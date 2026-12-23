@@ -37,7 +37,7 @@ done on this branch.
   again in a product file of the same commit only moved: it does not count. A comment line, or a line with no letter or digit, does not count.
 - **Whose line:** `git blame -w` at the parent of the fix. It follows a renamed file. A line that somebody moved or copied belongs to them.
 - **Product line:** the product code rule of `quality_gates`, plus style sheets (`.less` too) and `.html`.
-- **Title words:** fix, hotfix, bugfix, bug, regression, revert, and fixes, fixed, fixing. A title that has the
+- **Title words:** fix, hotfix, bugfix, bug, regression, revert, and their plural; "fixed" and "fixing" only as the first word after the type. A title that has the
   word only as a topic counts too; `--not-a-defect` takes it out.
 - **A fix that is in two missions** belongs to the one that merged first.
 
