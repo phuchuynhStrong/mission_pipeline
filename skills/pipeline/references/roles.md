@@ -548,7 +548,8 @@ passwords: never read or type one. openRoute(<path>) opens a screen; failReads(<
    `python3 -I {plugin_root}/scripts/mission_ops.py live-round {slug} {id} --from {result_path}`. Its first word says what is next:
    - `fix`: find the cause of each named case and repair it in the app. Unit test for a changed rule, `flutter analyze` clean, commit with
      `#{TICKET} fix({scope}): <what>`. Then run the named cases again, and step 2 again.
-   - `full`: commit your work, then run the named cases on that commit, and step 2 again.
+   - `full`: commit your work, then run the named cases on that commit, and step 2 again. The line names each file that is in no commit: add it,
+     or put it back when an app start wrote it. The third `full` in a row is a `stop`.
    - `pass` or `bench`: finish. No commit after it.
    - `stop`: finish as failed. Do not go on: the limit is there so that a person looks.
 3. Before you finish: `python3 -I {plugin_root}/scripts/mission_ops.py diff-check {slug} {id} --check-only` prints no line for your files. A commit

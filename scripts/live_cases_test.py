@@ -340,6 +340,42 @@ class CommandTest(unittest.TestCase):
         self.stage("build", live="done")
         self.assertEqual(self.ops("live-start"), (0, "run all"))
 
+    def test_three_full_answers_in_a_row_stop_with_the_dirty_files(self):
+        self.freeze(case_text(1), case_text(2))
+        self.commit("pubspec.lock", "a\n")
+        self.ops("live-start")
+        self.stage("build", live="active")
+        both = lambda **r: self.ops("live-round", "--from", self.result(**{**dict(VC_01="pass", VC_02="pass"), **r}))
+        self.write(os.path.join(self.wt, "pubspec.lock"), "b\n")  # each app start writes it
+        for _ in range(2):
+            code, said = both()
+            self.assertEqual((code, said.split(":")[0]), (6, "full"))
+            self.assertIn("pubspec.lock", said)
+        self.assertEqual(both(VC_01="fail")[0], 6)  # another answer: the count starts again
+        self.assertEqual([both()[0] for _ in range(3)], [6, 6, 5])
+        code, said = both()
+        self.assertEqual((code, said.split(":")[0]), (5, "stop"))
+        self.assertIn("pubspec.lock", said)
+        self.assertEqual(self.ops("live-verdict")[0], 5)
+        self.git("checkout", "pubspec.lock")
+        self.stage("build", live="failed")
+        self.ops("live-start")  # "Retry": a new count
+        self.assertEqual(both(), (0, "pass"))
+
+    def test_a_new_file_that_is_not_in_the_commit_is_no_pass(self):
+        self.freeze(case_text(1))
+        self.commit(".gitignore", "*.g.dart\n")
+        self.ops("live-start")
+        self.stage("build", live="active")
+        go = lambda: self.ops("live-round", "--from", self.result(VC_01="pass"))
+        new = self.write(os.path.join(self.wt, "apps/one/lib/new widget.dart"), "x")
+        self.assertIn("apps/one/lib/new widget.dart", go()[1])
+        self.assertEqual(self.ops("live-verdict")[0], 5)
+        os.remove(new)
+        for ok in ("apps/one/lib/a.g.dart", "notes.txt"):  # ignored, or outside of the app and shared folders
+            self.write(os.path.join(self.wt, ok), "x")
+        self.assertEqual(go(), (0, "pass"))
+
     def test_a_loop_where_nothing_ran_is_not_a_pass(self):
         self.freeze(case_text(1))
         self.ops("live-start")

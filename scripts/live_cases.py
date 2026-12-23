@@ -220,7 +220,7 @@ def base_table(cases, rows, rewritten):
 
 
 # ---------- live loop ----------
-FIXES_MAX, ROUNDS_MAX = 3, 5
+FIXES_MAX, ROUNDS_MAX, FULLS_MAX = 3, 5, 3  # FULLS_MAX: "run them on the last commit" this often in a row ends the loop
 
 
 def add_round(run, rows, before):

@@ -1325,6 +1325,14 @@ def cmd_live_start(a, m):
     return 0
 
 
+def open_files(wt):
+    """Files that the app can run with but no commit holds: changed ones, and new ones below the app and shared folders."""
+    cfg = live_cases.read_config(state.ROOT)
+    names = lambda *args: [x for x in git(wt, *args).stdout.split("\0") if x]
+    new = names("ls-files", "-z", "--others", "--exclude-standard", "--", *([cfg["app"], *cfg["shared"]] if cfg else []))
+    return names("diff", "-z", "--name-only", "HEAD") + new
+
+
 def loop_now(a, m, cases, run):
     wt, head = live_worktree(m)
     return live_cases.loop_state(run, cases, older_defects(a, cases), head, live_change(m, wt, head)[0] == "all")
@@ -1342,14 +1350,20 @@ def cmd_live_round(a, m):
     run = live_cases.read_json(p)
     if not run:
         raise Refused("the loop was not started: run live-start")
-    dirty = git(wt, "status", "--porcelain", "--untracked-files=no").stdout.strip()
+    dirty = open_files(wt)
     rows = result_rows(a, cases, "" if dirty else head)  # a run on code that is not committed proves no commit
-    state.write_json(p, live_cases.add_round(run, rows, older_defects(a, cases)))
+    live_cases.add_round(run, rows, older_defects(a, cases))
     word, ids = loop_now(a, m, cases, run)
+    run["fulls"] = run.get("fulls", 0) + 1 if word == "full" else 0
+    state.write_json(p, run)
     ids = ", ".join(ids)
+    left = f"; not in a commit: {', '.join(dirty[:8])}" + (", ..." if len(dirty) > 8 else "") if dirty else ""
+    if run["fulls"] >= live_cases.FULLS_MAX:
+        print(f"stop: {run['fulls']} times in a row no complete run on the last commit{left}")
+        return 5
     print({"stop": f"stop: {ids} still fail(s) after {run['failures']} round(s)",
-           "fix": f"fix: {ids}",
-           "full": f"full: commit your work, then run {ids} on the last commit",
+           "fix": f"fix: {ids}{left}",
+           "full": f"full: commit your work, then run {ids} on the last commit{left}",
            "bench": "bench: not one case could run", "pass": "pass"}[word])
     return {"stop": 5, "fix": 6, "full": 6}.get(word, 0)
 
