@@ -91,6 +91,23 @@ The rule is written one time: "Restart" in `wave.md`. The field `restart` comes 
 | `pr` | wrong state | point 1. A fix round began, but the stage was not written: also `stage=build` | the live loop when it is not over, then point 3: `wave-result`, or W1 without a wave of this round; without the switch Binding point 7 |
 | `ready` | wrong state | point 1, as for `pr` | point 3: `wave-result` → W8; the hold for a stacked mission; else 8b |
 
+### Who reaches the risk gate
+
+`scripts/risk_gate_test.py`. Each kind of mission with each of the eight combinations of the switches must get exit 0 (48 missions). Then one thing at a time is taken away, and its
+name must be said (all switches off: never a refusal). One whole way with the real commands runs for each combination; its kind is in the last column.
+
+| Lane | UI file in the change | Owner page | Risk | Pull request | Mission | Whole way with |
+|---|---|---|---|---|---|---|
+| full | yes | passed | Medium | normal | single | live + wave |
+| fast | no | skipped by the fast lane | Low | was a draft | bundle | live + stack |
+| full | taken out by a fix | passed | Low | closed and open again | epic child without a wait | live; wave + stack |
+| full | added by a fix | failed | Medium | was a draft | epic child, parent merged | stack; all three |
+| fast | yes | skipped by the fast lane | Low | normal | no field `flow` (all off), else single | all off |
+| full | no | skipped by `gate-needed` | Medium | was a draft | single | wave |
+
+Taken away: a pass of the review, Greptile or the precheck; a check that only started; the build; an early choice; an open pull request; the end of the draft (also Greptile's turn); the page, also
+"skipped" outside the fast lane; the UI check, also "skipped" of a round without a UI file; the live loop; the frozen list; an open check or a wish in the wave; the merge of the missions under it; a newer commit.
+
 ## Gaps that the walk found
 
 | # | Gap | Commit |
@@ -130,7 +147,12 @@ The rule is written one time: "Restart" in `wave.md`. The field `restart` comes 
 | 33 | Without a wave the result of a replaced precheck was taken | a31da3d |
 | 34 | A UI check whose file left the change kept the mission unproved | a31da3d |
 | 35 | The risk card, and "merge when you like" for risk Low, asked no script if the head is proved | a31da3d |
-| 36 | The restart rule gave the builder a fix request of the old branch after `stack-restart`, and took a mission before its build for a failed one (texts; one rule in place of three copies) | the commit after 6fe7cdb |
+| 36 | The restart rule gave the builder a fix request of the old branch after `stack-restart`, and took a mission before its build for a failed one (texts; one rule in place of three copies) | e0bb906 |
+| 37 | A case with a new text after two moves of the stack got "again" from each base run | 227bca2 |
+| 38 | The risk gate refused the fast lane, and a mission whose UI check was only started | 227bca2 |
+| 39 | It took a "skipped" UI check of an older round, a "skipped" page of a mission that had left the fast lane, and a pull request that was still a draft | 227bca2 |
+| 40 | `stack-pr --ready` asked for an owner page that had failed, so the draft never ended | 227bca2 |
+| 41 | Nothing cleared `pr_closed` when a pull request was open again (texts) | the commit after 227bca2 |
 
 Points that held already and got only a test: the base run of a stacked child starts on the stack; a late verdict of an old wave writes nothing; no worktree has the name of the branch.
 

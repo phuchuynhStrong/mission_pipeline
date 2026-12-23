@@ -120,7 +120,7 @@ default does not touch a running mission. A mission without `flow` has all switc
 - `flow.live_cases` → `references/live-cases.md`, from the spec on: test cases from the ticket before the build, a base run beside the build, and a live loop that ends the build only when they pass.
 - `flow.wave` → `references/wave.md`, from the end of the build (with live cases: of the live loop) on: all checks at once, then one card or one fix round (steps 7, 8 and 8b).
 - `flow.stack` → `references/stack.md`, from the queue of an epic on: a child builds on awaited missions that are proved, but not merged yet. Read it also for a mission that a child with this switch waits for.
-- `flow.live_cases`, `flow.wave` or `flow.stack` on → for each risk level, before step 8b.3 and before each note that says "merge when you like" (also the one of the fast lane): `mission_ops.py risk-gate <repo-basename> <id>`. Exit 0 → go on. Exit 3 names what is missing → no card and no note: run it (`gate-needed` and 8b; with a wave W1), then the command again; the same line a second time → a notice, wait for the user's word. `state.py escalate --station risk_gate` refuses in the same way. The owner page failed → `stages.handoff.page_failed=true` first: then only the page may be missing. He declines a Greptile finding → `gate-pass --gate greptile`.
+- `flow.live_cases`, `flow.wave` or `flow.stack` on → for each risk level, before step 8b.3 and before each note that says "merge when you like" (also the one of the fast lane): `mission_ops.py risk-gate <repo-basename> <id>`. Exit 0 → go on. Exit 3 names what is missing → no card and no note: run it (`gate-needed` and 8b; with a wave W1), then the command again; the same line a second time → a notice, wait for the user's word. `state.py escalate --station risk_gate` refuses in the same way. The owner page failed → `stages.handoff.page_failed=true` first: then only the page may be missing. He declines a Greptile finding → `gate-pass --gate greptile`. Fast lane, in this order: `stages.handoff.status=skipped stages.handoff.risk=Low`, then (a stack without a wave) End of the draft of `stack.md`, then `risk-gate`, then the note of 8b.2; never `gate-needed --gate owner_page`. In step 1c `ui-changed` comes first: `no` → no `gate-needed` for a UI check.
 
 ## Loop
 
@@ -418,7 +418,7 @@ default does not touch a running mission. A mission without `flow` has all switc
      any) is answered. `CLOSED` without merge: `note="PR #<n> closed
      unmerged"`, `attention=null` (with `epic`: also `pr_closed=true`, then Epics E4), and in the same step `state.py escalate-close <repo-basename>
      <id> --reason 'PR #<n> closed unmerged'` (a Greptile item may still be open), tell the user
-     and wait for their word. Exit 2 (6 h without a
+     and wait for their word. They go on and the PR is open again → `pr_closed=null` (with `epic`), and arm the watcher again. Exit 2 (6 h without a
      result): re-arm the watcher.
 8b. **Precheck, UI/UX review, owner page, risk gate** (stage `ready`, one after the other; the merge
    watcher keeps running). A mission with no ticket skips 1 (both precheck methods need a ticket) and starts at 1c.

@@ -109,11 +109,11 @@ After `merged=true merge_sha=<sha>`, in E4, for each id that `epic stacked` prin
 
 **Who ends the draft:** with `flow.wave` on only `pr-ready` (W8), else only `stack-pr --ready`. Each command refuses the mission of the other one. Both refuse while the mission is
 stacked, while a check did not pass the newest commit, and while that commit is not pushed. Both point the PR to its right base first, and after both Greptile gets its turn on
-the ready PR when it was silent on the draft. The difference: `stack-pr --ready` comes after the owner page and asks for it too, `pr-ready` comes before it.
+the ready PR when it was silent on the draft. The difference: `stack-pr --ready` comes after the owner page and asks for it too (`page_failed=true` excuses it, as for `risk-gate`), `pr-ready` comes before it.
 
 **End of the draft** (no wave), each time before 8b.3 when `stages.pr.draft=true` and the mission is not stacked, also after a restart
 of the session or a `stack-restart`: `stack-pr --ready`.
-Fast lane, in this order: `stages.handoff.status=skipped stages.handoff.risk=Low`, then End of the draft, then the note of 8b.2. With another status the command waits for
+Fast lane, in this order: `stages.handoff.status=skipped stages.handoff.risk=Low`, then End of the draft, then `risk-gate`, then the note of 8b.2. With another status the command waits for
 an owner page that never comes.
 Only `stages.pr.greptile_draft=true` is left (`draft=false`) → skip the command and go on with its Greptile step.
 - Exit 0 → `stages.pr.draft=false`. `stages.pr.greptile_draft=true` → `stages.pr.passed_head=null`, then the Greptile step of 8 (`gate-needed
@@ -121,6 +121,7 @@ Only `stages.pr.greptile_draft=true` is left (`draft=false`) → skip the comman
 - Exit 3 → no risk gate. `a gate did not pass <sha>` → run the gates that `gate-needed` names (8b), `... is not pushed` → `push`; then `stack-pr --ready` again. Any other
   line, or the same line a second time → a notice; try again at the next Binding or on the user's word.
 
+A PR that was closed (`pr_closed=true`) and is open again → `pr_closed=null`, on the user's word. Until then `stack-sync` of each mission that is built on it says `pr-closed`, and it is not proved.
 The PR of a child shows as `CLOSED` right after the branch of its awaited mission was deleted → do not set `pr_closed`: tell the user that GitHub
 closed PR #<n> with the branch, and wait for their word.
 

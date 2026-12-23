@@ -221,7 +221,7 @@ is still valid is skipped, then the risk gate.
   is over → step 8c as written; with `a fix round runs` → step 8c after the `worker_done` of that builder, before the loop and W1. Until then the ask stays `handled open`.
 - **MERGED:** `wave-end --reason merged`, close its open card, then the merged path of step 8. A precheck or UI/UX review that runs may finish; its
   verdict is not stored: only release it.
-- **CLOSED:** `wave-end --reason closed`, then as step 8. He says go on, and the PR is open again → W1.
+- **CLOSED:** `wave-end --reason closed`, then as step 8. He says go on, and the PR is open again → `pr_closed=null`, arm the merge watcher again, W1.
 - **Abort:** `wave-end --reason aborted`, then step 10.
 - **Restart (Binding):** the section "Restart" below.
 
