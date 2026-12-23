@@ -68,12 +68,12 @@ class Case(unittest.TestCase):
         self.git("push", "-q", "origin", "main", repo=repo)
 
     # ---- state ----
-    def line(self, mid, sha, day=0, repo=None, mission_file=True):
+    def line(self, mid, sha, day=0, repo=None, mission_file=True, base="main"):
         p = os.path.join(self.root, "app", f"{mid}.json")
         if mission_file:
             os.makedirs(os.path.dirname(p), exist_ok=True)
             with open(p, "w") as f:
-                json.dump({"id": mid, "repo": repo or self.repo, "base_branch": "main"}, f)
+                json.dump({"id": mid, "repo": repo or self.repo, "base_branch": base}, f)
         row = {"kind": "line", "id": f"L-{mid}", "at": iso(START), "mission": {"repo_slug": "app", "id": mid},
                "merged_at": iso(START + int(day * DAY)), "merge_sha": sha, "trace": {"mission_file": p}}
         with open(os.path.join(self.root, "metrics.jsonl"), "a") as f:
@@ -290,6 +290,53 @@ class WindowTest(Case):
             json.dump(doc, f)
         self.run_ok()
         self.assertEqual(self.shas(), ["f" * 40])
+
+
+class IntegrationBranchTest(Case):
+    """A mission merged into `integ`; the default branch (origin/HEAD) is main."""
+
+    def setUp(self):
+        super().setUp()
+        self.branch("integ")
+        self.branch("feature/m1")
+        self.commit("lib/a.dart", "old one\nnew alpha line of the mission\nnew beta line of the mission\nold three\n", "feat: m1")
+        self.git("checkout", "-q", "integ")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge m1", "feature/m1")
+        self.line("m1", self.git("rev-parse", "HEAD"), base="integ")
+
+    def push_all(self):
+        self.git("push", "-q", "origin", "main", "integ")
+        self.git("remote", "set-head", "origin", "main")
+
+    def test_fix_on_the_default_branch_after_the_integration_branch_reached_it(self):
+        self.merge("integ", day=2)
+        fix = self.commit("lib/a.dart", ALPHA_FIXED, "fix: alpha", day=4)
+        self.push_all()
+        self.assertEqual(self.run_ok()["with_later_fix"], 1)
+        self.assertEqual(self.shas(), [fix])
+
+    def test_integration_branch_that_is_not_merged_yet(self):
+        fix = self.commit("lib/a.dart", ALPHA_FIXED, "fix: alpha", day=4)
+        self.git("checkout", "-q", "main")
+        self.commit("lib/a.dart", "old one\nold three\n", "fix: something of main", day=5)
+        self.push_all()
+        self.assertEqual(self.run_ok()["complete"], 1)
+        self.assertEqual(self.shas(), [fix])
+
+    def test_a_fix_on_both_branches_counts_once_from_its_first_landing(self):
+        fix = self.commit("lib/a.dart", ALPHA_FIXED, "fix: alpha", day=2)
+        self.merge("integ", day=16)  # after the window: on main the fix lands too late
+        self.push_all()
+        self.assertEqual(self.run_ok()["with_later_fix"], 1)
+        self.assertEqual([(f["sha"], f["at"]) for f in self.entry()["fixes"]], [(fix, iso(START + 2 * DAY))])
+
+    def test_integration_branch_that_was_deleted_after_its_merge(self):
+        self.merge("integ", day=2)
+        fix = self.commit("lib/a.dart", ALPHA_FIXED, "fix: alpha", day=4)
+        self.push_all()
+        self.git("push", "-q", "origin", "--delete", "integ")
+        self.assertEqual(self.run_ok()["complete"], 1)
+        self.assertEqual(self.shas(), [fix])
 
 
 class BadInputTest(Case):
