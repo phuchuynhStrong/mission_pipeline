@@ -7,8 +7,9 @@ State: m["wave"] = {"head", "at", "open": [gates that run], "gates": {gate: {"at
                     "results": {gate: {"verdict", "report", "line", "text"}}, "end": "" while it runs}.
 The coordinator steps are in skills/pipeline/references/wave.md.
 """
-import argparse, contextlib, fcntl, io, json, os, re, time
+import argparse, contextlib, fcntl, hashlib, io, json, os, re, time
 
+import check_worktree
 import flow_rules
 import state
 
@@ -119,7 +120,13 @@ def _is_case(row, vc):
     return any(re.match(rf"{re.escape(vc)}(?!\d)", str(row.get(k) or "")) for k in ID_KEYS)
 
 
+def _list(v):
+    return v if isinstance(v, list) else [] if v in (None, "") else [v]
+
+
 def _merge(a, b, key):
+    if isinstance(a, list) != isinstance(b, list):  # one part wrote a text where another wrote a list
+        a, b = _list(a), _list(b)
     if isinstance(a, list) and isinstance(b, list):
         return a + [x for x in b if x not in a]
     if isinstance(a, dict) and isinstance(b, dict):
@@ -133,7 +140,7 @@ def _merge(a, b, key):
 def join(parts):
     """One precheck result from its parts: [{"cases": [{"id", "title"}], "doc": dict or None, "why", "folder"}].
     A case with no row in its part, or a part with no result, gives a not-run row with the reason."""
-    out, cases, cases_lost, red = {}, [], [], False
+    out, cases, cases_lost, red, green = {}, [], [], False, True
     for part in parts:
         doc = part.get("doc") if isinstance(part.get("doc"), dict) else None
         found = (doc or {}).get("cases")
@@ -143,14 +150,16 @@ def join(parts):
             cases_lost.append(f"The unit tests, and defects that no case covers — {why}")
         cases += rows + [{"id": c["id"], "title": c.get("title") or c["id"], "result": "not-run", "reason": why}
                          for c in part["cases"] if not any(_is_case(r, c["id"]) for r in rows)]
-        red = red or str((doc or {}).get("gate") or "").strip().lower() in flow_rules.FAIL
-        out = _merge(out, {k: v for k, v in (doc or {}).items() if k not in ("cases", "gate")}, "")
+        gate = str((doc or {}).get("gate") or "").strip().lower()
+        red, green = red or gate in flow_rules.FAIL, green and gate in flow_rules.PASS
+        out = _merge(out, {k: _list(v) if k in ("notVerified", "notCovered") else v
+                           for k, v in (doc or {}).items() if k not in ("cases", "gate")}, "")
     out["cases"] = cases
     if cases_lost:
         out["notVerified"] = list(out.get("notVerified") or []) + cases_lost
     v = flow_rules.precheck_verdict({**out, "gate": "RED" if red else ""})
     out["gate"] = "RED" if red or v["failed"] or (v["next"] == "stop" and v["passed"]) else \
-        "GREEN" if v["next"] == "go" and not v["not_checked"] else "BLOCKED"
+        "GREEN" if green and v["next"] == "go" and not v["not_checked"] else "BLOCKED"
     return out
 
 
@@ -226,13 +235,20 @@ def set_pass(m, gate, head, ops):
 
 
 def said(wave, gates):
-    return "; ".join(f"{g}: {wave['results'][g].get('line') or wave['results'][g]['verdict']}" for g in gates)
+    def one(g):
+        r = wave["results"][g]
+        if r["verdict"] == "failed":
+            return f"{g} has no verdict" + (f": {r['line']}" if r.get("line") else "")
+        return f"{g}: {r.get('line') or r['verdict']}"
+
+    return "; ".join(one(g) for g in gates)
 
 
 def page_of(report):
     """The page that the owner opens for one report: its fixes page when the worker wrote one."""
-    fixes = re.sub(r"\.md$", "-fixes.html", report or "")
-    return fixes if fixes != report and os.path.isfile(fixes) else report
+    report = report or ""
+    page = re.sub(r"\.json$", ".md", report) if report.endswith("precheck-joined.json") else re.sub(r"\.md$", "-fixes.html", report)
+    return page if page != report and os.path.isfile(page) else report
 
 
 def card_page(a, wave, ops):
@@ -246,9 +262,10 @@ def card_page(a, wave, ops):
         text += [f"## {g}: {wave['results'][g]['verdict']}", "", wave["results"][g].get("line") or "", ""]
         if reports[g]:
             text += [f"Report: {page_of(reports[g])}", ""]
-        if reports[g].endswith(".md"):
+        text_of = reports[g] if reports[g].endswith(".md") else page_of(reports[g])
+        if text_of.endswith(".md"):
             with contextlib.suppress(OSError):
-                with open(reports[g], encoding="utf-8", errors="replace") as f:
+                with open(text_of, encoding="utf-8", errors="replace") as f:
                     text += [f.read().strip(), ""]
     p = os.path.join(ops.files_dir(a), "wave-card.md")
     state.write_text(p, "\n".join(text))
@@ -261,7 +278,9 @@ def show(a, m, ops):
     word, gates = outcome(wave, head_of(m, ops))
     if word == "wait":
         start, over = not_started(m, wave), late(wave, time.time())
+        joined = "precheck" in gates and joined_file(a, wave, ops)
         note = lambda g: " (after the precheck)" if g == "ui_review" and "precheck" in gates else \
+            " (all parts are done: store the joined result)" if g == "precheck" and joined else \
             " (late)" if g in over else " (no worker: start it)" if g in start else ""
         line = ", ".join(g + note(g) for g in gates)
     elif word == "card":
@@ -289,6 +308,9 @@ def cmd_start(a, _, ops):
         if wave and not wave.get("end") and wave.get("head") == head:  # a restart: this wave runs
             print(json.dumps({"head": head, "open": wave["open"], "run": {}, "skipped": {}, "running": True}))
             return 0
+        word, gates = outcome(wave, head) if wave else ("ended", [])
+        if word not in ("ended", "old"):  # a new wave would throw away what these checks found or still do
+            raise ops.Refused(f"the wave of {wave['head'][:10]} is not over ({word}: {', '.join(gates)}): run wave-result")
         checks = ["review", "greptile"] + (["precheck"] if state.mission_tickets(m) else [])
         if ask(ops, ops.cmd_ui_changed, a, m)[1].startswith("yes"):
             checks += ["ui_code", "ui_review"]
@@ -312,25 +334,36 @@ def cmd_start(a, _, ops):
 def record(m, gate, verdict, a, ops):
     """The stage fields that the pages, the metrics and the later steps read."""
     st = m.setdefault("stages", {}).setdefault(flow_rules.GATE_STAGES[gate][0], {})
+    word = a.verdict.strip().rstrip(":").upper()  # as the worker says it: the pages compare with APPROVED
     if gate == "review":
-        st.update(verdict=verdict, status="done")
+        st.update(verdict=word, status="done")
     elif gate == "ui_code":
-        st.update(code_verdict=verdict, code_path=a.report or "")
+        st.update(code_verdict=word, code_path=a.report or "")
     elif gate == "ui_review":
-        st.update(verdict=verdict, path=a.report or "", status="done")
+        st.update(verdict=word, path=a.report or "", status="done")
     elif gate == "precheck":
         st.update(status="done", **({"path": a.report} if a.report else {}))
     elif gate == "greptile":
+        # its silence on a draft says nothing: it counts as a pass for now, and pr-ready asks it once more
+        st["greptile_draft"] = bool(st.get("draft")) and verdict in ("none", "unknown")
         score = re.search(r"\b\d(?:\.\d)?/5\b", a.line or "")
         if score:
             st["greptile"] = score.group(0)
-        elif not st.get("greptile") and (verdict == "pass" or (verdict == "none" and not st.get("draft"))):
-            st["greptile"] = "none"  # the later rounds do not wait again; on a draft its silence says nothing
+        elif not st.get("greptile") and not st.get("draft") and verdict in ("pass", "none"):
+            st["greptile"] = "none"  # the later rounds do not wait again
 
 
 def close_gate(wave, gate, verdict, report="", line="", text=""):
     wave["open"] = [g for g in wave["open"] if g != gate]
     wave["results"][gate] = {"verdict": verdict, "report": report or "", "line": line or "", "text": text or ""}
+
+
+def put_back(wave):
+    """No new picture review came after "Check again": the finding of the old one is still open."""
+    if wave.get("kept"):
+        wave["results"]["ui_review"] = wave.pop("kept")
+        return True
+    return False
 
 
 def cmd_store(a, _, ops):
@@ -361,6 +394,8 @@ def cmd_store(a, _, ops):
         if a.gate == "ui_review" and "precheck" in wave["open"]:
             print("the precheck comes before the UI/UX review")
             return 3
+        if a.gate == "greptile" and verdict == "pass" and ops.stage(m, "pr", "draft") and re.match(r"(?i)\s*(greptile_ok:\s*)?none\b", a.line):
+            verdict = "none"  # its reviewer found nothing to read
         run = wave["gates"].setdefault(a.gate, {"at": state.now()})
         pre = m.setdefault("stages", {}).setdefault("precheck", {})
         again = (verdict == "retry" and not pre.get("retried")) or (verdict == "failed" and a.gate != "precheck" and not run.get("again"))
@@ -368,6 +403,7 @@ def cmd_store(a, _, ops):
             if verdict == "retry":
                 pre["retried"] = True
             run.update(at=state.now(), again=True)
+            run.pop("trees", None)  # the next worker gets a clean worktree
             state.save(a.slug, a.id, m)
             print(f"again: {a.gate}: {' '.join((a.line or verdict).split())}")
             return EXIT["again"]
@@ -375,15 +411,18 @@ def cmd_store(a, _, ops):
         verdict = "stop" if setup_broken else verdict
         close_gate(wave, a.gate, verdict, a.report, a.line)
         record(m, a.gate, verdict, a, ops)
-        silent_draft = a.gate == "greptile" and verdict in ("none", "unknown") and ops.stage(m, "pr", "draft")
-        if verdict in ("pass", "skipped", "none", "unknown") and not silent_draft:
+        if a.gate == "ui_review":
+            if verdict == "failed":
+                put_back(wave)
+            wave.pop("kept", None)
+        if verdict in ("pass", "skipped", "none", "unknown"):
             set_pass(m, a.gate, wave["head"], ops)
         if a.gate == "precheck" and "ui_review" in wave["open"]:
             if not setup_broken and after_precheck(verdict, doc):
                 wave["gates"]["ui_review"] = {"at": state.now()}
             else:
                 close_gate(wave, "ui_review", "skipped", line="no pictures; the UI check from the code stands")
-                if verdict in ("pass", "skipped"):
+                if not put_back(wave) and verdict in ("pass", "skipped"):
                     set_pass(m, "ui_review", wave["head"], ops)
         state.save(a.slug, a.id, m)
         return show(a, m, ops)
@@ -392,6 +431,12 @@ def cmd_store(a, _, ops):
 def cmd_result(a, _, ops):
     with locked(a, ops) as m:
         return show(a, m, ops)
+
+
+def accepted_line(wave, gate):
+    """The words that the UI reviewer looks for in the earlier reports and fix requests (roles.md)."""
+    r = wave["results"][gate]
+    return " ".join(f"accepted in a fix request (by the owner): {gate}: {r.get('line') or 'what it found'}; report {r.get('report') or 'none'}".split())
 
 
 def cmd_accept(a, _, ops):
@@ -408,6 +453,7 @@ def cmd_accept(a, _, ops):
                 wave["results"][g].update(verdict="fix", text="Accept as is")
             else:
                 wave["results"][g]["verdict"] = "accepted"
+                state.append_text(os.path.join(ops.files_dir(a), "accepted.md"), "- " + accepted_line(wave, g))
                 set_pass(m, g, wave["head"], ops)
                 if g == "precheck" and (wave["results"].get("ui_review") or {}).get("verdict") == "skipped":
                     set_pass(m, "ui_review", wave["head"], ops)  # he accepts that there are no pictures
@@ -422,6 +468,8 @@ def cmd_again(a, _, ops):
         if wave.get("end") or a.gate not in wave["results"]:
             raise ops.Refused(f"{a.gate} has no verdict in a wave that runs")
         gates = [a.gate] + (["ui_review"] if a.gate == "precheck" and "ui_review" in wave["results"] else [])
+        if (wave["results"].get("ui_review") or {}).get("verdict") in ("fix", "needs_user") and "ui_review" in gates:
+            wave["kept"] = wave["results"]["ui_review"]
         for g in gates:
             wave["results"].pop(g)
             st, _, passed = ops.gate_fields(m, g)
@@ -446,9 +494,10 @@ def cmd_fix(a, _, ops):
         if word not in ("fix", "card"):
             raise ops.Refused(f"the wave has nothing to fix ({word})")
         gates = to_fix(wave)
-        diff = os.path.join(ops.files_dir(a), "precheck-fixes.diff")
-        line = said(wave, gates) + (f"; fixes diff {diff}" if "precheck" in gates and os.path.isfile(diff) else "")
-        texts = [wave["results"][g].get("text") for g in gates] + [a.user_text]
+        trees = (wave["gates"].get("precheck") or {}).get("trees") or {}
+        diffs = [t["fixes"] for t in trees.values() if "precheck" in gates and os.path.isfile(t["fixes"]) and os.path.getsize(t["fixes"])]
+        line = said(wave, gates) + "".join(f"; fixes diff {p}" for p in diffs)
+        texts = [wave["results"][g].get("text") for g in gates] + [a.user_text] + [accepted_line(wave, g) for g in _with(wave, ("accepted",))]
         _, out = ask(ops, ops.cmd_gate_block, a, m, gate="ui_review" if gates[0] == "ui_code" else gates[0], line=" ".join(line.split()),
                      report=[r for r in (wave["results"][g].get("report") for g in gates) if r], user_text="\n".join(t for t in texts if t))
         m = state.load(a.slug, a.id)  # gate-block can save the mission
@@ -485,9 +534,13 @@ def cmd_watch(a, _, ops):
 def cmd_greptile(a, m, ops):
     """greptile-wait for the commit of the wave. The last line is `wrote|none|unknown <head>`, for wave-store --head."""
     head = wave_of(m, ops)["head"]
-    code = ops.cmd_greptile_wait(a, m)
-    if code == 6:
+    try:
         code = ops.cmd_greptile_wait(a, m)
+        if code == 6:
+            code = ops.cmd_greptile_wait(a, m)
+    except (ops.Refused, ops.Failed) as e:  # the wave needs a last line in every case
+        print(f"GREPTILE unknown: {e}")
+        code = 6
     print({0: "wrote", 4: "none"}.get(code, "unknown") + f" {head}")
     return code
 
@@ -516,6 +569,24 @@ def open_precheck(m, ops):
     return w["gates"]["precheck"]["at"]
 
 
+def joined_file(a, wave, ops):
+    """The joined result when every part of the precheck that runs now is done, else ""."""
+    saved, at = read_json(parts_file(a, ops)), ((wave.get("gates") or {}).get("precheck") or {}).get("at")
+    done = isinstance(saved, dict) and saved.get("at") == at and saved["parts"] and all(x["done"] for x in saved["parts"])
+    p = os.path.join(ops.files_dir(a), "precheck-joined.json")
+    return p if done and os.path.isfile(p) else ""
+
+
+def joined_page(doc, parts):
+    """The joined result as a page for the owner: he can not read raw JSON."""
+    cell = lambda v: " ".join(str(v or "").split()).replace("|", "/")
+    lines = [f"# Dev precheck in {len(parts)} parts: {doc['gate']}", "", "| Case | Result | Title | Reason |", "|---|---|---|---|"]
+    lines += [f"| {cell(c.get('id'))} | {cell(c.get('result'))} | {cell(c.get('title'))} | {cell(c.get('reason'))} |" for c in doc["cases"]]
+    lines += ["", *(f"- not checked: {cell(x)}" for x in doc.get("notVerified") or []), "", "## Reports of the parts", ""]
+    lines += [f"- Part {x['part']}: {x['folder'] or 'no result: ' + cell(x['why'])}" for x in parts]
+    return "\n".join(lines) + "\n"
+
+
 def cmd_split(a, _, ops):
     """{"parts": [{"part", "cases"}]}; an empty list = one worker for the whole precheck, as without this command."""
     with locked(a, ops) as m:
@@ -534,8 +605,9 @@ def cmd_split(a, _, ops):
             saved = {"at": at, "parts": [{"part": k, "cases": [{"id": i, "title": titles[i]} for i in ids], "done": False}
                                          for k, ids in enumerate(parts, 1)]}
             state.write_json(p, saved)
+        joined = joined_file(a, m["wave"], ops)
         print(json.dumps({"parts": [{"part": x["part"], "cases": " ".join(c["id"] for c in x["cases"]), "done": x["done"]}
-                                    for x in saved["parts"]]}))
+                                    for x in saved["parts"]], **({"joined": joined} if joined else {})}))
 
 
 def cmd_part(a, _, ops):
@@ -565,13 +637,86 @@ def cmd_part(a, _, ops):
             print(f"wait: part {', '.join(left)}")
             return EXIT["wait"]
         out = os.path.join(d, "precheck-joined.json")
-        state.write_json(out, join([{**x, "doc": read_json(os.path.join(d, f"precheck-part-{x['part']}.json")) if x["good"] else None}
-                                    for x in saved["parts"]]))
+        doc = join([{**x, "doc": read_json(os.path.join(d, f"precheck-part-{x['part']}.json")) if x["good"] else None} for x in saved["parts"]])
+        state.write_text(os.path.join(d, "precheck-joined.md"), joined_page(doc, saved["parts"]))
+        state.write_json(out, doc)
         print(f"joined: {out}")
+
+
+# ---------- the worktree of a precheck ----------
+def old_precheck_runs(m, since):
+    """An open precheck lane from before `since`: its worker can still build in one of the worktrees."""
+    lanes = {x.get("dispatch") for x in state.open_lanes(m).values() if x.get("role") == "precheck"}
+    return any(not belongs(m, since, d) for d in lanes)
+
+
+def cmd_tree(a, _, ops):
+    """{"path", "fixes_path", "warnings"}: a detached worktree on the head of the wave for one precheck worker."""
+    with locked(a, ops) as m:
+        since, wave = open_precheck(m, ops), m["wave"]
+        trees, wt = wave["gates"]["precheck"].setdefault("trees", {}), ops.stage(m, "worktree", "path")
+        fixes = os.path.join(ops.files_dir(a), f"precheck-fixes-{a.part}.diff")
+        mine = trees.get(str(a.part))
+        if mine and os.path.isdir(mine["path"]):  # a restart: its worker can be at work in it
+            print(json.dumps({"path": mine["path"], "fixes_path": fixes, "warnings": []}))
+            return 0
+        if old_precheck_runs(m, since):
+            raise ops.Refused("an older precheck worker still runs: stop it first")
+        kept, taken = [], {t["path"] for t in trees.values()}
+        for k in [a.part, *range(100, 110)]:  # a worktree with work in it stays; the next number is free
+            path = os.path.join(os.path.dirname(os.path.abspath(wt)), f"{a.id}-check-{k}")
+            if path in taken:
+                continue
+            try:
+                _, warnings = check_worktree.make(m["repo"], wt, path, wave["head"])
+                break
+            except check_worktree.NotClean:
+                kept.append(f"kept, not clean: {path}")
+        else:
+            raise ops.Refused("; ".join(kept))
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(fixes)  # of an earlier precheck
+        trees[str(a.part)] = {"path": path, "fixes": fixes}
+        state.save(a.slug, a.id, m)
+        print(json.dumps({"path": path, "fixes_path": fixes, "warnings": kept + warnings}))
+
+
+def cmd_tree_remove(a, _, ops):
+    """Remove the precheck worktrees of a mission. Exit 5 = one is not clean and stays; never --force."""
+    with locked(a, ops) as m:
+        wave = m.get("wave") or {}
+        if (not wave.get("end") and "precheck" in (wave.get("open") or [])) or any(x.get("role") == "precheck" for x in state.open_lanes(m).values()):
+            raise ops.Refused("a precheck still runs")
+        wt = ops.stage(m, "worktree", "path")
+        start = os.path.join(os.path.dirname(os.path.abspath(wt)), f"{a.id}-check-") if wt else ""
+        code = 0
+        for line in ops.git(m["repo"], "worktree", "list", "--porcelain").stdout.splitlines():
+            path = line[len("worktree "):] if line.startswith("worktree ") else ""
+            if not start or not re.fullmatch(re.escape(os.path.realpath(start)) + r"\d+", os.path.realpath(path) if path else ""):
+                continue
+            gone = check_worktree.remove(m["repo"], path)
+            print(f"{'removed' if gone else 'kept'}: {path}")
+            code = code if gone else 5
+        return code
+
+
+def cmd_tree_config(a, ops):
+    bad = [g for g in a.copy or [] if not check_worktree.good_glob(g)]
+    if bad:
+        raise ops.Refused(f"not a path inside the repo: {bad[0]!r}")
+    if a.clear or a.copy:
+        check_worktree.write_copy(a.copy or [])
+    print(json.dumps({"copy": check_worktree.read_copy()}))
 
 
 # ---------- the PR of a wave ----------
 EARLY_BODY = "The checks of this change still run. The full description follows when they have passed.\n"
+
+
+def remember_text(d, source):
+    """What this script wrote on the PR last, and from which text of the reviewer."""
+    with open(os.path.join(d, "pr-title.txt"), encoding="utf-8") as t, open(os.path.join(d, "pr-body-rest.md"), encoding="utf-8") as b:
+        state.write_json(os.path.join(d, "pr-text-last.json"), {"title": t.read(), "body": b.read(), "source": source})
 
 
 def open_early(a, m, ops):
@@ -584,6 +729,7 @@ def open_early(a, m, ops):
         kind = "fix" if m.get("kind") == "bug" else "feat"
         state.write_text(os.path.join(d, "pr-title.txt"), ops.message(m, kind, a.scope, m.get("title") or "") + "\n")
         state.write_text(os.path.join(d, "pr-body-rest.md"), EARLY_BODY)
+    remember_text(d, "")
     with locked(a, ops) as fresh:  # stored before the PR exists: Greptile's silence is judged by it
         fresh.setdefault("stages", {}).setdefault("pr", {})["draft"] = draft
         state.save(a.slug, a.id, fresh)
@@ -598,14 +744,37 @@ def gh(ops, *args):
 
 
 def cmd_pr_text(a, m, ops):
-    """The reviewer's pr-body.md on the PR that is open already: title and body, nothing else."""
+    """The reviewer's pr-body.md on the PR that is open already. Prints `written: <title>`, `same` (the reviewer made no
+    new text) or `kept` (somebody changed the text on GitHub by hand: it stays)."""
     n, repo, d = ops.pr_number(m), m.get("owner_repo") or "", ops.files_dir(a)
     if not ops.OWNER_REPO.fullmatch(repo) or ".." in repo or not n.isdigit():
         raise ops.Refused(f"bad owner_repo {repo!r} or PR number {n!r}")
+    with open(os.path.join(d, "pr-body.md"), "rb") as f:
+        source = hashlib.sha256(f.read()).hexdigest()
+    if not isinstance(read_json(os.path.join(d, "pr-text-last.json")), dict):  # opened without a wave: these files are its text
+        remember_text(d, "")
+    last = read_json(os.path.join(d, "pr-text-last.json"))
+    if last["source"] == source:
+        print("same: the reviewer made no new text")
+        return
+    plain = lambda title, body: (" ".join((title or "").split()), "\n".join(x.rstrip() for x in (body or "").strip().splitlines()))
+    try:
+        now = json.loads(gh(ops, "api", "-X", "GET", f"repos/{repo}/pulls/{n}"))
+        now = plain(now["title"], now["body"])
+    except (ValueError, KeyError, TypeError):
+        raise ops.Failed(1, f"PR {n}: GitHub gave no title and body")
     _, title = ask(ops, ops.cmd_pr_split, a, m, scope=a.scope)
-    # not `gh pr edit`: it also reads the projects of the PR, and fails without that right
-    gh(ops, "api", "-X", "PATCH", f"repos/{repo}/pulls/{n}", "-f", f"title={title}", "-F", f"body=@{os.path.join(d, 'pr-body-rest.md')}", "--silent")
-    print(title)
+    rest = os.path.join(d, "pr-body-rest.md")
+    with open(rest, encoding="utf-8") as f:
+        new = plain(title, f.read())
+    if now not in (new, plain(last["title"], last["body"])):
+        print(f"kept: the text of PR {n} was changed by hand")
+        return
+    if now != new:
+        # not `gh pr edit`: it also reads the projects of the PR, and fails without that right
+        gh(ops, "api", "-X", "PATCH", f"repos/{repo}/pulls/{n}", "-f", f"title={title}", "-F", f"body=@{rest}", "--silent")
+    remember_text(d, source)
+    print(f"written: {title}")
 
 
 def cmd_pr_ready(a, _, ops):
@@ -621,16 +790,24 @@ def cmd_pr_ready(a, _, ops):
         if pr.get("draft"):
             gh(ops, "pr", "ready", n, "--repo", m.get("owner_repo") or "")
             pr["draft"] = False
-        # its silence on a draft was not stored as a pass; read from the state, so a restart says the same
-        ask_again = (wave["results"].get("greptile") or {}).get("verdict") in ("none", "unknown") and pr.get("passed_head") != wave["head"]
+        # true until Greptile has had its turn on the ready PR, so a restart says the same
+        ask_again = bool(pr.get("greptile_draft"))
+        if ask_again:
+            pr.pop("passed_head", None)
         wave["end"] = "pass"
         state.save(a.slug, a.id, m)
         print("greptile: the PR is ready; Greptile wrote nothing on the draft: run wave-start" if ask_again else "ready")
 
 
+CONFIGS = {"wave-config": cmd_config, "check-worktree-config": cmd_tree_config}  # for all missions: no mission argument
+
+
 def add_commands(sub, ops):
-    """The parsers of this file; returns {name: function(a, m)} for the missions, and the config command apart."""
+    """The parsers of this file; returns {name: function(a, m)} for the missions. CONFIGS has the others."""
     sub.add_parser("wave-config").add_argument("pairs", nargs="*", metavar="name=value")
+    tree = sub.add_parser("check-worktree-config")
+    tree.add_argument("--copy", action="append")
+    tree.add_argument("--clear", action="store_true")
     out = {}
 
     def add(name, fn, *args):
@@ -654,6 +831,8 @@ def add_commands(sub, ops):
     add("wave-greptile", cmd_greptile, ("--interval", {"type": float, "default": 30}), ("--deadline", {"type": float, "default": 600}))
     add("precheck-split", cmd_split)
     add("precheck-part", cmd_part, ("--part", {**need, "type": int}), ("--json", free), ("--missing", free), ("--dispatch", free))
+    add("precheck-worktree", cmd_tree, ("--part", {"type": int, "default": 1}))
+    add("precheck-worktree-remove", cmd_tree_remove)
     add("pr-text", cmd_pr_text, ("--scope", need))
     add("pr-ready", cmd_pr_ready)
     return out

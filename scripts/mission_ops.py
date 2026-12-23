@@ -13,7 +13,7 @@
   mission_ops.py pr-split <slug> <id> --scope S      # pr-body.md -> pr-title.txt + pr-body-rest.md
   mission_ops.py pr-create <slug> <id>               # gh pr create from those files -> {"number":N,"url":...}
   mission_ops.py pr-create <slug> <id> --draft --scope S  # a wave: before the PR text exists; a normal PR with wave-config draft_pr=off
-  mission_ops.py wave-start|wave-store|wave-result|wave-fix|... <slug> <id>, pr-text, pr-ready, precheck-split, precheck-part
+  mission_ops.py wave-start|wave-store|wave-result|wave-fix|... <slug> <id>, pr-text, pr-ready, precheck-split, precheck-part, precheck-worktree
                                                      # one wave of checks: scripts/wave.py, references/wave.md
   mission_ops.py pr-comments <slug> <id>             # read only: PR reviews + comments -> <files>/pr-comments.json
   mission_ops.py comment-check <slug> <id> [--name F] # <files>/<F> (default ticket-comment.md): `pass`, or exit 1 with `banned <line>: <word>`
@@ -564,7 +564,8 @@ def cmd_greptile_wait(a, m):
     n, repo = pr_number(m), m.get("owner_repo") or ""
     if not OWNER_REPO.fullmatch(repo) or ".." in repo or not n.isdigit():
         raise Refused(f"bad owner_repo {repo!r} or PR number {n!r}")
-    if str(stage(m, "pr", "greptile")).strip().lower() in ("none", "skipped"):
+    draft = bool(stage(m, "pr", "draft"))  # Greptile can ignore a draft: it gets its turn when the PR is ready
+    if str(stage(m, "pr", "greptile")).strip().lower() in ("none", "skipped") and not draft and not stage(m, "pr", "greptile_draft"):
         print(f"GREPTILE skip: it gave no rating on the first round of PR {n}")  # owner rule, 2026-12-20
         return 4
     head = git(stage(m, "worktree", "path"), "log", "-1", "--format=%ct", check=False)
@@ -580,7 +581,7 @@ def cmd_greptile_wait(a, m):
             if not read:
                 print(f"GREPTILE unknown: gh could not read PR {n}")
                 return 6
-            print(f"GREPTILE none: nothing on PR {n} after {int(a.deadline // 60)} min")
+            print(f"GREPTILE none{' on a draft, so do not store greptile=none' if draft else ''}: nothing on PR {n} after {int(a.deadline // 60)} min")
             return 4
         time.sleep(a.interval)
 
@@ -1187,9 +1188,9 @@ def main():
         except Refused as e:
             print(f"refused: {e}", file=sys.stderr)
             return 3
-    if a.cmd == "wave-config":  # for all missions: no mission argument
+    if a.cmd in wave.CONFIGS:  # for all missions: no mission argument
         try:
-            return wave.cmd_config(a, sys.modules[__name__]) or 0
+            return wave.CONFIGS[a.cmd](a, sys.modules[__name__]) or 0
         except Refused as e:
             print(f"refused: {e}", file=sys.stderr)
             return 3

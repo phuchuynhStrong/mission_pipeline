@@ -157,6 +157,19 @@ class SplitJoinTest(unittest.TestCase):
         doc = wave.join([self.part(["VC-01", "VC-1"], a)])
         self.assertEqual([c["result"] for c in doc["cases"]], ["passed", "passed", "not-run"])
 
+    def test_green_only_when_every_part_says_green(self):
+        for gate in ("BLOCKED", "", None):
+            docs = [{"gate": "GREEN", "cases": [self.row("VC-01")]}, {"gate": gate, "gateReasons": ["no web"], "cases": [self.row("VC-02")]}]
+            doc = wave.join([self.part(["VC-01"], docs[0]), self.part(["VC-02"], docs[1])])
+            self.assertEqual((doc["gate"], doc["gateReasons"]), ("BLOCKED", ["no web"]), gate)
+
+    def test_a_text_in_one_part_and_a_list_in_another(self):
+        for one, two in (("x", ["y"]), (["x"], "y"), ("x", "y")):
+            docs = [{"gate": "GREEN", "notVerified": one, "cases": [self.row("VC-01")]}, {"gate": "GREEN", "notVerified": two, "cases": [self.row("VC-02")]}]
+            doc = wave.join([self.part(["VC-01"], docs[0]), self.part(["VC-02"], docs[1])])
+            self.assertEqual(doc["notVerified"], ["x", "y"])
+        self.assertEqual(wave.join([self.part(["VC-01"], {"notCovered": "z", "cases": [self.row("VC-01")]})])["notCovered"], ["z"])
+
 
 class WaveCase(OpsCase):
     """A mission with the switch on, a build that is done, an open PR and one UI file in its diff."""
@@ -224,6 +237,7 @@ class WaveStartTest(WaveCase):
     def test_no_ui_file_and_no_ticket(self):
         self.change(lambda m: m.update(ticket=""))
         self.assertEqual(self.start()["open"], ["review", "greptile", "ui_code"])  # no precheck, so no pictures to review
+        self.run_ops("wave-end", "--reason", "test")
         git("-C", self.wt, "rm", "-q", "app/lib/screens/a.dart")
         self.commit("app/lib/b.dart", "x\n")
         self.assertEqual(self.start()["open"], ["review", "greptile"])
@@ -245,6 +259,15 @@ class WaveStartTest(WaveCase):
             self.write(self.path, json.dumps(before))
         self.change(lambda m: (m["flow"].update(live_cases=True), m["stages"]["build"].update(live="skipped")))
         self.start()
+
+    def test_a_new_commit_does_not_throw_open_checks_or_findings_away(self):
+        self.start()
+        self.commit("app/lib/screens/a.dart", "two\n")
+        self.run_ops("wave-start", code=3)
+        self.all_pass(but=("review",))
+        self.store("review", "FIX:")
+        self.run_ops("wave-start", code=3)
+        self.assertEqual(self.state()["wave"]["results"]["review"]["verdict"], "fix")
 
 
 class WaveStoreTest(WaveCase):
@@ -361,6 +384,13 @@ class WaveStoreTest(WaveCase):
         self.start()
         self.assertIn("comes before", self.store("ui_review", "APPROVED", code=3))
 
+    def test_the_stage_fields_hold_the_word_of_the_worker(self):
+        self.start()
+        self.all_pass()
+        st = self.state()["stages"]
+        self.assertEqual((st["review"]["verdict"], st["ui_review"]["verdict"], st["ui_review"]["code_verdict"]), ("APPROVED",) * 3)
+        self.assertEqual(self.state()["wave"]["results"]["ui_review"]["verdict"], "pass")
+
 
 class WaveOwnerTest(WaveCase):
     def ended(self, **words):
@@ -437,6 +467,48 @@ class WaveOwnerTest(WaveCase):
         self.store("review", "FIX:", code=10)
         self.run_ops("wave-result", code=8)
 
+    def again_with_no_pictures(self, ui_word, precheck_word, *extra):
+        self.ended(precheck="stop", ui_review=ui_word)
+        self.run_ops("wave-again", "--gate", "precheck", code=4)
+        return self.store("precheck", precheck_word, *extra)
+
+    def test_check_again_does_not_lose_a_finding_of_the_picture_review(self):
+        self.again_with_no_pictures("FIX:", "failed")
+        self.assertEqual(self.state()["wave"]["results"]["ui_review"]["verdict"], "fix")
+        self.assertIn("line of ui_review", self.run_ops("wave-accept", code=6))  # he accepted the precheck, not this
+        self.assertNotIn("passed_head", self.state()["stages"]["ui_review"])
+        self.assertIn("ui_review.md", self.read(json.loads(self.run_ops("wave-fix", code=0))["path"]))
+
+    def test_check_again_does_not_lose_a_question_to_the_owner(self):
+        p = os.path.join(self.files, "unit-only.json")
+        self.write(p, json.dumps({"cases": [{"result": "passed", "surface": "unit"}]}))
+        self.assertTrue(self.again_with_no_pictures("NEEDS_USER:", "go", "--json", p).startswith("card: ui_review"))
+
+    def test_a_new_picture_review_replaces_the_old_one_but_a_dead_one_does_not(self):
+        self.again_with_no_pictures("FIX:", "go")
+        self.store("ui_review", "failed", code=9)
+        self.assertTrue(self.store("ui_review", "failed", code=6).startswith("fix: ui_review: line of ui_review"))
+        self.run_ops("wave-end", "--reason", "test")
+        self.change(lambda m: m["stages"]["precheck"].update(passed_head=None))
+        self.again_with_no_pictures("FIX:", "go")
+        self.store("ui_review", "APPROVED", code=0)
+
+    def test_what_he_accepted_is_in_the_fix_request(self):
+        self.ended(review="FIX:", ui_review="NEEDS_USER:")
+        self.run_ops("wave-accept", code=6)
+        text = self.read(json.loads(self.run_ops("wave-fix", code=0))["path"])
+        want = f"accepted in a fix request (by the owner): ui_review: line of ui_review; report {os.path.join(self.files, 'ui_review.md')}"
+        self.assertIn(want, text)
+        self.assertNotIn(f"report: {os.path.join(self.files, 'ui_review.md')}", text)  # nothing to close there
+        self.assertIn(want, self.read(os.path.join(self.files, "accepted.md")))  # for a round that wave-fix does not write
+
+    def test_a_card_says_when_a_check_has_no_verdict(self):
+        self.start()
+        self.store("review", "failed")
+        for g, w in (("review", "failed"), ("ui_code", "APPROVED"), ("greptile", "none"), ("precheck", "go"), ("ui_review", "APPROVED")):
+            out = self.store(g, w, "--line", "no result after 90 min" if g == "review" else "")
+        self.assertIn("review has no verdict: no result after 90 min", out)
+
 
 class WaveWatchTest(WaveCase):
     def test_a_late_gate_wakes_the_coordinator(self):
@@ -470,13 +542,58 @@ class WaveGreptileTest(WaveCase):
         self.start()
         self.store("greptile", "none")
         pr = self.state()["stages"]["pr"]
-        self.assertEqual((pr.get("passed_head"), pr.get("greptile")), (None, None))
+        self.assertEqual((pr["passed_head"], pr.get("greptile"), pr["greptile_draft"]), (self.head, None, True))  # passed for now
+        self.fake_gh("exit 0\n")
+        for g, w in (("review", "APPROVED"), ("ui_code", "APPROVED"), ("precheck", "go"), ("ui_review", "APPROVED")):
+            self.store(g, w)
+        self.assertTrue(self.run_ops("pr-ready", code=0).startswith("greptile"))
+        self.assertIsNone(self.state()["stages"]["pr"].get("passed_head"))
 
     def test_nothing_on_a_normal_pr_is_the_last_word(self):
         self.start()
         self.store("greptile", "none")
         pr = self.state()["stages"]["pr"]
         self.assertEqual((pr["passed_head"], pr["greptile"]), (self.head, "none"))
+
+    def test_ok_none_on_a_draft_is_silence(self):
+        self.change(lambda m: m["stages"]["pr"].update(draft=True))
+        self.start()
+        self.store("greptile", "GREPTILE_OK:", "--line", "GREPTILE_OK: none — nothing there")
+        pr = self.state()["stages"]["pr"]
+        self.assertEqual((self.state()["wave"]["results"]["greptile"]["verdict"], pr.get("greptile"), pr["greptile_draft"]), ("none", None, True))
+
+    def test_a_refused_wait_still_names_the_commit(self):
+        self.start()
+        self.change(lambda m: m.update(owner_repo="bad repo"))
+        self.assertTrue(self.wait(6).endswith(f"unknown {self.head}"))
+
+    def test_a_stacked_mission_with_the_wave_on(self):
+        self.change(lambda m: (m.update(stack={"ref": "stack/m1", "on": {}}), m["stages"]["pr"].update(draft=True)))
+        self.start()
+        self.all_pass(but=("greptile",))
+        self.store("greptile", "none", code=0)
+        self.run_ops("pr-ready", code=3)
+        pr = self.state()["stages"]["pr"]
+        self.assertEqual((pr["passed_head"], pr["greptile_draft"], pr.get("greptile")), (self.head, True, None))  # it counts as proved
+        self.fake_gh("exit 0\n")
+        self.change(lambda m: (m.pop("stack"), m["stages"]["pr"].update(draft=False)))  # stack-pr --ready was first
+        self.assertTrue(self.run_ops("pr-ready", code=0).startswith("greptile"))
+        self.assertEqual(self.start()["open"], ["greptile"])
+        self.store("greptile", "none", code=0)
+        pr = self.state()["stages"]["pr"]
+        self.assertEqual((pr["greptile"], pr["greptile_draft"], self.run_ops("pr-ready", code=0)), ("none", False, "ready"))
+
+    def test_a_stacked_mission_with_the_wave_off(self):
+        self.change(lambda m: (m.update(stack={"ref": "stack/m1", "on": {}}, flow={}), m["stages"]["pr"].update(draft=True)))
+        self.fake_gh("echo '[[]]'\n")
+        wait = lambda: self.run_ops("greptile-wait", "--interval", "0.05", "--deadline", "0.1", code=4)
+        self.assertIn("GREPTILE none on a draft", wait())
+        self.assertNotIn("greptile", self.state()["stages"]["pr"])
+        # the PR is ready now, and an earlier round stored "none" by mistake: it is asked, not skipped
+        self.change(lambda m: m["stages"]["pr"].update(draft=False, greptile="none", greptile_draft=True))
+        self.assertNotIn("GREPTILE skip", wait())
+        self.change(lambda m: m["stages"]["pr"].update(greptile_draft=False))
+        self.assertIn("GREPTILE skip", wait())
 
 
 class PartsTest(WaveCase):
@@ -536,6 +653,112 @@ class PartsTest(WaveCase):
         self.run_ops("wave-end", "--reason", "merged")
         self.run_ops("precheck-part", "--part", "1", "--missing", "x", code=3)
 
+    def test_a_restart_between_the_join_and_the_store(self):
+        self.ops("wave-config", "live_devices=2")
+        self.start()
+        self.split()
+        self.part(1, ["VC-01", "VC-03", "VC-05"], 4)
+        out = self.part(2, ["VC-02", "VC-04"], 0)
+        self.assertEqual(json.loads(self.run_ops("precheck-split", code=0))["joined"], out[len("joined: "):])
+        line = self.run_ops("wave-result", code=4)
+        self.assertIn("precheck (all parts are done: store the joined result)", line)
+
+    def test_the_card_of_a_joined_precheck_is_a_page(self):
+        self.ops("wave-config", "live_devices=2")
+        self.start()
+        self.split()
+        self.part(1, ["VC-01", "VC-03", "VC-05"], 4)
+        joined = self.part(2, ["VC-02", "VC-04"], 0, result="failed")[len("joined: "):]
+        for g, w in (("review", "APPROVED"), ("ui_code", "APPROVED"), ("greptile", "none")):
+            self.store(g, w)
+        self.store("precheck", "stop", "--json", joined, "--report", joined)
+        page = self.store("ui_review", "APPROVED", code=5).split(" | ")[1]
+        self.assertTrue(page.endswith("precheck-joined.md"), page)
+        for want in ("RED", "| VC-02 | failed |", os.path.join(self.home, "run2")):
+            self.assertIn(want, self.read(page))
+
+
+class CheckWorktreeTest(WaveCase):
+    """The precheck works in its own detached worktree on the head of the wave."""
+
+    def tree(self, *args, code=0):
+        out = self.run_ops("precheck-worktree", *args, code=code)
+        return json.loads(out) if code == 0 else out
+
+    def test_a_detached_worktree_on_the_head_of_the_wave(self):
+        self.run_ops("precheck-worktree", code=3)  # no wave
+        self.start()
+        self.commit("app/lib/screens/a.dart", "later\n")
+        out = self.tree()
+        self.assertEqual(out["path"], os.path.join(os.path.dirname(self.wt), "m1-check-1"))
+        self.assertEqual(git("-C", out["path"], "rev-parse", "HEAD").stdout.strip(), self.state()["wave"]["head"])
+        self.assertEqual(git("-C", out["path"], "branch", "--show-current").stdout, "")
+        self.assertEqual(out["fixes_path"], os.path.join(self.files, "precheck-fixes-1.diff"))
+
+    def test_each_part_has_its_own_and_a_restart_gives_the_same(self):
+        self.start()
+        a, b = self.tree(), self.tree("--part", "2")
+        self.assertNotEqual((a["path"], a["fixes_path"]), (b["path"], b["fixes_path"]))
+        self.write(os.path.join(a["path"], "new.txt"), "x")  # its worker is at work
+        self.assertEqual(self.tree()["path"], a["path"])
+        self.write(a["fixes_path"], "")
+        self.write(b["fixes_path"], "diff")
+        for g, w in (("review", "APPROVED"), ("ui_code", "APPROVED"), ("greptile", "none"), ("precheck", "stop"), ("ui_review", "APPROVED")):
+            self.store(g, w)
+        text = self.read(json.loads(self.run_ops("wave-fix", code=0))["path"])
+        self.assertIn(b["fixes_path"], text)
+        self.assertNotIn(a["fixes_path"], text)  # empty: nothing to say
+
+    def test_a_worktree_of_an_older_wave_is_used_again_only_when_it_is_clean(self):
+        self.start()
+        first = self.tree()["path"]
+        self.run_ops("wave-end", "--reason", "test")
+        self.commit("app/lib/screens/a.dart", "two\n")
+        self.start()
+        again = self.tree()
+        self.assertEqual((again["path"], git("-C", first, "rev-parse", "HEAD").stdout.strip()), (first, self.head))
+        self.write(os.path.join(first, "left.txt"), "x")
+        self.run_ops("wave-end", "--reason", "test")
+        self.start()
+        other = self.tree()
+        self.assertNotEqual(other["path"], first)
+        self.assertIn(first, " ".join(other["warnings"]))
+        self.assertTrue(os.path.exists(os.path.join(first, "left.txt")))
+
+    def test_an_older_precheck_that_still_runs_is_not_disturbed(self):
+        self.start()
+        self.change(lambda m: m["events"].append(lane("ctx_p", "2026-01-01T00:00:00+00:00", "precheck", "gate")))
+        self.tree(code=3)
+
+    def test_remove_keeps_what_is_not_clean(self):
+        self.start()
+        a, b = self.tree()["path"], self.tree("--part", "2")["path"]
+        self.run_ops("precheck-worktree-remove", code=3)  # the precheck runs
+        self.run_ops("wave-end", "--reason", "merged")
+        self.write(os.path.join(b, "left.txt"), "x")
+        out = self.run_ops("precheck-worktree-remove", code=5)
+        self.assertEqual((out, os.path.exists(a), os.path.exists(b)), (f"removed: {a}\nkept: {b}", False, True))
+        os.remove(os.path.join(b, "left.txt"))
+        self.run_ops("precheck-worktree-remove", code=0)
+        self.assertTrue(os.path.exists(self.wt))
+
+    def test_the_copy_list(self):
+        run = lambda *a: self.ops("check-worktree-config", *a)
+        self.assertEqual(json.loads(run().stdout), {"copy": []})
+        self.assertEqual(json.loads(run("--copy", "app/.env", "--copy", "gone.env").stdout), {"copy": ["app/.env", "gone.env"]})
+        for bad in ("/etc/passwd", "../x", "", ":(top)x", ".git/config"):
+            self.assertEqual(run("--copy", bad).returncode, 3, bad)
+        self.assertEqual(json.loads(run().stdout)["copy"], ["app/.env", "gone.env"])
+        self.commit(".gitignore", ".env\n")
+        self.write(os.path.join(self.wt, "app/.env"), "KEY=topsecret\n")
+        self.start()
+        r = self.ops("precheck-worktree", "app", "m1")
+        out = json.loads(r.stdout)
+        self.assertEqual(self.read(os.path.join(out["path"], "app/.env")), "KEY=topsecret\n")
+        self.assertIn("gone.env", " ".join(out["warnings"]))
+        self.assertNotIn("topsecret", r.stdout + r.stderr)
+        self.assertEqual(json.loads(run("--clear").stdout), {"copy": []})
+
 
 class PrTest(WaveCase):
     def setUp(self):
@@ -576,11 +799,51 @@ exit 0
 
     def test_the_text_of_the_reviewer_goes_on_the_open_pr(self):
         self.write(os.path.join(self.files, "pr-body.md"), "#ABC-1 fix(core): short\n\nSummary\n")
-        self.assertEqual(self.run_ops("pr-text", "--scope", "core", code=0), "#ABC-1 fix(core): short")
+        self.github("early", "early\n")
+        self.write(os.path.join(self.files, "pr-title.txt"), "early\n")
+        self.write(os.path.join(self.files, "pr-body-rest.md"), "early\n")
+        self.assertEqual(self.run_ops("pr-text", "--scope", "core", code=0), "written: #ABC-1 fix(core): short")
         body = os.path.join(self.files, "pr-body-rest.md")
-        self.assertEqual(self.calls(), [["api", "-X", "PATCH", "repos/o/r/pulls/7", "-f", "title=#ABC-1 fix(core): short",
-                                         "-F", f"body=@{body}", "--silent"]])
+        self.assertEqual(self.calls()[-1], ["api", "-X", "PATCH", "repos/o/r/pulls/7", "-f", "title=#ABC-1 fix(core): short",
+                                            "-F", f"body=@{body}", "--silent"])
         self.assertEqual(self.read(body), "\nSummary\n")
+
+    def github(self, title, body, patch=0):
+        p = os.path.join(self.home, "pr.json")
+        self.write(p, json.dumps({"title": title, "body": body.replace("\n", "\r\n")}))
+        self.fake_gh(f"""for a in "$@"; do printf '%s\\n' "$a"; done >> '{self.log}'; echo --- >> '{self.log}'
+[ "$2" = create ] && echo https://github.com/o/r/pull/9
+[ "$3" = PATCH ] && exit {patch}
+[ "$3" = GET ] && cat '{p}'
+exit 0
+""")
+
+    def patches(self):
+        return sum(1 for c in self.calls() if "PATCH" in c)
+
+    def test_a_later_pass_writes_only_a_new_text_and_never_over_a_manual_edit(self):
+        body = os.path.join(self.files, "pr-body.md")
+        text = lambda: self.run_ops("pr-text", "--scope", "core", code=0)
+        self.run_ops("pr-create", "--draft", "--scope", "core", code=0)
+        self.write(body, "#ABC-1 fix(core): one\n\nfirst\n")
+        self.github("#ABC-1 feat(core): Add thing", wave.EARLY_BODY)
+        self.assertTrue(text().startswith("written"))
+        self.github("#ABC-1 fix(core): one", "a manual edit")
+        self.assertTrue(text().startswith("same"))  # no new text of the reviewer
+        self.write(body, "#ABC-1 fix(core): two\n\nsecond\n")
+        self.assertTrue(text().startswith("kept"))
+        self.assertEqual(self.patches(), 1)
+        self.github("#ABC-1 fix(core): one", "\nfirst\n")
+        self.assertTrue(text().startswith("written"))
+        self.assertEqual(self.patches(), 2)
+
+    def test_a_write_that_failed_is_not_taken_for_a_manual_edit(self):
+        self.run_ops("pr-create", "--draft", "--scope", "core", code=0)
+        self.write(os.path.join(self.files, "pr-body.md"), "#ABC-1 fix(core): one\n\nfirst\n")
+        self.github("#ABC-1 feat(core): Add thing", wave.EARLY_BODY, patch=1)
+        self.run_ops("pr-text", "--scope", "core", code=1)
+        self.github("#ABC-1 feat(core): Add thing", wave.EARLY_BODY)
+        self.assertTrue(self.run_ops("pr-text", "--scope", "core", code=0).startswith("written"))
 
     def test_ready_only_after_a_pass_on_the_newest_commit(self):
         self.change(lambda m: m["stages"]["pr"].update(draft=True))
