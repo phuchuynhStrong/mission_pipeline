@@ -235,7 +235,7 @@ def rows_of(doc, cases, folder, commit, at=0.0):
     rows = doc.get("cases") if isinstance(doc, dict) else None
     if not isinstance(rows, list) or not rows or not all(isinstance(r, dict) for r in rows):
         raise BadResult('want {"cases": [{"case": "VC-01", "result": "pass|fail|blocked", "reason": "..."}]}')
-    keys, out = {c["id"]: gates.case_key(c) for c in cases}, {}
+    keys, out, start = {c["id"]: gates.case_key(c) for c in cases}, {}, folder
     walks = [w for w in doc.get("walks") or [] if isinstance(w, dict) and w.get("id")]  # the first precheck tool has its shots there
     by_title = flow_rules.title_counts(rows)
     for r in rows:
@@ -243,6 +243,7 @@ def rows_of(doc, cases, folder, commit, at=0.0):
         walk = next((w for w in walks if w["id"] in (r.get("id"), cid)), {})
         if cid not in keys:
             raise BadResult(f"{cid or 'a row with no case id'} is not a frozen case")
+        folder = r.get("runFolder") or start  # a precheck in parts: each part has a folder of its own
         row = {"key": keys[cid], "result": result_word(r.get("result")), "commit": commit, "at": at,
                "reason": str(r.get("reason") or r.get("error") or ""), "records": r.get("records") or [],
                "picture": picture_of(r, folder) or picture_of(walk, folder)}

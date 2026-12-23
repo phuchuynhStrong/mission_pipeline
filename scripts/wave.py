@@ -155,6 +155,9 @@ def join(parts):
         out = _merge(out, {k: _list(v) if k in ("notVerified", "notCovered") else v
                            for k, v in (doc or {}).items() if k not in ("cases", "gate")}, "")
     out["cases"] = cases
+    lists = [p["doc"]["frozen"].get("sha256") for p in parts if isinstance(p.get("doc"), dict) and isinstance(p["doc"].get("frozen"), dict)]
+    if any(lists):
+        out["frozenLists"] = sorted({x for x in lists if isinstance(x, str) and x})  # precheck-verdict looks at each part
     if cases_lost:
         out["notVerified"] = list(out.get("notVerified") or []) + cases_lost
     v = flow_rules.precheck_verdict({**out, "gate": "RED" if red else ""})
@@ -547,9 +550,6 @@ def cmd_greptile(a, m, ops):
 
 
 # ---------- one precheck on several devices: the files ----------
-CASE_HEAD = re.compile(r"^### (VC-\d+)\b[ \t]*(.*)$", re.M)
-
-
 def parts_file(a, ops):
     return os.path.join(ops.files_dir(a), "precheck-parts.json")
 
@@ -594,12 +594,11 @@ def cmd_split(a, _, ops):
         at, p = open_precheck(m, ops), parts_file(a, ops)
         saved = read_json(p)
         if not isinstance(saved, dict) or saved.get("at") != at:
-            text = ""
-            with contextlib.suppress(OSError), open(os.path.join(ops.files_dir(a), "cases.md"), encoding="utf-8") as f:
-                text = f.read()
-            titles = {}
-            for vc, title in CASE_HEAD.findall(text):
-                titles.setdefault(vc, title.strip())
+            frozen = ops.live_frozen(a, m)  # [] = no live cases: one worker
+            if frozen is None:
+                print(ops.CHANGED_CASES)
+                return 5
+            titles = {c["id"]: c["title"] for c in frozen}
             n = 1 if ops.stage(m, "precheck", "walk") == "changed" else read_config()["live_devices"]
             parts = split(list(titles), n) if n > 1 else []
             parts = parts if len(parts) > 1 else []

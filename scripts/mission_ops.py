@@ -797,8 +797,8 @@ def cmd_precheck_verdict(a, m):
         return 5
     if cases:
         walked = doc.get("frozen") if isinstance(doc, dict) else None
-        walked = walked.get("sha256") if isinstance(walked, dict) else None
-        if walked and walked != m["cases_hash"]:  # the first tool says which list it read
+        walked = [walked.get("sha256") if isinstance(walked, dict) else None, *(doc.get("frozenLists") or [] if isinstance(doc, dict) else [])]
+        if any(x and x != m["cases_hash"] for x in walked):  # the first tool says which list it read; a joined result, for each part
             print("stop: the precheck walked another list than the frozen one")
             return 5
         live = live_rows(a, cases)
@@ -877,20 +877,32 @@ def cmd_gate_needed(a, m):
         said = {"nothing": "nothing changed since it passed", "docs": "only docs changed since it passed",
                 "tests": "only tests changed since it passed",
                 "merge": f"only {merges} merge(s) of the base since it passed"}.get(kind, f"{kind} files changed since it passed")
+    cases_now = frozen_hash(m) if a.gate in flow_rules.CASE_GATES else ""
+    new_text = []
+    if seen and cases_now and st.get("cases_hash") != cases_now:  # it saw another list of cases
+        if a.gate == "precheck" and rule != "all":
+            cases = live_frozen(a, m) or []
+            have = live_cases.valid(live_cases.read_json(live_file(a, CHECK_ROWS)), cases)
+            new_text = [c["id"] for c in cases if c["id"] not in have]
+        said = f"the frozen cases changed since it passed; {said}"
+        rule = "changed" if a.gate == "precheck" and rule != "all" else "all"
     if rule == "skip":
         print(f"skip: {said}")
         return 4
 
     def begin(fresh, started_at, _):
         fresh[started_at] = head
+        if cases_now:
+            fresh["cases_hash"] = cases_now
         if a.gate == "precheck":
             fresh["walk"] = rule  # precheck-verdict: a run of all cases starts a new list of what was not checked
 
     store_gate(a, begin)
-    if files or by_hand:
+    if files or by_hand or new_text:
         p = os.path.join(files_dir(a), f"changed-since-{a.gate}.md")
         state.write_text(p, f"# Changed since {a.gate} passed at {seen[:10]}\n\n{said}\n\n" + "".join(
-            f"- {f}{' (merge conflict, resolved by hand)' if f in by_hand else ''}\n" for f in sorted(files | by_hand)))
+            f"- {f}{' (merge conflict, resolved by hand)' if f in by_hand else ''}\n" for f in sorted(files | by_hand)) +
+            (f"\nCases with a new text, walk them too: {', '.join(new_text)}\n" if new_text else ""))
         said += f"; {p}"
     print(f"run {rule}: {said}")
     return 0
@@ -1524,7 +1536,8 @@ def cmd_live_verdict(a, m):
     if not stage(m, "precheck", "path"):  # later the precheck owns this list
         write_open(a, "Not checked by the live run", "Result of the live run.", [
             f"{c['id']} {c['title']} — {have[c['id']]['reason'] or 'no reason given'}" for c in open_], open_notes(a, m, cases, {}), "Every case ran.")
-    if word == "bench":  # no head is stored: the next start runs every case
+    if word == "bench":  # no head is stored, also not an older one: the next start runs every case
+        live_store(a, lambda s: s.setdefault("build", {}).pop("live_passed_head", None))
         print("bench: not one case could run")
         return 6
     head = live_worktree(m)[1]
@@ -1559,6 +1572,11 @@ def live_frozen(a, m):
     if not state.flow_on(m, "live_cases") or not m.get("cases_hash"):
         return []
     return frozen_cases(a, m)
+
+
+def frozen_hash(m):
+    """The hash of the frozen cases that the precheck walks, "" for a mission without them."""
+    return (m.get("cases_hash") or "") if state.flow_on(m, "live_cases") else ""
 
 
 def live_rows(a, cases):
@@ -1644,6 +1662,9 @@ def cmd_live_remove(a, m):
         for path in (p, live_file(a, live_cases.FROZEN)):
             state.write_text(path, text)
         fresh["cases_hash"] = gates.cases_hash(block)
+        check = fresh["stages"].get("precheck") or {}
+        if check.get("cases_hash") == m["cases_hash"]:  # the rest of the list is as the precheck saw it
+            check["cases_hash"] = fresh["cases_hash"]
     state.save(a.slug, a.id, fresh)
     print(f"removed: {a.case}" + ("; no case is left" if len(cases) == 1 else ""))
     return 5 if len(cases) == 1 else 0

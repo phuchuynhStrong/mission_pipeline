@@ -182,6 +182,7 @@ def still_not_checked(old, doc, new):
 # gate -> (stage, prefix of its two fields <prefix>started_head and <prefix>passed_head)
 GATE_STAGES = {"review": ("review", ""), "ui_code": ("ui_review", "code_"), "greptile": ("pr", ""),
                "precheck": ("precheck", ""), "ui_review": ("ui_review", ""), "owner_page": ("handoff", "")}
+CASE_GATES = ("precheck", "owner_page")  # they also show the frozen cases: another list runs them again
 # Only text that no build, no app and no agent reads. Code or config in a "docs" folder is not a doc.
 DOC_RE = re.compile(r"(?:^|/)docs/(?:superpowers|plans|preparation|specs)/.*\.(?:md|html|ya?ml|svg|png|jpe?g|gif|webp)$|\.md$", re.I)
 PROMPT_RE = re.compile(r"(?:^|/)(?:skills?|agents?|commands|prompts?|rules|assets|content|\.claude|\.agents|\.cursor|\.github)/|(?:^|/)(?:CLAUDE|AGENTS|SKILL|GEMINI)\.md$", re.I)

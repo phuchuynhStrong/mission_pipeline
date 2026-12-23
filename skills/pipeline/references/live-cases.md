@@ -128,8 +128,10 @@ answered <item id>`; add that event in the same step. "Go on without" → nothin
 ## L4. Live loop
 
 Run this step when `done == tasks`, `choices_pending` and `stages.preflight.choices` are empty, `writer=done`, `stages.preflight.status=done`, and no worker of the
-mission runs in the worktree. One of them is missing → `note="build done; waits for the <cases|base run>"` and end the turn: the `worker_done` that you
-wait for, or its time limit, brings you back here. It stands before step 7, and before `wave.md` when `flow.wave` is on. `stages.build.status=done` stays as step 6 set it.
+mission runs in the worktree. `choices_pending` is set and no worker of the mission runs → step 3b now (Back to build, gate `early_choices`; L5 takes the line, L7 says how the
+loop starts again): nothing else would bring you back. Any other one is missing → `note="build done; waits for the <cases|base run>"` and end the turn: the `worker_done` that you
+wait for, or its time limit, brings you back here. It stands before step 7. With `flow.wave` on, W1 of `wave.md` takes
+the place of step 7 here and in every line below that says step 7. `stages.build.status=done` stays as step 6 set it.
 
 1. `live-needed` (it now reads the diff): exit 4 → drop (the frozen cases stay), step 7.
 2. `live-start`: exit 4 → `stages.build.live=done`, step 7. Exit 0 → start **implementer_live** with `--worktree name:<id>`: `{run_rule}` = `all` or `changed` (the
@@ -149,7 +151,8 @@ The limits are in the script (the same case fails after 3 fixes, 5 rounds, or 3 
 Step 3b stays as it is. In each `set` there that clears `choices_pending` (the planner runs once more, or Back to build), also
 `stages.preflight.choices='<the line>'`, unless `stages.build.live=skipped`. Skipped, but cases are frozen (`cases_hash` is set) → `live-note --line '<the line>: no case checks this answer'`: the owner sees
 it at the risk gate, and the precheck stops on a case that still says the old answer. When `stages.preflight.choices` is set and no case writer and no prover runs (after that
-planner's `worker_done`, at the end of L2 or of L3, else at once; a file that changes under a running prover spoils its result): `freeze-cases --check` (exit 5 → "The file
+planner's `worker_done`, at the end of L2 or of L3, else at once; a file that changes under a running prover spoils its result) and no wave has an open check (`wave.end` is empty:
+wait for W7 point 2, because its precheck walks the frozen list): `freeze-cases --check` (exit 5 → "The file
 changed" first), `live-names`, then **case_writer** with `{task}`=`choices`, `{owner_choices}`=`<files>/owner-choices.md`,
 `writer=choices named="" writer_try=1 stages.preflight.status=active stages.preflight.choices=null`. Then L2 and L3: only the changed cases run on the old code.
 
@@ -168,12 +171,13 @@ changed" first), `live-names`, then **case_writer** with `{task}`=`choices`, `{o
 
 ## L7. After the loop
 
-- **Fix round (8c)**, for each gate: in its step 2 also `stages.build.live=""`, unless it is `skipped`. On `succeeded` of the fix round → L4 before step 7. The
+- **Fix round (8c, or W7 of `wave.md`)**, for each gate: in step 2 of 8c also `stages.build.live=""`, unless it is `skipped`. On `succeeded` of the fix round → L4 before step 7. The
   script says which cases: all when logic changed, else the cases of the changed screens, or none.
 - **Precheck (8b.1):** its text gets the block "added to precheck", `{cases_path}`=`<files>/cases.md`. `precheck-verdict` is the same command: it checks the frozen file.
   A live failure that is newer than a pass of the precheck wins. A case that failed before AND after the change is on that list too, so the risk gate counts it.
   A case with no row is on the list of what was not checked; a case that failed in the last live run and has no newer result is still a `stop`. Its worktree can be
   another folder than the one of the mission: the cases and the result files are in `<files>`, so nothing here depends on it.
+- **A list that changed** (an answer, a wrong case): `gate-needed` runs the precheck (the cases with a new text) and the owner page again, also when no file of the app changed.
 - **Owner page (8b.2):** its text gets the block "added to owner page". Fast lane (no page) → `proof-table`, and its path goes in the notice and the note.
 - **Clean up** at Finish (before its step 3) and at Abort (last): `base-worktree --remove`. Exit 5 (`kept: <path>`) → a notice with the path: the user looks at it. It never blocks.
   Never `--force`, never delete it yourself. Exit 3 = a prover still runs. Finish: wait for its `worker_done`. Abort: run it after `state.py abort`, which ends the lanes of the stopped workers.

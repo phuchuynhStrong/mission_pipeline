@@ -359,6 +359,38 @@ class CommandTest(unittest.TestCase):
         self.assertIn(f"kept, not clean: {first}", out["warnings"])
         self.assertEqual(self.ops("base-worktree", "--remove"), (5, f"kept: {first}\nremoved: {first}-2"))
 
+    def test_a_changed_case_runs_the_precheck_and_the_owner_page_again(self):
+        self.freeze(case_text(1), case_text(2))
+        self.commit("apps/one/lib/a.dart", "two\n")
+        for gate in ("precheck", "owner_page"):
+            self.assertEqual(self.ops("gate-needed", "--gate", gate)[0], 0)
+        self.assertEqual(self.ops("precheck-verdict", "--from", self.result("p.json", VC_01="pass", VC_02="pass"))[0], 0)
+        for gate in ("precheck", "owner_page"):
+            self.assertEqual(self.ops("gate-pass", "--gate", gate)[0], 0)
+            self.assertEqual(self.ops("gate-needed", "--gate", gate)[0], 4)
+        self.stage("preflight", writer="wrong", named="VC-02")
+        self.freeze(case_text(1), case_text(2, expected="another answer"))  # and no file of the app changed
+        code, line = self.ops("gate-needed", "--gate", "precheck")
+        self.assertEqual((code, line.split(":")[0]), (0, "run changed"))
+        self.assertIn("walk them too: VC-02", self.read("changed-since-precheck.md"))
+        self.assertEqual(self.ops("gate-needed", "--gate", "owner_page")[1].split(":")[0], "run all")
+        self.assertEqual(self.ops("precheck-verdict", "--from", self.result("p.json", VC_02="pass"))[0], 0)
+        self.ops("gate-pass", "--gate", "precheck")
+        self.assertEqual(self.ops("gate-needed", "--gate", "precheck")[0], 4)
+        self.assertEqual(self.ops("live-remove", "--case", "VC-01")[0], 0)
+        self.assertEqual(self.ops("gate-needed", "--gate", "precheck")[0], 4)  # the owner took it out: nothing to walk
+        self.save(**{**self.mission(), "flow": {}, "cases_hash": "x"})  # switch off: the hash says nothing
+        self.assertEqual(self.ops("gate-needed", "--gate", "precheck")[0], 4)
+
+    def test_a_loop_with_a_broken_setup_leaves_no_older_pass(self):
+        self.freeze(case_text(1))
+        self.stage("build", live_passed_head=self.start)
+        self.commit("apps/one/lib/a.dart", "two\n")
+        self.ops("live-start")
+        self.assertEqual(self.ops("live-round", "--from", self.result("live-part.json", VC_01="blocked")), (0, "bench: not one case could run"))
+        self.assertEqual(self.ops("live-verdict")[0], 6)
+        self.assertNotIn("live_passed_head", self.mission()["stages"]["build"])
+
     def test_base_run_rewrite_one_time_then_bench(self):
         self.assertEqual(self.ops("base-needed")[0], 3)  # not frozen
         one, two, three = case_text(1), case_text(2), case_text(3, base="passes")

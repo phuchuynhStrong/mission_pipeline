@@ -6,6 +6,7 @@ import json, os, subprocess, sys, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import gates  # noqa: E402
 import wave  # noqa: E402
 from mission_ops_test import OPS, OpsCase, git  # noqa: E402
 
@@ -597,10 +598,50 @@ class WaveGreptileTest(WaveCase):
         self.assertIn("GREPTILE skip", wait())
 
 
+def cases_text(n, expected="it shows"):
+    return "<!-- cases:start -->\n" + "".join(
+        f"### VC-0{i} case {i}\nfamily: main\nlogin: technician\nstate: open\ndata: a record\nopen: /r/<id>\nsource: ticket\nbase: fails\n"
+        f"- [mobile] open it\nexpected: {expected}\n\n" for i in range(1, n + 1)) + "## Not covered\nnone\n<!-- cases:end -->\n"
+
+
 class PartsTest(WaveCase):
     def setUp(self):
         super().setUp()
-        self.write(os.path.join(self.files, "cases.md"), "".join(f"### VC-0{i} case {i}\nfamily: main\n" for i in range(1, 6)))
+        self.freeze(cases_text(5))
+        self.change(lambda m: (m["flow"].update(live_cases=True), m["stages"]["build"].update(live="done")))
+
+    def freeze(self, text):
+        self.write(os.path.join(self.files, "cases.md"), text)
+        self.change(lambda m: m.update(cases_hash=gates.cases_hash(gates.parse_cases(text)[0])))
+
+    def test_only_the_frozen_list_is_split(self):
+        self.ops("wave-config", "live_devices=2")
+        self.start()
+        self.write(os.path.join(self.files, "cases.md"), cases_text(4))
+        self.assertIn("cases.md changed after it was frozen", self.run_ops("precheck-split", code=5))
+        self.change(lambda m: m.update(cases_hash=""))  # the live cases were dropped before the freeze: the file is nobody's list
+        self.assertEqual(self.split(), [])
+
+    def test_the_pictures_of_a_part_are_found_and_each_part_walked_the_frozen_list(self):
+        self.ops("wave-config", "live_devices=2")
+        self.start()
+        self.split()
+        frozen = self.state()["cases_hash"]
+
+        def part(k, ids, code, sha):
+            p = os.path.join(self.home, f"run{k}", "precheck.json")
+            self.write(os.path.join(self.home, f"run{k}", "shot.png"), "x")
+            self.write(p, json.dumps({"gate": "GREEN", "frozen": {"sha256": sha}, "cases": [{"vc": i, "id": i, "result": "passed", "picture": "shot.png"} for i in ids]}))
+            return self.run_ops("precheck-part", "--part", str(k), "--json", p, "--dispatch", self.worker(f"ctx_{k}"), code=code)
+
+        part(1, ["VC-01", "VC-03", "VC-05"], 4, frozen)
+        joined = part(2, ["VC-02", "VC-04"], 0, frozen)[len("joined: "):]
+        self.run_ops("precheck-verdict", "--from", joined, code=0)
+        rows = json.loads(self.read(os.path.join(self.files, "precheck-cases.json")))
+        self.assertEqual({c: os.path.basename(os.path.dirname(r["picture"])) for c, r in rows.items()},
+                         {"VC-01": "run1", "VC-02": "run2", "VC-03": "run1", "VC-04": "run2", "VC-05": "run1"})
+        part(1, ["VC-01", "VC-03", "VC-05"], 0, "another")  # only the first part read another list
+        self.assertIn("another list", self.run_ops("precheck-verdict", "--from", joined, code=5))
 
     def split(self):
         return json.loads(self.run_ops("precheck-split", code=0))["parts"]

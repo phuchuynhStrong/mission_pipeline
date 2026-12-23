@@ -27,7 +27,7 @@ python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py pr-ready <slug> <id>
 # the worktree of a precheck worker, and one precheck on several devices
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py precheck-worktree <slug> <id> [--part <k>]   # -> {"path","fixes_path","warnings"}
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py precheck-worktree-remove <slug> <id>         # removed: / kept: <path>; exit 5 = one was kept
-python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py precheck-split <slug> <id>
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py precheck-split <slug> <id>                       # the frozen cases over the devices; exit 5 = cases.md changed after it was frozen (live-cases.md)
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py precheck-part <slug> <id> --part <k> --json <json> --dispatch <dispatchId>
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py precheck-part <slug> <id> --part <k> --missing '<why>'
 # defaults for all missions; change them only on the user's word
@@ -191,7 +191,8 @@ running: a notice. Then the result line, and arm `wave-watch` again while a chec
 2. `wave-fix [--user-text '<his words>']`. It is the `gate-block` of step 8c for all reports: do not run `gate-block` too. A second call after a
    restart prints the same request, so first look if its implementer runs.
 3. Points 2 and 3 of step 8c, with the printed `path` and `round`. In `note` and `events`: `back to build: wave (<gates>) #<round>`.
-4. On `succeeded`: release it, `stages.build.status=done`; with `flow.live_cases` the live loop runs again (its own file says how). Then W1.
+4. On `succeeded`: release it, `stages.build.status=done`; with `flow.live_cases` the live loop runs again before W1 (`stages.build.live=""` in point 3, then L4
+   of `live-cases.md`). Then W1.
    A check that passed and that the fix can not change is skipped there. `failed` → the rule of step 6.
 
 ## W8. All passed
@@ -212,7 +213,8 @@ W1: only the checks that the merge can change run, and W8 then runs in full. Its
 ## While a wave runs
 
 - **"Request fix", or `choices_pending`:** do not go to 8c while a wave has no end. `wave-store --gate user_review --verdict fix --line 'User requested
-  fix' --user-text '<his words>'` (`early_choices`: the line, his text, and `choices_pending=null`). It joins the one fix round. Exit 10 = the wave
+  fix' --user-text '<his words>'` (`early_choices`: the line, his text, and `choices_pending=null`; with
+  `flow.live_cases` also `stages.preflight.choices='<the line>'`: L5 of `live-cases.md` starts the case writer after W7 point 2, not before). It joins the one fix round. Exit 10 = the wave
   is over → step 8c as written.
 - **MERGED:** `wave-end --reason merged`, close its open card, then the merged path of step 8. A precheck or UI/UX review that runs may finish; its
   verdict is not stored: only release it.
@@ -224,6 +226,8 @@ W1: only the checks that the merge can change run, and W8 then runs in full. Its
   - parts → `precheck-split` prints them with `done`; start each part that is not done and has no live worker.
   - `card` with `attention` set → the card is there: wait. `fix`, `pass`, `old` → W7, W8, W1.
   - Arm `wave-watch` again, and the merge watcher as always.
+
+  No wave, or one with the `end` `fix` whose fix round is over: `stages.build.status=done`, the live loop is over (or off) and no worker runs → W1.
 
   A wave that has an `end`: `pass` with `stage=pr` → W8 from point 2. `fix`, and no implementer ran or runs for its round → W7 from point 2
   (`wave-fix` prints the same request again).
