@@ -22,6 +22,7 @@ import quality_gates
 
 CONFIG = "live-cases.json"
 CASES = "cases.md"
+FROZEN = "cases-frozen.md"  # the script's own copy of the last frozen list
 CASES_MAX, CASES_MAX_FAST = 24, 6
 
 
@@ -135,6 +136,24 @@ def needed(cfg, slug, m, section, files):
     if not names["screen"]:
         return False, "it has no screen"
     return True, "it changes only the configured app"
+
+
+# ---------- a second freeze ----------
+def freeze_errors(old, new, writer, named, choices, free_text):
+    """[(code, message)]: what the new list may not do to the frozen one. named = ids of the task of the case writer;
+    choices = ids of the choices that the owner changed; free_text = he also wrote words of his own."""
+    by_id, errors = {c["id"]: c for c in new}, []
+    for c in old:
+        now = by_id.get(c["id"])
+        if now is None:
+            if not (writer == "remove" and c["id"] in named):
+                errors.append(("CASES-REMOVED", f"{c['id']} is gone: a case is rewritten, only the owner removes one"))
+        elif gates.case_key(now) != gates.case_key(c):
+            source = now["source"]
+            by_choice = writer == "choices" and (source in {f"choice {x}" for x in choices} or (free_text and source == "owner"))
+            if not (by_choice or (writer in ("rewrite", "wrong") and c["id"] in named)):
+                errors.append(("CASES-CHANGED", f"{c['id']} changed, but the task did not name it"))
+    return errors
 
 
 # ---------- results: one row for each frozen case ----------

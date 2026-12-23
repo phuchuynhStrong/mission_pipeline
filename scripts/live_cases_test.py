@@ -298,6 +298,7 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(self.ops("base-needed"), (0, "run: VC-01, VC-02, VC-03"))
         code, said = self.ops("base-verdict", "--from", self.result("base-part.json", VC_01="fail", VC_02="pass", VC_03="blocked"))
         self.assertEqual((code, said.split(" (")[0]), (5, "rewrite: VC-02"))
+        self.stage("preflight", writer="rewrite", named="VC-02")
         self.freeze(one, case_text(2, expected="other"), three)
         self.stage("preflight", rewrite="done")
         self.assertEqual(self.ops("base-needed"), (0, "run: VC-02"))
@@ -400,6 +401,89 @@ class CommandTest(unittest.TestCase):
                         ("live-wrong", "--case", "VC-01", "--why", "x", "--dispatch", "d"), ("precheck-verdict", "--from", self.result(VC_01="pass"))):
                 self.assertEqual(self.ops(*cmd), (5, mission_ops.CHANGED_CASES), cmd)
 
+    def test_a_drop_after_the_freeze_keeps_the_list_and_its_failures(self):
+        self.freeze(case_text(1), case_text(2, title="Button"), case_text(3))
+        self.ops("live-start")
+        self.stage("build", live="active")
+        self.ops("live-round", "--from", self.result(VC_01="pass", VC_02="fail"))
+        self.write(os.path.join(self.files, "cases.md"), "broken by the writer")
+        code, said = self.ops("live-drop", "--why", "two bad files")
+        self.assertEqual((code, said), (5, "kept: 3 frozen cases, 1 failed, 1 with no result; two bad files"))
+        m = self.mission()["stages"]
+        self.assertEqual((m["build"]["live"], m["preflight"]["status"], m["preflight"]["writer"]), ("skipped", "done", "done"))
+        md = self.read("not-checked.md")
+        self.assertIn("(2)", md.splitlines()[0])
+        self.assertIn("- VC-02 Button — it failed in the live run: why VC_02", md)
+        page = self.ops("proof-table")
+        self.assertEqual(page[0], 0)
+        self.assertIn("Failed", self.read("proof-table.html"))
+        part = lambda **r: self.ops("precheck-verdict", "--from", self.result("precheck.json", **r))
+        code, said = part(VC_01="pass")
+        self.assertEqual(code, 5)
+        self.assertIn("VC-02 Button", said)
+        self.assertEqual(part(VC_01="pass", VC_02="blocked")[0], 5)
+        self.assertEqual(part(VC_01="pass", VC_02="pass"), (0, "go: 2 passed, 0 failed, 1 not checked"))
+        self.assertEqual(self.ops("live-drop", "--why", "x")[0], 5)  # again after a restart
+
+    def test_a_drop_before_the_freeze_is_silent(self):
+        self.write(os.path.join(self.files, "cases.md"), "broken")
+        self.assertEqual(self.ops("live-drop", "--why", "no screen"), (0, "dropped: no screen"))
+        m = self.mission()
+        self.assertEqual((m["stages"]["build"]["live"], m["stages"]["preflight"]["status"]), ("skipped", "skipped"))
+        self.assertIn("no live cases: no screen", m["events"][-1]["text"])
+        self.assertEqual(self.ops("precheck-verdict", "--from", self.result("p.json", VC_01="pass")), (0, "go: 1 passed, 0 failed, 0 not checked"))
+
+    def test_a_second_freeze_takes_only_what_the_task_named(self):
+        one, two, three = case_text(1), case_text(2), case_text(3)
+        self.freeze(one, two, three)
+        cases = os.path.join(self.files, "cases.md")
+
+        def second(writer, named, *new):
+            self.stage("preflight", writer=writer, named=named)
+            self.write(cases, file_text(*new))
+            gate, frozen = self.ops("gate", "cases")[0], self.ops("freeze-cases")[0]
+            errors = self.read("gate-cases.md") if gate else ""
+            self.assertEqual(self.ops("freeze-cases", "--restore")[0], 0)
+            return gate, frozen, [w for w in ("CASES-REMOVED", "CASES-CHANGED") if w in errors]
+        other = case_text(2, expected="easy")
+        self.stage("preflight", writer="wrong", named="VC-03")
+        self.assertEqual(second("wrong", "VC-03", one, case_text(3, expected="new")), (1, 3, ["CASES-REMOVED"]))
+        self.assertEqual(second("wrong", "VC-03", one, other, three), (1, 3, ["CASES-CHANGED"]))
+        self.assertEqual(second("wrong", "VC-02", one, three), (1, 3, ["CASES-REMOVED"]))  # wrong is rewritten, not removed
+        self.assertEqual(second("rewrite", "VC-01, VC-02", one, other, three)[:2], (0, 0))
+        self.assertEqual(second("rewrite", "VC-02", one, two, three)[:2], (0, 0))
+        self.assertEqual(second("remove", "VC-02", one, three)[:2], (0, 0))
+
+    def test_changed_choices_change_only_their_cases(self):
+        self.write(os.path.join(self.files, "early-choices.json"), json.dumps([{"id": "A2", "topic": "t", "marked": "a", "others": ["b"], "why": ""}]))
+        self.write(os.path.join(self.files, "owner-choices.md"), "A2: b\n")
+        self.freeze(case_text(1), case_text(2))
+        self.stage("preflight", writer="choices", named="")
+        new = lambda source: self.write(os.path.join(self.files, "cases.md"), file_text(case_text(1), case_text(2, expected="b").replace("source: ticket", source)))
+        for source, code in (("source: ticket", 1), ("source: choice A3", 1), ("source: owner", 1), ("source: choice A2", 0)):
+            new(source)
+            self.assertEqual(self.ops("gate", "cases")[0], code, source)
+        self.write(os.path.join(self.files, "owner-choices.md"), "Do as the web does\n")
+        new("source: owner")
+        self.assertEqual(self.ops("gate", "cases")[0], 0)
+
+    def test_the_first_task_may_write_a_new_list_until_a_loop_ran(self):
+        self.freeze(case_text(1), case_text(2))
+        self.stage("preflight", writer="first", named="")
+        self.freeze(case_text(1, expected="new spec"))
+        self.ops("live-start")
+        self.write(os.path.join(self.files, "cases.md"), file_text(case_text(2)))
+        self.assertEqual(self.ops("gate", "cases")[0], 1)
+
+    def test_check_says_if_the_file_is_the_frozen_one(self):
+        self.assertEqual(self.ops("freeze-cases", "--check")[0], 3)
+        self.freeze(case_text(1))
+        self.assertEqual(self.ops("freeze-cases", "--check"), (0, "same"))
+        self.write(os.path.join(self.files, "cases.md"), file_text(case_text(1, expected="easy")))
+        self.assertEqual(self.ops("freeze-cases", "--check"), (5, mission_ops.CHANGED_CASES))
+        self.assertEqual(self.ops("freeze-cases", "--restore")[0], 0)
+        self.assertEqual(self.ops("freeze-cases", "--check"), (0, "same"))
+
     def test_a_cases_file_that_is_not_text_is_refused(self):
         self.write(self.spec, file_text(case_text(1)))  # the spec has cases too: never read in place of a bad file
         with open(self.write(os.path.join(self.files, "cases.md"), ""), "wb") as f:
@@ -416,7 +500,7 @@ class CommandTest(unittest.TestCase):
     def test_the_precheck_walks_the_frozen_cases(self):
         self.freeze(case_text(1), case_text(2))
         part = lambda **r: self.ops("precheck-verdict", "--from", self.result("precheck.json", **r))
-        self.assertEqual(part(VC_01="pass"), (0, "go: 1 passed, 0 failed, 0 not checked"))  # no live loop on this mission
+        self.assertEqual(part(VC_01="pass"), (0, "go: 1 passed, 0 failed, 1 not checked"))  # frozen, also when no loop ran
         self.stage("build", live="done")
         self.stage("precheck", walk="all", started_head="abc")
         self.assertEqual(part(VC_01="pass"), (0, "go: 1 passed, 0 failed, 1 not checked"))
