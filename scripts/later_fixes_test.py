@@ -148,9 +148,11 @@ class RuleTest(Case):
 
     def test_title_words(self):
         import later_fixes
-        for title in ("fix: a", "#1 Fix(jobs): a", "hotfix a", "Bugfix a", "a bug in b", "regression in a", 'Revert "feat: a"', "fixes a", "Fixed crash on open", "Fixing the crash"):
+        for title in ("fix: a", "#1 Fix(jobs): a", "hotfix a", "Bugfix a", "a bug in b", "regression in a", 'Revert "feat: a"', "fixes a", "Fixed crash on open", "Fixing the crash", "feat(a-b)!: fixed a",
+                      "#AB-12 chore: Fixing a", "#12 fixed a", "[AB-12] fixed a", "AB-12: fixing a"):
             self.assertTrue(later_fixes.is_fix_title(title), title)
-        for title in ("feat: a", "prefix the name", "add a suffix", "debug a", "fixture for a", "refactor: a", "affix a", "unfixable a"):
+        for title in ("feat: a", "prefix the name", "add a suffix", "debug a", "fixture for a", "refactor: a", "affix a", "unfixable a", "feat: marks in fixed places", "#AB-12 feat(x): a fixed row",
+                      "chore: stop fixing a"):
             self.assertFalse(later_fixes.is_fix_title(title), title)
 
     def test_tests_docs_and_generated_files_do_not_count(self):
@@ -458,6 +460,24 @@ class IntegrationBranchTest(Case):
         self.run_ok()
         self.assertEqual(self.shas("m2"), [fix])
 
+    def test_a_default_branch_that_is_gone_is_left_out_with_one_notice(self):
+        self.push_all()
+        self.git("push", "-q", "origin", "main:trunk")
+        self.git("update-ref", "refs/remotes/origin/old", "main")
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/old")  # origin has no branch "old"
+        for days in ("14", "15"):  # each of the two runs reads the line
+            self.assertEqual(self.run_ok("--days", days)["complete"], 1)
+        with open(os.path.join(self.root, "notices.jsonl")) as f:
+            [notice] = [json.loads(x) for x in f]
+        self.assertIn("names the branch old", notice["line"])
+
+    def test_a_base_that_is_gone_and_is_the_default_branch_stays_open(self):
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/integ")
+        self.git("push", "-q", "origin", "main", "integ")
+        self.git("push", "-q", "origin", "--delete", "integ")
+        self.git("update-ref", "refs/remotes/origin/integ", "integ")
+        self.assertEqual(self.run_ok()["open"], 1)
+
     def test_a_commit_with_an_old_date_after_the_merge_takes_nothing_from_the_mission(self):
         self.merge("integ", day=2)
         self.commit("lib/z.dart", "z\n", "feat: written on another clock", day=-0.5)
@@ -531,6 +551,35 @@ class FetchTest(Case):
         self.assertEqual(self.git("rev-parse", "refs/later-fixes/main"), fix)
         self.assertEqual(self.git("tag"), "")
         self.assertFalse(os.path.exists(os.path.join(self.repo, ".git", "FETCH_HEAD")))
+
+    def test_the_own_ref_of_a_closed_base_does_not_block_a_new_base(self):
+        origin = os.path.join(self.t, "repo.git")  # push by path: no origin/<branch> appears that could hide the fault
+        self.push()
+        self.branch("rel")
+        self.line("m1", self.commit("lib/r.dart", "a line of the mission\n", "feat: m1 (#1)"), base="rel")
+        self.git("push", "-q", origin, "rel")
+        self.assertEqual(self.run_ok()["complete"], 1)
+        self.git("push", "-q", origin, "--delete", "rel")
+        self.git("checkout", "-q", "main")
+        self.git("branch", "-D", "rel")
+        self.branch("rel/1")
+        self.line("m2", self.commit("lib/s.dart", "a line of the mission\n", "feat: m2 (#2)", day=1), day=1, base="rel/1")
+        self.git("push", "-q", origin, "rel/1")
+        self.assertEqual(self.run_ok()["complete"], 2)
+        self.assertEqual(self.git("for-each-ref", "--format=%(refname)", "refs/later-fixes"), "refs/later-fixes/rel/1")
+
+    def test_the_own_ref_of_a_gone_base_stays_while_a_line_is_open(self):
+        origin = os.path.join(self.t, "repo.git")
+        self.push()
+        self.branch("rel")
+        self.line("m1", self.commit("lib/r.dart", "a line of the mission\n", "feat: m1 (#1)"), base="rel")
+        fix = self.commit("lib/r.dart", "repaired\n", "fix: x", day=2)
+        self.git("push", "-q", origin, "rel")
+        self.run_ok("--days", "100")
+        self.git("push", "-q", origin, "--delete", "rel")
+        for _ in range(2):
+            self.assertEqual((self.run_ok("--days", "100")["open"], self.shas()), (1, [fix]))
+        self.assertEqual(self.git("rev-parse", "refs/later-fixes/rel"), fix)
 
     def test_a_newer_tracking_ref_is_used_without_a_fetch(self):
         self.mission()
