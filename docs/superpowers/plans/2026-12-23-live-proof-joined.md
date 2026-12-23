@@ -152,7 +152,11 @@ Taken away: a pass of the review, Greptile or the precheck; a check that only st
 | 38 | The risk gate refused the fast lane, and a mission whose UI check was only started | 227bca2 |
 | 39 | It took a "skipped" UI check of an older round, a "skipped" page of a mission that had left the fast lane, and a pull request that was still a draft | 227bca2 |
 | 40 | `stack-pr --ready` asked for an owner page that had failed, so the draft never ended | 227bca2 |
-| 41 | Nothing cleared `pr_closed` when a pull request was open again (texts) | the commit after 227bca2 |
+| 41 | Nothing cleared `pr_closed` when a pull request was open again (texts) | 0086156 |
+| 42 | A pull request that was closed and is open again left the card of each mission that waits for it, and a later real close gave no card. One command now: `state.py pr-reopened` | 009f8a0 |
+| 43 | A stop between "back to build" and the start of its builder took the end of the last builder for the end of this round (text) | dd0459b |
+| 44 | An owner page that failed on older code excused the page of newer code | 14a8306 |
+| 45 | A base result of the older stack counted for a case with a new text and an old row | 14a8306 |
 
 Points that held already and got only a test: the base run of a stacked child starts on the stack; a late verdict of an old wave writes nothing; no worktree has the name of the branch.
 
