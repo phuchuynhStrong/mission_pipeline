@@ -148,9 +148,9 @@ class RuleTest(Case):
 
     def test_title_words(self):
         import later_fixes
-        for title in ("fix: a", "#1 Fix(jobs): a", "hotfix a", "Bugfix a", "a bug in b", "regression in a", 'Revert "feat: a"', "fixes a"):
+        for title in ("fix: a", "#1 Fix(jobs): a", "hotfix a", "Bugfix a", "a bug in b", "regression in a", 'Revert "feat: a"', "fixes a", "Fixed crash on open", "Fixing the crash"):
             self.assertTrue(later_fixes.is_fix_title(title), title)
-        for title in ("feat: a", "prefix the name", "add a suffix", "debug a", "fixture for a", "refactor: a", "feat: marks in fixed places"):
+        for title in ("feat: a", "prefix the name", "add a suffix", "debug a", "fixture for a", "refactor: a", "affix a", "unfixable a"):
             self.assertFalse(later_fixes.is_fix_title(title), title)
 
     def test_tests_docs_and_generated_files_do_not_count(self):
@@ -172,12 +172,11 @@ class RuleTest(Case):
         self.run_ok()
         self.assertEqual(self.shas(), [])
 
-    def test_blame_follows_a_moved_line_and_a_renamed_file(self):
+    def test_blame_follows_a_renamed_file(self):
         body = [f"a long line number {i} of the old file" for i in range(12)]
         alpha = "new alpha line of the mission that is long enough"
         self.commit("lib/a.dart", "\n".join(body) + "\n", "feat: base", day=-1)
-        self.mission("\n".join([alpha, *body]) + "\n")
-        self.commit("lib/a.dart", "\n".join([*body, alpha]) + "\n", "refactor: order", day=1)
+        self.mission("\n".join([*body, alpha]) + "\n")
         self.git("mv", "lib/a.dart", "lib/sub b.dart")
         self.git("commit", "-q", "-m", "refactor: name", day=2)
         fix = self.commit("lib/sub b.dart", "\n".join([*body, "alpha repaired"]) + "\n", "fix: alpha", day=3)
@@ -233,6 +232,64 @@ class RuleTest(Case):
         self.push()
         self.run_ok()
         self.assertEqual([(f["sha"], f["mission"]) for f in self.entry("m1")["fixes"]], [(fix, "m2")])
+
+
+class LineRuleTest(Case):
+    """The points of the review: whose line it is, and which changes say something."""
+
+    def lines_after(self, before, after, path="lib/a.dart", extra=None):
+        """Later fixes of a mission that wrote `before` when a fix makes it `after` (and writes the files of `extra`)."""
+        self.mission(before, path=path)
+        for p, text in (extra or {}).items():
+            full = os.path.join(self.repo, p)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "w") as f:
+                f.write(text)
+        self.commit(path, after, "fix: x", day=2)
+        self.push()
+        self.run_ok()
+        return [f["lines"] for f in self.entry()["fixes"]]
+
+    def test_a_copy_of_a_line_belongs_to_the_one_who_copied_it(self):
+        line = "a long line of the mission that somebody copies later"
+        self.mission(f"old one\n{line}\nold two\nold three\n")
+        self.commit("lib/a.dart", f"old one\n{line}\nold two\nold three\n{line}\n", "feat: copy", day=1)
+        self.commit("lib/a.dart", f"old one\n{line}\nold two\nold three\nrepaired copy\n", "fix: copy", day=2)
+        self.push()
+        self.run_ok()
+        self.assertEqual(self.shas(), [])
+
+    def test_a_line_that_moves_into_a_test_is_deleted(self):
+        self.assertEqual(self.lines_after("keep\nexpect the alpha text\n", "keep\n", extra={"test/a_test.dart": "expect the alpha text\n"}), [1])
+
+    def test_a_line_that_moves_into_another_product_file_only_moved(self):
+        self.assertEqual(self.lines_after("keep\nthe alpha text\n", "keep\n", extra={"lib/b.dart": "the alpha text\n"}), [])
+
+    def test_comment_lines_do_not_count(self):
+        self.assertEqual(self.lines_after("/// a doc line that is too long\n// note\n/* block\n * body\n */\ncode();\n", "/// a doc line\n// other\ncode();\n"), [])
+
+    def test_a_change_of_code_and_comment_counts_the_code(self):
+        self.assertEqual(self.lines_after("// note\ncode();\n", "// other\nother();\n"), [1])
+
+    def test_comment_marks_follow_the_language(self):
+        import later_fixes
+        for path, text in (("a.py", "# note"), ("a.ts", "// note"), ("a.less", "// note"), ("a.css", "/* note"), ("a.html", "<!-- note -->")):
+            self.assertTrue(later_fixes.is_comment(path, text), path)
+        for path, text in (("a.ts", "#private = 1"), ("a.py", "// 2"), ("a.css", "* { margin: 0 }"), ("a.ts", "*count += 1"), ("a.html", "<b>#1</b>")):
+            self.assertFalse(later_fixes.is_comment(path, text), path)
+
+    def test_less_and_html_are_product_files(self):
+        import later_fixes
+        for p in ("src/a.less", "src/app/a.component.html", "a.css", "a.scss", "lib/a.dart"):
+            self.assertTrue(later_fixes.is_product(p), p)
+        for p in ("docs/plan.html", "test/a.html", "e2e/tests/a.less", "README.md"):
+            self.assertFalse(later_fixes.is_product(p), p)
+        self.assertEqual(self.lines_after("<p>alpha</p>\n", "<p>beta</p>\n", path="web/a.html"), [1])
+
+    def test_a_textconv_driver_that_fails_does_not_matter(self):
+        self.commit(".gitattributes", "*.dart diff=broken\n", "chore: attributes", day=-1)
+        self.git("config", "diff.broken.textconv", "false")
+        self.assertEqual(self.lines_after("old one\nalpha\n", "old one\nbeta\n"), [1])
 
 
 class WindowTest(Case):

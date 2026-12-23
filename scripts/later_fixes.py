@@ -14,8 +14,10 @@ import state
 OUT = os.path.join(state.ROOT, "later-fixes.json")
 DAY = 86400
 SHA = re.compile(r"[0-9a-f]{7,64}")
-FIX_TITLE = re.compile(r"\b(?:(?:hot|bug)?fix(?:es)?|bugs?|regressions?|reverts?)\b", re.I)
-STYLE = (".css", ".scss")
+FIX_TITLE = re.compile(r"\b(?:(?:hot|bug)?fix(?:es|ed|ing)?|bugs?|regressions?|reverts?)\b", re.I)
+STYLE = (".css", ".scss", ".less", ".html")  # what a person sees, beside the code files of quality_gates
+DOCS = re.compile(r"(?:^|/)docs?/", re.I)
+HASH = (".py", ".rb")  # their comments start with #
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@")
 BLAMED = re.compile(r"([0-9a-f]{40,64}) \d+ \d+")
 FETCH_TIMEOUT_S = 300
@@ -35,25 +37,40 @@ def is_fix_title(title):
 
 
 def is_product(path):
-    return quality_gates._is_prod_code(path) or (path.lower().endswith(STYLE) and not quality_gates.TEST_PATH_RE.search(path))
+    return quality_gates._is_prod_code(path) or (
+        path.lower().endswith(STYLE) and not quality_gates.TEST_PATH_RE.search(path) and not DOCS.search(path))
+
+
+def is_comment(path, text):
+    """A line that is only a comment, by its first characters. A text block without a mark on each line is read as code."""
+    low, text = path.lower(), text.strip()
+    if low.endswith(HASH):
+        return text.startswith("#")
+    if low.endswith(".html"):
+        return text.startswith("<!--")
+    if low.endswith((".css", ".scss", ".less")):
+        return text.startswith(("/*", "*/")) or (text.startswith("//") and not low.endswith(".css"))
+    return text.startswith(("//", "/*", "*/", "* ")) or text == "*"
 
 
 def removed_lines(diff):
     """{old path: [old line numbers]} of the product lines that a -U0 diff changes or deletes. A line that the same diff adds
-    again only moved (or got another indent), and a line with no letter or digit says nothing: both are left out."""
+    again in a product file only moved (or got another indent). A comment, or a line with no letter or digit, says nothing."""
     removed, added = [], collections.Counter()
-    path, old_left, new_left, number = None, 0, 0, 0
+    path, new_path, old_left, new_left, number = None, None, 0, 0, 0
     for raw in diff.split("\n"):
         if old_left and raw.startswith("-"):
-            if path and is_product(path):
+            if path and is_product(path) and not is_comment(path, raw[1:]):
                 removed.append((path, number, " ".join(raw[1:].split())))
             old_left, number = old_left - 1, number + 1
         elif new_left and raw.startswith("+"):
-            added[" ".join(raw[1:].split())] += 1
+            if new_path and is_product(new_path):
+                added[" ".join(raw[1:].split())] += 1
             new_left -= 1
-        elif raw.startswith("--- "):
+        elif raw.startswith(("--- ", "+++ ")):
             name = raw[4:].rstrip("\t")  # git ends a name that has a space with a tab
-            path = name[2:] if name.startswith("a/") else None  # /dev/null: a new file
+            name = name[2:] if name.startswith(("a/", "b/")) else None  # /dev/null: a new or a deleted file
+            path, new_path = (name, None) if raw[0] == "-" else (path, name)
         elif m := HUNK.match(raw):
             number, old_left, new_left = int(m[1]), int(m[2] or 1), int(m[3] or 1)
     out = {}
@@ -168,7 +185,7 @@ class Base:
                    "--src-prefix=a/", "--dst-prefix=b/", fix, "--")
         for path, numbers in removed_lines(diff).items():
             ranges = [arg for first, last in runs_of(numbers) for arg in ("-L", f"{first},{last}")]
-            text = git(self.repo, "blame", "-w", "-M", "--porcelain", *ranges, f"{self.boundary}..{parents[0]}", "--", path)
+            text = git(self.repo, "blame", "-w", "--no-textconv", "--porcelain", *ranges, f"{self.boundary}..{parents[0]}", "--", path)
             counts.update(m[1] for row in text.split("\n") if (m := BLAMED.match(row)))
         return counts
 
