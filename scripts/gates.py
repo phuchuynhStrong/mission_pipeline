@@ -38,7 +38,7 @@ SPEC_SECTIONS = ("Goal", "Design")
 
 CITE = re.compile(r"\[([A-Za-z][A-Za-z0-9_.-]*):([^\]\s:]+):(\d+)(?:-(\d+))?\]")
 LOOSE_CITE = re.compile(r"\[([A-Za-z][A-Za-z0-9_.-]*):[^\]\n]*\]")  # starts like a citation; must then be a full one
-CASE_HEAD = re.compile(r"^### (VC-\d+)(?:\s+(.*))?$")
+CASE_HEAD = re.compile(r"^### (VC-[0-9]+)(?:\s+(.*))?$")
 HEADING = re.compile(r"^\s*#{1,6}(?:\s|VC-)", re.I)
 LIKE_CASE_HEAD = re.compile(r"^\s*#{1,6}\s*VC-", re.I)  # must then be a real one: a case is never lost without a word
 FINDING = re.compile(r"^- (RQ-\d+) \| ([^|]+?) \| (.+?) \| (.+)$")
@@ -114,7 +114,7 @@ def case_key(case):
 def parse_block(block):
     """(cases, no-case reasons, bad heading lines)."""
     cases, reasons, bad_heads, cur = [], set(), [], None
-    for line in block.splitlines():
+    for line in block.split("\n"):  # not splitlines: the precheck tool ends a line only here
         if HEADING.match(line):
             if not line.startswith("### ") and not LIKE_CASE_HEAD.match(line):
                 cur = None  # another heading ends the case
@@ -242,7 +242,9 @@ def gate_cases(path, logins, limit):
     text = read_text(path)
     if text is None:
         return [("CASES-FILE-MISSING", f"{path}: cannot be read")]
-    marks = marks_error(text)
+    text = text.lstrip(chr(0xFEFF))
+    count = [text.count(f"<!-- cases:{word} -->") for word in ("start", "end")]  # the tool counts one in a sentence too
+    marks = marks_error(text) or ("a mark stands in a sentence, or there are two blocks: write each mark one time" if count not in ([0, 0], [1, 1]) else "")
     errs = [("CASES-CASES-MARKS", marks)] if marks else []
     block, cases, reasons, bad_heads = parse_cases(text)
     if not cases and not bad_heads:
@@ -262,8 +264,9 @@ def gate_cases(path, logins, limit):
             errs.append(("CASES-BASE", f"{c['id']}: base '{c['base']}' is not fails or passes"))
     if len(cases) > limit:
         errs.append(("CASES-TOO-MANY", f"{len(cases)} cases, at most {limit}: move the lowest risk to '## Not covered'"))
-    if len(re.findall(r"^<!-- cases:start -->\s*$", text, re.M)) > 1:  # its cases would be lost
-        errs.append(("CASES-CASES-MARKS", "two blocks of cases: put all cases in the first one"))
+    for line in block.split("\n"):
+        if HEADING.match(line) and not re.match(r"^##? |^### VC-", line) and line not in bad_heads:
+            errs.append(("CASES-CASE-HEADING", f"only '### VC-<nn> <title>' and '## Not covered' are headings here: {line}"))
     if not NOT_COVERED.search(block):
         errs.append(("CASES-NO-NOT-COVERED", "before the end mark: no section '## Not covered' (write 'none' when all is covered)"))
     return errs

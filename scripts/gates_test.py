@@ -286,6 +286,23 @@ class CasesGateTest(GateCase):
         self.assertEqual(self.cases(CASES.replace("<!-- cases:end -->\n", "")), ["CASES-CASES-MARKS", "CASES-NO-CASES"])
         self.assertEqual(codes(gates.gate_cases("", LOGINS, 24)), ["CASES-FILE-MISSING"])
 
+    def test_the_reason_lines_come_after_the_cases_as_the_role_text_says(self):
+        # the first precheck tool knows the same three reason lines and no other
+        self.assertIn("expected: There is no button.\n\n- no error case:", CASES)
+        self.assertEqual(self.cases(CASES.replace("- no empty case", "- no other case")), ["CASES-CASE-STEP", "CASES-NO-EMPTY-CASE"])
+
+    def test_the_gate_refuses_what_the_precheck_tool_refuses(self):
+        for text, code in (
+            (CASES.replace("# Cases\n", "# Cases\nthe mark <!-- cases:start --> opens\n"), "CASES-CASES-MARKS"),
+            (CASES.replace("- no error case", "#### Group\n- a note\n- no error case"), "CASES-CASE-HEADING"),
+            (CASES.replace("VC-02", "VC-0" + chr(0x662)), "CASES-CASE-HEADING"),
+        ):
+            self.assertIn(code, self.cases(text), text)
+        bom = chr(0xFEFF)
+        self.assertEqual(self.cases(bom + CASES.replace("# Cases\n\n", "")), [])
+        # only a line feed ends a line, as in the tool
+        self.assertEqual(self.cases(CASES.replace("Open the tab", "Open" + chr(0x2028) + "- the tab")), [])
+
     def test_a_second_block_in_cases_md_is_an_error(self):
         self.assertEqual(self.cases(CASES + "<!-- cases:start -->\n<!-- cases:end -->\n"), ["CASES-CASES-MARKS"])
 
