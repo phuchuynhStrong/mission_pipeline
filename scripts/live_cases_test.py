@@ -14,7 +14,7 @@ import live_cases as lc  # noqa: E402
 import mission_ops  # noqa: E402
 
 CFG = {"repo": "app", "app": "apps/one", "shared": ["packages"], "roles": ["technician", "limited"], "driver": ""}
-NAMES = "changes: apps/one, packages/ui\nscreens: yes\n\n- New screen: Rows"
+NAMES = "app: apps/one, packages/ui\nserver: no\n\nscreen: Rows\nroute: /r/<id>\nlabel: Add row"
 
 
 def case_text(n, title="Row", base="fails", expected="it shows"):
@@ -39,19 +39,34 @@ class NeededTest(unittest.TestCase):
     def test_who_gets_live_cases(self):
         ask = lambda section=NAMES, files=(), cfg=CFG, slug="app", m={}: lc.needed(cfg, slug, m, section, files)
         self.assertEqual(ask(), (True, "it changes only the configured app"))
-        self.assertTrue(ask(files=["apps/one/lib/a.dart", "packages/ui/b.dart", "docs/x.md", "apps/two/test/a_test.dart"])[0])
+        self.assertTrue(ask(files=["apps/one/lib/a.dart", "packages/ui/b.dart", "docs/superpowers/specs/x.md", "apps/two/test/a_test.dart"])[0])
         for kw, why in (
             ({"cfg": None}, "no app is configured"), ({"slug": "web"}, "not in the repo"), ({"m": {"mode": "plan"}}, "plan mode"),
-            ({"section": ""}, "no section"), ({"section": "changes: apps/one"}, "screens"),
-            ({"section": NAMES.replace("packages/ui", "server")}, "server code"),
+            ({"section": ""}, "no section"), ({"section": "app: apps/one"}, "server:"),
+            ({"section": NAMES.replace("server: no", "server: yes")}, "server code"),
             ({"section": NAMES.replace("packages/ui", "apps/one-old")}, "apps/one-old, outside"),
             ({"section": NAMES.replace("apps/one, ", "")}, "does not change"),
-            ({"section": NAMES.replace("yes", "no")}, "no screen"),
+            ({"section": NAMES.replace("screen: Rows\n", "")}, "no screen"),
+            ({"files": ["apps/one/a.dart", "api/appsettings.json"]}, "api/appsettings.json"),
+            ({"files": ["apps/one/a.dart", "api/Api.csproj"]}, "api/Api.csproj"), ({"files": ["apps/one/a.dart", "api/View.cshtml"]}, "api/View.cshtml"),
             ({"files": ["apps/one/a.dart", "api/Jobs.cs"]}, "api/Jobs.cs, outside"), ({"files": ["packages/ui/b.dart"]}, "does not change"),
         ):
             ok, said = ask(**kw)
             self.assertFalse(ok, kw)
             self.assertIn(why, said)
+
+
+class NamesTest(unittest.TestCase):
+    def test_the_section_ends_at_any_heading(self):
+        for head in ("### Behaviour", "# Appendix", "## Design", "#### x"):
+            text = f"# Spec\n\n## 7. Names\n{NAMES}\n\n{head}\nThe Add button is hidden.\n"
+            self.assertEqual(lc.names_section(text), NAMES, head)
+
+    def test_only_lines_of_a_fixed_form(self):
+        self.assertEqual(lc.names_errors(NAMES), [])
+        for bad in ("The Add button is hidden for a read-only job.", "- note: x", "rule: x", "route: docs/x.md", "route: /a b", "label: " + "x" * 81,
+                    "label:", "server: maybe", "app: ../x"):
+            self.assertEqual(len(lc.names_errors(NAMES + "\n" + bad)), 1, bad)
 
 
 class ResultTest(unittest.TestCase):
@@ -238,7 +253,7 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(self.ops("live-needed"), (0, "yes: it changes only the configured app"))
         code, p = self.ops("live-names")
         self.assertEqual(code, 0)
-        self.assertIn("New screen: Rows", self.read("names.md"))
+        self.assertIn("screen: Rows", self.read("names.md"))
         self.assertNotIn("secret", self.read("names.md"))
         self.commit("api/Jobs.cs", "x\n")
         self.assertEqual(self.ops("live-needed")[0], 4)

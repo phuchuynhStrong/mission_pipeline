@@ -420,11 +420,13 @@ the switch off nothing is added.
 
 ```
 Names: also write a section "## Names" in {spec_path}, one for the whole spec. A writer of test cases gets only this section. Its
-first two lines are read by a script:
-changes: <each folder of the repo that the change touches, with a comma between; the word "server" for server code>
-screens: yes | no   (does the user see something of the change on a screen of the app?)
-Then one line for each new or renamed screen, route (its path, with <id> for an id) and label (the exact words on the screen).
-Names only: no behaviour, no rule, no expected result. Nothing new → "none" after the two lines. Before worker_done run
+lines have one of these forms, and nothing else is allowed; a script reads them:
+app: <each folder of the repo that the change touches, with a comma between>
+server: yes | no   (does the change touch server code?)
+screen: <the name of a screen where the user sees the change; one line for each; none → no such line>
+route: </path of a new or changed route, <id> for an id>
+label: <the exact words of a new or changed label>
+Names only, at most 80 characters: no behaviour, no rule, no expected result. The next heading ends the section. Before worker_done run
 `python3 -I {plugin_root}/scripts/mission_ops.py live-names {slug} {id} --check --spec {spec_path}` until it prints `pass`.
 ```
 

@@ -57,20 +57,52 @@ def write_problem(cfg):
 
 
 # ---------- may this mission have live cases ----------
-CHANGES = re.compile(r"^(?:- )?changes:\s*(.+)$", re.M)
-SCREENS = re.compile(r"^(?:- )?screens:\s*(yes|no)\s*$", re.M)
-SERVER_EXTS = (".cs", ".sql", ".proto", ".php", ".scala")  # besides the ones that quality_gates counts as code
+NAMES_HEAD = re.compile(rf"^##\s+{quality_gates.HEADING_NUMBER}Names\b", re.I)
+NAME_LINE = re.compile(r"^(app|server|screen|route|label):\s*(\S.*)$")  # the case writer reads this section: names, no behaviour
+NAME_MAX = 80
 
 
 def names_section(spec_text):
-    return quality_gates.extract_section(spec_text or "", "Names")
+    """The text under "## Names", up to the next heading of any level."""
+    out, on = [], False
+    for line in (spec_text or "").splitlines():
+        if on and re.match(r"^\s{0,3}#{1,6}(\s|$)", line):
+            break
+        if on:
+            out.append(line)
+        elif NAMES_HEAD.match(line):
+            on = True
+    return "\n".join(out).strip()
+
+
+def names_of(section):
+    """{"app": [folders], "server": ["yes"|"no"], "screen": [...], "route": [...], "label": [...]}"""
+    out = {"app": [], "server": [], "screen": [], "route": [], "label": []}
+    for line in section.splitlines():
+        hit = NAME_LINE.match(line.strip())
+        if hit:
+            value = hit.group(2).strip()
+            out[hit.group(1)] += [x.strip().strip("`/") for x in value.split(",") if x.strip().strip("`/")] if hit.group(1) == "app" else [value]
+    return out
 
 
 def names_errors(section):
     if not section:
         return ["no section '## Names'"]
-    return ([] if CHANGES.search(section) else ["no line 'changes: <folder>[, <folder>]' (or 'server')"]) + \
-        ([] if SCREENS.search(section) else ["no line 'screens: yes' or 'screens: no'"])
+    errors = []
+    for line in filter(None, (x.strip() for x in section.splitlines())):
+        hit = NAME_LINE.match(line)
+        key, value = hit.groups() if hit else ("", "")
+        if not hit:
+            errors.append(f"not a line 'app:', 'server:', 'screen:', 'route:' or 'label:': {line[:NAME_MAX]}")
+        elif len(value) > NAME_MAX and key != "app":
+            errors.append(f"longer than {NAME_MAX} characters, write only the name: {line[:NAME_MAX]}")
+        elif (key == "server" and value not in ("yes", "no")) or (key == "route" and not re.fullmatch(r"/\S*", value)) or \
+                (key == "app" and ".." in value):
+            errors.append(f"wrong value: {line}")
+    names = names_of(section)
+    return errors + ([] if names["app"] else ["no line 'app: <folder>[, <folder>]'"]) + \
+        ([] if names["server"] else ["no line 'server: yes' or 'server: no'"])
 
 
 def under(path, folder):
@@ -89,17 +121,18 @@ def needed(cfg, slug, m, section, files):
     errors = names_errors(section)
     if errors:
         return False, f"the spec cannot be read by the script: {'; '.join(errors)}"
-    folders = [x.strip().strip("`").strip("/") for x in CHANGES.search(section).group(1).split(",") if x.strip().strip("`").strip("/")]
-    if any(f.lower() == "server" for f in folders):
+    names = names_of(section)
+    folders = names["app"]
+    if "yes" in names["server"]:
         return False, "it changes server code"
-    code = [f for f in files if quality_gates._is_prod_code(f) or f.lower().endswith(SERVER_EXTS)]
+    code = [f for f in files if flow_rules.file_kind(f) not in ("docs", "tests")]  # also config and project files
     for what in (folders, code):
         other = [f for f in what if not any(under(f, ok) for ok in [cfg["app"], *cfg["shared"]])]
         if other:
             return False, f"it changes {other[0]}, outside of the configured app"
     if not any(under(f, cfg["app"]) for f in folders) or (code and not any(under(f, cfg["app"]) for f in code)):
         return False, "it does not change the configured app"
-    if SCREENS.search(section).group(1) == "no":
+    if not names["screen"]:
         return False, "it has no screen"
     return True, "it changes only the configured app"
 
