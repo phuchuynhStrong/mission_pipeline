@@ -53,7 +53,7 @@ The gates are `review`, `ui_code`, `greptile`, `precheck` and `ui_review`. The s
 | `not stored: ...` | 10 | the verdict is for an older commit or a wave that is over: release that worker, nothing more |
 | `ended: <why>` | 8 | this wave was handled already. Do nothing |
 
-Exit 3 = refused, with the reason: nothing was written. A notice, then `wave-result`.
+Exit 3 = refused, with the reason: nothing was written. `a fix round runs` → wait for its builder (Restart, point 1). Else a notice, then `wave-result`.
 
 ## W1. Start
 
@@ -148,7 +148,7 @@ Release the worker (a `NEEDS_USER` of the reviewer or the Greptile reviewer keep
   --json <json>`. No JSON, no gate word, or `failed` → `--verdict failed`. Then `state.py set ... stages.precheck.gate=<gate word>`:
   the word of the worker (`GREEN`, `RED`, `BLOCKED`; `skipped`; `failed` when there is none), for parts the `gate` of the joined file. Never `go`, `retry` or `stop`.
 - **A worker that stopped without a verdict** (an `escalation` with `stopReason`, or `failed` with no verdict word): end its lane with
-  `--outcome failed`, then `--verdict failed` with its `--dispatch`. The wave replaces the `escalation` card for these workers.
+  `--outcome failed`, `settled+=<dispatchId>`, then `--verdict failed` with its `--dispatch`. The wave replaces the `escalation` card for these workers.
 
 Then do what the result line says. On `again`:
 
@@ -218,12 +218,17 @@ is still valid is skipped, then the risk gate.
 - **"Request fix", or `choices_pending`:** do not go to 8c while a wave has no end. `wave-store --gate user_review --verdict fix --line 'User requested
   fix' --user-text '<his words>'` (`early_choices`: the line, his text, and `choices_pending=null`; with
   `flow.live_cases` also `stages.preflight.choices='<the line>'`: L5 of `live-cases.md` starts the case writer after W7 point 2, not before). It joins the one fix round. Exit 10 = the wave
-  is over → step 8c as written.
+  is over → step 8c as written; with `a fix round runs` → step 8c after the `worker_done` of that builder, before the loop and W1. Until then the ask stays `handled open`.
 - **MERGED:** `wave-end --reason merged`, close its open card, then the merged path of step 8. A precheck or UI/UX review that runs may finish; its
   verdict is not stored: only release it.
 - **CLOSED:** `wave-end --reason closed`, then as step 8. He says go on, and the PR is open again → W1.
 - **Abort:** `wave-end --reason aborted`, then step 10.
-- **Restart (Binding):** first the messages of `handled open`: a verdict can wait there. Then, for each mission whose `wave` has an empty `end`, `wave-result`:
+- **Restart (Binding):** first the messages of `handled open`: a verdict can wait there. **The order is the same in `wave.md`, `live-cases.md` and `stack.md`: first the build, then the live loop, then the wave.**
+  1. `stages.build.status` is not `done` → a build or a fix round runs: look only at its builder (`worker-show`). It still runs → wait. It ended with a `worker_done` → that step.
+     It ended with nothing → `lane … end --outcome failed`, `settled+=`, and the same request again, never a new one: `<files>/fix-request-<n>.md`, `n` from the newest event
+     `back to build: … #<n>`, as point 3 of step 8c, with no `gate-block` and no `wave-fix`. No such event → the rule of step 6 for a failed implementer.
+  2. With `flow.live_cases` and `stages.build.live` not `done` or `skipped` → the table "Restart" of `live-cases.md`.
+  3. Only then the wave. For each mission whose `wave` has an empty `end`, `wave-result` (exit 3 `a fix round runs` → point 1):
   - `(no worker: start it)` → first look in `worker-list` (Recovery) for a worker with this task title; none → W2.
   - `greptile` is open and has no open lane → arm `wave-greptile` again. In a mission with a wave never `greptile-wait` (Binding point 7).
   - parts → `precheck-split` prints them with `done`; start each part that is not done and has no live worker.
@@ -232,5 +237,5 @@ is still valid is skipped, then the risk gate.
 
   No wave, or one with the `end` `fix` whose fix round is over: `stages.build.status=done`, the live loop is over (or off) and no worker runs → W1.
 
-  A wave that has an `end`: `pass` with `stage=pr` → W8 from point 2. `fix`, and no implementer ran or runs for its round → W7 from point 2
+  A wave that has an `end`: `pass` with `stage=pr` → W8 from point 2. `fix`, and no event `back to build: … #<wave.fix.round>` → W7 from point 2
   (`wave-fix` prints the same request again).

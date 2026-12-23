@@ -94,7 +94,7 @@ restart changes nothing. `live-watch` ends earlier when less than 45 of them are
   The gate also refuses a second list that lost a case, or that changed one which the task did not name.
 - exit 1 for the second time, or exit 3 → drop with the line. A `failed` outcome counts as exit 1, with the same task as before.
 
-`STAYS: <id>` (task `wrong` only) → `stages.preflight.writer=done stages.preflight.named=""`, then L4 with `{decisions}` = `<id> stays as it is; the reason is in <files>/case-wrong.md`.
+`STAYS: <id>` (task `wrong` only) → `stages.preflight.writer=done stages.preflight.named="" stages.preflight.status=done`, then L4 with `{decisions}` = `<id> stays as it is; the reason is in <files>/case-wrong.md`.
 
 `stages.preflight.choices` is set and the writer is `done` → L5 now, in place of L3.
 
@@ -164,7 +164,7 @@ changed" first), `live-names`, then **case_writer** with `{task}`=`choices`, `{o
 ## L6. A case that the builder calls wrong
 
 `live-wrong --case <id> --why '<why>' --dispatch <dispatchId of that builder>`. `stages.build.live` stays `active`, so the loop keeps its count.
-- Exit 0 → **case_writer** with `{task}`=`wrong <id>`, `{task_file}`=`<files>/case-wrong.md`, `writer=wrong named=<id> writer_try=1`. `CASES:` → L2, L3 (this case only), L4.
+- Exit 0 → **case_writer** with `{task}`=`wrong <id>`, `{task_file}`=`<files>/case-wrong.md`, `writer=wrong named=<id> writer_try=1 stages.preflight.status=active` (so a restart after the freeze finds L3). `CASES:` → L2, L3 (this case only), L4.
   `STAYS:` → L2.
 - Exit 5 with `owner:` → one card with both readings: `attention.reason="case <id>: builder and case writer disagree"`, `state.py escalate <slug> <id>
   --station escalation --question 'Case <id>: the builder says it is wrong: <why>. Who is right?' --option 'The case is right' --option 'The case is wrong'
@@ -196,8 +196,14 @@ restore, then L4 point 2 one time; `stages.build.live` stays `active`, so the lo
 
 ## Restart
 
-At Binding, for each open mission with `flow.live_cases` whose `stages.build.live` is not `done` or `skipped`, or whose `stages.preflight.status` is `active`: `worker-show` on its last dispatch without `settled`.
-Still running → arm `live-watch` for a writer or a prover, and wait. Ended with a `worker_done` → take the step of that role. Ended with none → lane end `failed`, then the first row below that fits.
+**The order is the same in `wave.md`, `live-cases.md` and `stack.md`: first the build, then the live loop, then the wave.**
+
+`stages.build.status` is not `done` → a build or a fix round runs: look only at its builder (`worker-show`). It still runs → wait. It ended with a `worker_done` → that step.
+It ended with nothing → `lane … end --outcome failed`, `settled+=`, and the same request again, never a new one: `<files>/fix-request-<n>.md`, `n` from the newest event
+`back to build: … #<n>`, as point 3 of step 8c, with no `gate-block` and no `wave-fix`. No such event → the rule of step 6 for a failed implementer.
+
+The build is done, or its first tasks still run and only the writer or the prover is in question: at Binding, for each open mission with `flow.live_cases` whose `stages.build.live` is not `done` or `skipped`, or whose `stages.preflight.status` is `active`: `worker-show` on its last dispatch without `settled`.
+Still running → arm `live-watch` for a writer or a prover, and wait. Ended with a `worker_done` → take the step of that role. Ended with none → `lane … end --outcome failed`, `settled+=`, then the first row below that fits.
 
 The same table is the way on after `stack-restart` (`stack.md`), when E5 is over.
 
@@ -209,7 +215,7 @@ The same table is the way on after `stack-restart` (`stack.md`), when E5 is over
 | `preflight.choices` set | L5 |
 | `writer=done`, `prover` not `active`, `preflight.status=active` | L3 |
 | `prover=active` | `base-verdict --from <files>/base-part.json`, then L3 point 1: only the cases with no result run |
-| `preflight.status=done`, `done == tasks`, `build.live` empty | L4 |
+| `preflight.status=done`, `build.status=done`, `done == tasks`, `build.live` empty | L4 |
 | `writer=done`, `build.live=active` | `live-verdict`: exit 0 → L4 point 3; else L4 point 2, the count goes on |
 | `build.live=failed` | the open card of the stop; none → write it again |
 

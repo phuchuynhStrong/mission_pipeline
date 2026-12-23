@@ -47,6 +47,8 @@ proved. For each printed child with `flow.stack` on and `waits_for` set, in plac
 
 Each time a worker of the child has ended and is in `settled`, before you start the next worker or gate: `stack-sync`. Also in E4 for every id
 that `epic stacked` prints. A child with a live worker gives exit 4: its own `worker_done` is the next point.
+- **Not before the build starts.** No `stack-sync`, also not in E4, while `stage` is `worktree`, `spec`, `plan` or `recheck`: a spec or a plan that ran in the worktree ("Run spec again",
+  a changed early choice) is not committed before the E5 after it. The first point is right after that E5, before step 6. (The files of the cases are in `<files>`, not in the worktree.)
 - Exit 0, line `built on stack/<id> at <sha>` → go on. A new commit can have come in; `gate-needed` then runs only the review again.
   The line ends with `base run again: <ids>` (live cases only) → L3 of `live-cases.md` now, for these cases, and then L4, also when the loop was over: the code before
   the change is the stack, and it is new. The build goes on beside it.
@@ -59,7 +61,7 @@ that `epic stacked` prints. A child with a live worker gives exit 4: its own `wo
 ## A worker that stopped without `worker_done`
 
 `stack-sync` counts a dispatch as live until it is in `settled` or its lane has ended. For a worker that stopped or failed without
-`worker_done`: in one step `settled+=<dispatchId>` and `state.py lane <slug> <id> end --dispatch <dispatchId> --outcome failed`. Exit 4 names a dispatch that
+`worker_done`: first `state.py lane <slug> <id> end --dispatch <dispatchId> --outcome failed`, then `settled+=<dispatchId>`. Exit 4 names a dispatch that
 `worker-show` shows as ended → do the same, then run the command again.
 An abandoned worker can still be alive: write nothing and run no `stack-sync` or `stack-restart` before `worker-show` says that it has ended.
 
@@ -86,7 +88,8 @@ The fix round merges `stack/<id>` (a plain `git merge stack/<id>`), never `origi
   last round does not count for the new code.
 - **Hold before the risk gate.** After 8b.2 (page passed or skipped) and the mission is stacked → do not run 8b.3, for any risk level:
   `stages.handoff.status=pending` (leave `skipped` as it is) `note="ready: proved; waits for the merge of <TICKET>, ..."`, then E4 (its own children can start now), end the
-  turn. No inbox item and no "merge when you like". `state.py escalate --station risk_gate` refuses (exit 3) while the mission is stacked.
+  turn. No inbox item and no "merge when you like". The `set` of 8b.2 that records `stages.handoff.risk` also says `stages.handoff.line='<the line of RISK:>'`: after the merges the page
+  is skipped, and `<line>` of the card in 8b.3 comes from this field. `state.py escalate --station risk_gate` refuses (exit 3) while the mission is stacked.
 - With `flow.wave` on, `wave.md` drives the checks: the PR opens in W1, the scripts write `stages.pr.draft` and `stages.pr.greptile_draft`, and W8 leaves out its `pr-ready` while
   the mission is stacked. The hold and the last two lines before it are the same.
 
@@ -171,7 +174,8 @@ normal change of the base.
 
 ## After a restart (Binding)
 
-Every command here can run again. For each building epic: E4, then for each id that `epic stacked` prints `stack-pr` and `stack-sync`.
+Every command here can run again. **The order is the same in `wave.md`, `live-cases.md` and `stack.md`: first the build, then the live loop, then the wave.** The build is not done → point 1 of "Restart" in `wave.md`,
+also without a wave: it is about the builder only. For each building epic: E4, then for each id that `epic stacked` prints `stack-pr` and `stack-sync`.
 - `stage=queue` with `stack` and no `stages.worktree.path` → `stack-start` again (it prints the same ref), then step 5.
 - The field `restart` is there → `stack-restart` stopped in the middle: run it again before anything else. It does the rest of the same plan.
 - `stack-sync` exit 7 and the event `answer: start again` is newer than the last `epic wait` → `stack-restart` again.
