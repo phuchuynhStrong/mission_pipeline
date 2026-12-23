@@ -47,7 +47,8 @@ class NeededTest(unittest.TestCase):
             ({"section": NAMES.replace("server: no", "server: yes")}, "server code"),
             ({"section": NAMES.replace("packages/ui", "apps/one-old")}, "apps/one-old, outside"),
             ({"section": NAMES.replace("apps/one, ", "")}, "does not change"),
-            ({"section": NAMES.replace("screen: Rows\n", "")}, "no screen"),
+            ({"section": NAMES.replace("screen: Rows", "screen: none")}, "no screen"),
+            ({"section": NAMES.replace("screen: Rows\n", "")}, "no line 'screen:"),
             ({"files": ["apps/one/a.dart", "api/appsettings.json"]}, "api/appsettings.json"),
             ({"files": ["apps/one/a.dart", "api/Api.csproj"]}, "api/Api.csproj"), ({"files": ["apps/one/a.dart", "api/View.cshtml"]}, "api/View.cshtml"),
             ({"files": ["apps/one/a.dart", "api/Jobs.cs"]}, "api/Jobs.cs, outside"), ({"files": ["packages/ui/b.dart"]}, "does not change"),
@@ -65,6 +66,9 @@ class NamesTest(unittest.TestCase):
 
     def test_only_lines_of_a_fixed_form(self):
         self.assertEqual(lc.names_errors(NAMES), [])
+        self.assertEqual(lc.names_errors(NAMES.replace("screen: Rows", "screen: none")), [])
+        self.assertEqual(len(lc.names_errors(NAMES.replace("screen: Rows\n", ""))), 1)  # forgotten is not the same as none
+        self.assertEqual(len(lc.names_errors(NAMES + "\nscreen: none")), 1)
         for bad in ("The Add button is hidden for a read-only job.", "- note: x", "rule: x", "route: docs/x.md", "route: /a b", "label: " + "x" * 81,
                     "label:", "server: maybe", "app: ../x"):
             self.assertEqual(len(lc.names_errors(NAMES + "\n" + bad)), 1, bad)
@@ -384,7 +388,7 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(json.loads(self.read("live-run.json"))["failures"], 1)
         self.assertEqual(self.ops("live-round", "--from", self.result(VC_01="pass", VC_02="blocked", VC_03="fail")), (0, "pass"))
         self.assertEqual(self.ops("live-verdict"), (0, "done: 1 passed, 1 not checked, 1 failed before AND after"))
-        self.assertIn("(1)", self.read("not-checked.md").splitlines()[0])
+        self.assertIn("(2)", self.read("not-checked.md").splitlines()[0])
         self.stage("build", live="done")
         self.assertEqual(self.ops("live-start")[0], 4)
         self.commit("apps/one/lib/widgets/b.dart", "w\n")
@@ -482,6 +486,91 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(part(VC_01="pass", VC_02="pass"), (0, "go: 2 passed, 0 failed, 1 not checked"))
         self.assertEqual(self.ops("live-drop", "--why", "x")[0], 5)  # again after a restart
 
+    def test_a_newer_live_failure_beats_an_older_pass_of_the_precheck(self):
+        self.freeze(case_text(1), case_text(2, title="Button"))
+        self.ops("live-start")
+        self.stage("build", live="done")
+        part = lambda **r: self.ops("precheck-verdict", "--from", self.result("precheck.json", **r))
+        self.assertEqual(part(VC_01="pass", VC_02="pass")[0], 0)
+        self.stage("precheck", walk="changed", path="/x/report.html")
+        for forget in (False, True):  # by the removed row, and by the time alone
+            old = self.read("precheck-cases.json")
+            self.stage("build", live="active")
+            self.ops("live-round", "--from", self.result(VC_01="pass", VC_02="fail"))
+            self.assertNotIn("VC-02", self.read("precheck-cases.json"))
+            if forget:
+                self.write(os.path.join(self.files, "precheck-cases.json"), old)
+            self.ops("proof-table")
+            self.assertIn("1 of 2 passed", self.read("proof-table.html"))
+            self.assertIn("<strong>Failed</strong>", self.read("proof-table.html"))
+            self.assertEqual(self.ops("live-drop", "--why", "x")[0], 5)
+            code, said = part(VC_01="pass")
+            self.assertEqual(code, 5, said)
+            self.assertIn("VC-02 Button", said)
+            self.assertEqual(part(VC_01="pass", VC_02="pass")[0], 0)  # a newer pass of the check closes it
+
+    def test_a_new_list_needs_a_stopped_prover_and_an_old_result_does_not_count(self):
+        self.freeze(case_text(1), case_text(2))
+        self.assertEqual(self.ops("base-needed")[0], 0)
+        part = self.result("base-part.json", VC_01="fail", VC_02="fail")
+        self.stage("preflight", prover="active", rewrite="done")
+        self.assertEqual(self.ops("live-reset")[0], 3)  # the prover still runs
+        self.stage("preflight", prover="done")
+        self.assertEqual(self.ops("live-reset")[0], 0)
+        self.assertFalse(any(os.path.exists(os.path.join(self.files, n)) for n in ("base-part.json", "cases.md")))
+        self.assertEqual(self.mission()["stages"]["preflight"]["rewrite"], "")
+        self.assertEqual(self.mission()["stages"]["preflight"]["writer"], "first")  # a restart now starts the writer
+        self.assertEqual(self.ops("gate", "cases")[0], 1)  # a writer that hangs left nothing to take
+        self.freeze(case_text(1, expected="new"), case_text(2, base="passes"))
+        part = self.result("base-part.json", VC_01="fail", VC_02="fail")
+        self.assertEqual(self.ops("base-verdict", "--from", part)[0], 3)  # that prover got the old list
+        self.assertEqual(self.ops("base-verdict", "--from", part, "--timeout")[0], 6)
+        self.assertNotIn("VC-01", self.read("base-run.json") if os.path.exists(os.path.join(self.files, "base-run.json")) else "")
+        self.ops("live-start")
+        self.assertEqual(self.ops("live-reset")[0], 3)  # a live run used the list
+
+    def test_all_provers_of_a_mission_share_one_time(self):
+        self.freeze(case_text(1))
+        at = lambda minutes: (datetime.datetime.now().astimezone() - datetime.timedelta(minutes=minutes)).isoformat(timespec="seconds")
+        lane = lambda phase, d, minutes, role="prover": {"at": at(minutes), "text": "lane", "lane": {"phase": phase, "role": role, "name": "base run", "dispatch": d}}
+        m = self.mission()
+        ran = [lane("start", "a", 200), lane("end", "a", 155), lane("start", "b", 150), lane("end", "b", 105), lane("start", "w", 100, "case_writer"), lane("end", "w", 40, "case_writer")]
+        self.save(**{**m, "events": ran + [lane("start", "c", 31)]})
+        watch = lambda: self.ops("live-watch", "--role", "prover", "--dispatch", "c", "--interval", "0.01")
+        self.assertEqual(watch()[0], 2)  # 45 + 45 are used, so 30 are left
+        self.save(**{**m, "events": ran})
+        self.assertEqual(self.ops("base-needed")[0], 0)
+        self.save(**{**m, "events": ran + [lane("start", "c", 38), lane("end", "c", 7)]})
+        self.assertEqual(self.ops("base-needed")[0], 4)
+        self.assertTrue(self.mission()["stages"]["preflight"]["timed_out"])
+        self.assertEqual(self.ops("base-verdict")[0], 6)
+
+    def test_what_no_case_checks_stays_on_the_list(self):
+        self.freeze(case_text(1), case_text(2, base="passes", title="Old date"))
+        self.ops("base-verdict", "--from", self.result(VC_01="fail", VC_02="fail"))
+        self.ops("live-start")
+        self.ops("live-round", "--from", self.result(VC_01="pass", VC_02="fail"))
+        self.ops("live-drop", "--why", "x")
+        note = "A2 Buttons: Leave out"
+        self.assertEqual(self.ops("live-note", "--line", note)[0], 0)
+        self.ops("live-note", "--line", note)
+        md = self.read("not-checked.md")
+        self.assertIn("(2)", md.splitlines()[0])
+        self.assertIn("- VC-02 Old date — failed before AND after this change", md)
+        self.assertEqual(md.count(note), 1)
+        for walk in ("all", "changed"):
+            self.stage("precheck", walk=walk)
+            self.assertEqual(self.ops("precheck-verdict", "--from", self.result("p.json", VC_01="pass", VC_02="fail"))[0], 0)
+            md = self.read("not-checked.md")
+            self.assertEqual((md.count(note), md.count("VC-02"), md.splitlines()[0][-3:]), (1, 1, "(2)"))
+
+    def test_a_loop_that_gets_nearer_is_not_stopped(self):
+        self.freeze(*[case_text(n) for n in range(1, 9)])
+        self.ops("live-start")
+        self.stage("build", live="active")
+        said = [self.ops("live-round", "--from", self.result(**{f"VC_0{n}": "pass", f"VC_0{n + 1}": "pass"})) for n in (1, 3, 5, 7)]
+        self.assertEqual([c for c, _ in said], [6, 6, 6, 0])
+
     def test_a_drop_before_the_freeze_is_silent(self):
         self.write(os.path.join(self.files, "cases.md"), "broken")
         self.assertEqual(self.ops("live-drop", "--why", "no screen"), (0, "dropped: no screen"))
@@ -509,7 +598,48 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(second("wrong", "VC-02", one, three), (1, 3, ["CASES-REMOVED"]))  # wrong is rewritten, not removed
         self.assertEqual(second("rewrite", "VC-01, VC-02", one, other, three)[:2], (0, 0))
         self.assertEqual(second("rewrite", "VC-02", one, two, three)[:2], (0, 0))
-        self.assertEqual(second("remove", "VC-02", one, three)[:2], (0, 0))
+        self.assertEqual(second("remove", "VC-02", one, three)[:2], (1, 3))  # no task of the writer removes a case
+
+    def test_only_the_owner_removes_a_case_and_the_table_names_it(self):
+        self.freeze(case_text(1), case_text(2, title="Button"))
+        old = self.mission()["cases_hash"]
+        self.assertEqual(self.ops("live-remove", "--case", "VC-09")[0], 3)
+        self.assertEqual(self.ops("live-remove", "--case", "VC-02")[0], 0)
+        m = self.mission()
+        self.assertNotEqual(m["cases_hash"], old)
+        self.assertEqual(m["events"][-1]["text"], "case VC-02 removed by the owner: Button")
+        self.assertEqual(self.ops("gate", "cases"), (0, "pass"))
+        self.assertIn("- VC-02 Button: removed by the owner", self.read("cases.md"))
+        self.assertEqual(self.ops("live-remove", "--case", "VC-02")[0], 0)  # again after a restart: nothing new
+        self.assertEqual(len(self.mission()["events"]), len(m["events"]))
+        self.ops("proof-table")
+        self.assertIn("Removed by the owner", self.read("proof-table.html"))
+        self.assertIn("0 of 1 passed", self.read("proof-table.html"))
+        self.assertEqual(self.ops("live-remove", "--case", "VC-01")[0], 5)  # the only case: no list is left
+        m = self.mission()
+        self.assertEqual((m["cases_hash"], m["stages"]["build"]["live"]), ("", "skipped"))
+        self.ops("precheck-verdict", "--from", self.result("p.json", C1="pass"))
+        self.assertIn("- VC-01 Row — removed by the owner, no case is left", self.read("not-checked.md"))
+
+    def test_a_removed_case_takes_its_family_reason_with_it(self):
+        self.freeze(case_text(1), case_text(2).replace("family: main", "family: error"))
+        p = os.path.join(self.files, "cases.md")
+        with open(p) as f:
+            text = f.read().replace("- no error case: x\n", "")
+        self.write(p, text)
+        self.stage("preflight", writer="first")
+        self.assertEqual(self.ops("freeze-cases")[0], 0)
+        self.assertEqual(self.ops("live-remove", "--case", "VC-02")[0], 0)
+        self.assertEqual(self.ops("gate", "cases"), (0, "pass"))
+
+    def test_at_a_time_limit_an_unchanged_file_is_no_answer(self):
+        self.freeze(case_text(1), case_text(2))
+        self.stage("preflight", writer="rewrite", named="VC-02")
+        self.assertEqual(self.ops("gate", "cases"), (0, "pass"))  # the writer may keep a case
+        self.assertEqual(self.ops("gate", "cases", "--timeout")[0], 1)
+        self.assertIn("CASES-UNCHANGED", self.read("gate-cases.md"))
+        self.write(os.path.join(self.files, "cases.md"), file_text(case_text(1), case_text(2, expected="new")))
+        self.assertEqual(self.ops("gate", "cases", "--timeout"), (0, "pass"))
 
     def test_changed_choices_change_only_their_cases(self):
         self.write(os.path.join(self.files, "early-choices.json"), json.dumps([{"id": "A2", "topic": "t", "marked": "a", "others": ["b"], "why": ""}]))

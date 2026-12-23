@@ -19,12 +19,14 @@ import tempfile
 import flow_rules
 import gates
 import quality_gates
+import state
 
 CONFIG = "live-cases.json"
 CASES = "cases.md"
 FROZEN = "cases-frozen.md"  # the script's own copy of the last frozen list
 CASES_MAX, CASES_MAX_FAST = 24, 6
 MINUTES = {"prover": 45, "writer": 20}  # how long a build can wait for them; the config can say another number
+PROVER_TOTAL = 120  # minutes of all provers of one mission together
 
 
 def read_config(root):
@@ -108,6 +110,10 @@ def names_errors(section):
                 (key == "app" and ".." in value):
             errors.append(f"wrong value: {line}")
     names = names_of(section)
+    if not names["screen"]:
+        errors.append("no line 'screen: <name>'; write 'screen: none' when the user sees no change")
+    elif "none" in names["screen"] and len(names["screen"]) > 1:
+        errors.append("'screen: none' and the name of a screen")
     return errors + ([] if names["app"] else ["no line 'app: <folder>[, <folder>]'"]) + \
         ([] if names["server"] else ["no line 'server: yes' or 'server: no'"])
 
@@ -139,7 +145,7 @@ def needed(cfg, slug, m, section, files):
             return False, f"it changes {other[0]}, outside of the configured app"
     if not any(under(f, cfg["app"]) for f in folders) or (code and not any(under(f, cfg["app"]) for f in code)):
         return False, "it does not change the configured app"
-    if not names["screen"]:
+    if names["screen"] == ["none"]:
         return False, "it has no screen"
     return True, "it changes only the configured app"
 
@@ -147,19 +153,50 @@ def needed(cfg, slug, m, section, files):
 # ---------- a second freeze ----------
 def freeze_errors(old, new, writer, named, choices, free_text):
     """[(code, message)]: what the new list may not do to the frozen one. named = ids of the task of the case writer;
-    choices = ids of the choices that the owner changed; free_text = he also wrote words of his own."""
+    choices = ids of the choices that the owner changed; free_text = the owner also wrote other words."""
     by_id, errors = {c["id"]: c for c in new}, []
     for c in old:
         now = by_id.get(c["id"])
         if now is None:
-            if not (writer == "remove" and c["id"] in named):
-                errors.append(("CASES-REMOVED", f"{c['id']} is gone: a case is rewritten, only the owner removes one"))
+            errors.append(("CASES-REMOVED", f"{c['id']} is gone: a case is rewritten, only the owner removes one"))
         elif gates.case_key(now) != gates.case_key(c):
             source = now["source"]
             by_choice = writer == "choices" and (source in {f"choice {x}" for x in choices} or (free_text and source == "owner"))
             if not (by_choice or (writer in ("rewrite", "wrong") and c["id"] in named)):
                 errors.append(("CASES-CHANGED", f"{c['id']} changed, but the task did not name it"))
     return errors
+
+
+def without_case(text, case):
+    """cases.md without this case: its lines go, and "Not covered" says who removed it. A family that has no case any
+    more gets its reason line, so that the gate still passes."""
+    lines = text.split("\n")
+    start = next(i for i, x in enumerate(lines) if re.match(rf"^### {case['id']}(\s|$)", x))
+    end = next((i for i in range(start + 1, len(lines))
+                if gates.HEADING.match(lines[i]) or re.match(r"^- no \w+ case:|^<!-- cases:end", lines[i])), len(lines))
+    lines = lines[:start] + lines[end:]
+    left, reasons = gates.parse_cases("\n".join(lines))[1:3]
+    at = next(i for i, x in enumerate(lines) if gates.NOT_COVERED.match(x))
+    lines.insert(at + 1, f"- {case['id']} {case['title']}: removed by the owner")
+    if case["family"] in ("error", "permission", "empty") and case["family"] not in reasons and \
+            not any(c["family"] == case["family"] for c in left):
+        lines[at:at] = [f"- no {case['family']} case: removed by the owner", ""]
+    return "\n".join(lines)
+
+
+def lane_minutes(events, role, now, skip=""):
+    """Minutes of all lanes of a role, a lane that still runs up to now. The lanes are in the mission, so a restart counts nothing twice."""
+    began, total = {}, 0.0
+    for e in events or []:
+        lane = e.get("lane") if isinstance(e, dict) else None
+        if not isinstance(lane, dict) or lane.get("role") != role or lane.get("dispatch") == skip:
+            continue
+        at = state.ms_of(e.get("at") or "")
+        if lane.get("phase") == "start":
+            began[lane.get("dispatch")] = at
+        elif began.get(lane.get("dispatch")) and at:
+            total += at - began.pop(lane.get("dispatch"))
+    return (total + sum(now * 1000 - at for at in began.values() if at)) / 60000
 
 
 # ---------- results: one row for each frozen case ----------
@@ -193,7 +230,7 @@ def picture_of(row, folder):
     return os.path.realpath(paths[-1]) if paths else ""
 
 
-def rows_of(doc, cases, folder, commit):
+def rows_of(doc, cases, folder, commit, at=0.0):
     """{id: row} from the result file of a worker. A row with an id that is not frozen is an error, not a pass."""
     rows = doc.get("cases") if isinstance(doc, dict) else None
     if not isinstance(rows, list) or not rows or not all(isinstance(r, dict) for r in rows):
@@ -206,7 +243,7 @@ def rows_of(doc, cases, folder, commit):
         walk = next((w for w in walks if w["id"] in (r.get("id"), cid)), {})
         if cid not in keys:
             raise BadResult(f"{cid or 'a row with no case id'} is not a frozen case")
-        row = {"key": keys[cid], "result": result_word(r.get("result")), "commit": commit,
+        row = {"key": keys[cid], "result": result_word(r.get("result")), "commit": commit, "at": at,
                "reason": str(r.get("reason") or r.get("error") or ""), "records": r.get("records") or [],
                "picture": picture_of(r, folder) or picture_of(walk, folder)}
         if cid not in out or ORDER[row["result"]] > ORDER[out[cid]["result"]]:
@@ -250,6 +287,15 @@ def base_table(cases, rows, rewritten):
 
 # ---------- live loop ----------
 FIXES_MAX, ROUNDS_MAX, FULLS_MAX = 3, 5, 3  # FULLS_MAX: "run them on the last commit" this often in a row ends the loop
+
+
+def newest(check, live):
+    """(the row of the precheck or {}, the live row). A newer live run takes the place of an older precheck result when one of the
+    two is a failure: the app changed after that check."""
+    check, live = check or {}, live or {}
+    if check and live and live.get("at", 0) > check.get("at", 0) and "fail" in (live.get("result"), check.get("result")):
+        return {}, live
+    return check, live
 
 
 def add_round(run, rows, before):
@@ -320,13 +366,13 @@ def thumb(path):
     return f"data:image/{kind};base64," + base64.b64encode(data).decode()
 
 
-def proof_rows(cases, base, live, check):
-    """One dict for each case, the open ones first: a failure, failed before and after, not checked, passed."""
+def proof_rows(cases, base, live, check, removed=()):
+    """One dict for each case, the open ones first: a failure, failed before and after, not checked, passed, removed."""
     table = base_table(cases, base, True)
     live, check, out = valid(live, cases), valid(check, cases), []
     for c in cases:
-        cid, now = c["id"], check.get(c["id"]) or {}
-        built = live.get(cid) or {}
+        cid = c["id"]
+        now, built = newest(check.get(cid), live.get(cid))
         row = now if now.get("result") in ("pass", "fail") else built if built.get("result") == "fail" else now or built
         result, reason = row.get("result"), row.get("reason") or ""
         if result == "fail":
@@ -345,6 +391,8 @@ def proof_rows(cases, base, live, check):
         out.append({"rank": rank, "id": cid, "title": c["title"], "login": c["login"], "state": c["state"], "word": word,
                     "reason": reason, "commit": (row.get("commit") or "")[:10], "picture": now.get("picture") or built.get("picture") or "",
                     "from": "check" if now.get("picture") else "live" if built.get("picture") else ""})
+    out += [{"rank": 4, "id": r["id"], "title": r["title"], "login": "", "state": "", "word": "Removed by the owner", "reason": "",
+             "commit": "", "picture": "", "from": "removed"} for r in removed]
     return sorted(out, key=lambda r: r["rank"])
 
 
@@ -355,7 +403,7 @@ def proof_html(rows):
         size += len(link)
         shot = f'<img src="{link}" alt="{e(r["title"], quote=True)}">' if link else \
             "" if not r["picture"] else "the picture was deleted" if not os.path.isfile(r["picture"]) else "picture too large"
-        if r["from"] != "check":  # only the check is the proof: its worker did not build the change
+        if r["from"] not in ("check", "removed"):  # only the check is the proof: its worker did not build the change
             shot += ("<br>" if shot else "") + ("<small>picture from the live run; no picture from the check</small>" if r["from"] == "live"
                                                 else "no picture from the check")
         said = f'<strong>{e(r["word"])}</strong>' + (f'<br>{e(r["reason"][:300])}' if r["reason"] else "") + \
@@ -365,7 +413,7 @@ def proof_html(rows):
     head = "".join(f"<th>{h}</th>" for h in ("Case", "Login", "State", "Result", "Picture"))
     done = sum(1 for r in rows if r["rank"] == 3)
     return (f'{MARK[0]}\n{STYLE}\n<section class="live-cases">'
-            f'<h2>Cases on the running app: {done} of {len(rows)} passed</h2>\n'
+            f'<h2>Cases on the running app: {done} of {sum(1 for r in rows if r["rank"] < 4)} passed</h2>\n'
             f'<table><thead><tr>{head}</tr></thead>\n<tbody>' + "\n".join(body) +
             f"</tbody></table></section>\n{MARK[1]}\n")
 

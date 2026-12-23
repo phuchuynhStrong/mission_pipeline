@@ -300,8 +300,9 @@ class CasesGateTest(GateCase):
             self.assertIn(code, self.cases(text), text)
         bom = chr(0xFEFF)
         self.assertEqual(self.cases(bom + CASES.replace("# Cases\n\n", "")), [])
-        # only a line feed ends a line, as in the tool
-        self.assertEqual(self.cases(CASES.replace("Open the tab", "Open" + chr(0x2028) + "- the tab")), [])
+        for sep in (0x2028, 0x2029):  # the tool stops reading a line there
+            for word in ("The new row shows.", "Open the tab"):
+                self.assertEqual(self.cases(CASES.replace(word, word[:4] + chr(sep) + word[4:])), ["CASES-LINE-SEPARATOR"])
 
     def test_a_second_block_in_cases_md_is_an_error(self):
         self.assertEqual(self.cases(CASES + "<!-- cases:start -->\n<!-- cases:end -->\n"), ["CASES-CASES-MARKS"])

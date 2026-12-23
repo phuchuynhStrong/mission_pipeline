@@ -264,6 +264,8 @@ def gate_cases(path, logins, limit):
             errs.append(("CASES-BASE", f"{c['id']}: base '{c['base']}' is not fails or passes"))
     if len(cases) > limit:
         errs.append(("CASES-TOO-MANY", f"{len(cases)} cases, at most {limit}: move the lowest risk to '## Not covered'"))
+    if re.search("[" + chr(0x2028) + chr(0x2029) + "]", block):  # the precheck tool reads a line only up to there
+        errs.append(("CASES-LINE-SEPARATOR", "a line or paragraph separator character (U+2028, U+2029): write a normal line end"))
     for line in block.split("\n"):
         if HEADING.match(line) and not re.match(r"^##? |^### VC-", line) and line not in bad_heads:
             errs.append(("CASES-CASE-HEADING", f"only '### VC-<nn> <title>' and '## Not covered' are headings here: {line}"))
