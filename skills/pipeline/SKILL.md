@@ -114,13 +114,12 @@ default does not touch a running mission. A mission without `flow` has all switc
 
 - `flow.<name>` is true → read the reference file of that switch (listed below when it exists) and follow it where it differs
   from this skill. All switches off → this skill is the whole flow.
-- `flow.stack` → `references/stack.md`: an epic child builds on awaited missions that are proved, but not merged yet. Read it also
-  for a mission that a child with this switch waits for.
 - The user asks for a part on one mission → `--flow <name>=on` at `state.py new` (`=off` for without; repeat it for more names).
 - The user asks to change the default for new missions → `state.py flow set <name> on|off`. Never change it on your own.
   `state.py flow list` prints the defaults. Exit 3 = a bad name or value, nothing was written: tell the user.
-- `flow.live_cases` → `references/live-cases.md`: test cases from the ticket before the build, a base run beside it, and a builder that is done only when they pass.
-- `flow.wave` → `references/wave.md`, from the moment the build is done: all checks at once, then one card or one fix round (steps 7, 8 and 8b).
+- `flow.live_cases` → `references/live-cases.md`, from the spec on: test cases from the ticket before the build, a base run beside the build, and a live loop that ends the build only when they pass.
+- `flow.wave` → `references/wave.md`, from the end of the build (with live cases: of the live loop) on: all checks at once, then one card or one fix round (steps 7, 8 and 8b).
+- `flow.stack` → `references/stack.md`, from the queue of an epic on: a child builds on awaited missions that are proved, but not merged yet. Read it also for a mission that a child with this switch waits for.
 
 ## Loop
 
@@ -548,7 +547,7 @@ default does not touch a running mission. A mission without `flow` has all switc
       `events+="ticket Dev Complete"`. Any other state stays as it is; tell the user its name. On
       `linear_invalid_state` leave it and tell the user; any other Linear error: follow the
       orca-linear Errors rules once, then tell the user. A ticket step never blocks Finish.
-   3. `flow.wave` on: first `mission_ops.py precheck-worktree-remove <repo-basename> <id>`; exit 5 (`kept: <path>`) → a notice with the path, go on.
+   3. `flow.live_cases` on: first `mission_ops.py base-worktree <repo-basename> <id> --remove`. `flow.wave` on: first `mission_ops.py precheck-worktree-remove <repo-basename> <id>`. Exit 5 (`kept: <path>`) → a notice with the path, go on.
       `orca worktree rm --worktree name:<id> --json`, never `--force`. Orca also deletes the
       local branch when it can prove it merged; otherwise the branch stays. On failure (e.g.
       uncommitted files) keep the worktree, add `; worktree kept: <error.code>` to the reason
@@ -570,7 +569,8 @@ default does not touch a running mission. A mission without `flow` has all switc
    `worker-stop` then `worker-abandon` when stop fails (active workers too), stop its
    watchers (`TaskStop`), then `state.py escalate-close <repo-basename> <id> --reason '<one
    line>'`, then `state.py abort <repo-basename> <id> --reason "<one line>"`.
-   `flow.wave` on: last `mission_ops.py precheck-worktree-remove <repo-basename> <id>`; exit 5 (`kept: <path>`) → name the path with what was left behind.
+   `flow.live_cases` on: last `mission_ops.py base-worktree <repo-basename> <id> --remove`. `flow.wave` on: last `mission_ops.py precheck-worktree-remove <repo-basename> <id>`. Exit 5 (`kept: <path>`) → name the path with what was left behind.
+   `flow.stack` on: then `mission_ops.py stack-drop <repo-basename> <id>`.
    Tell the user what was left behind: untracked spec/plan files (if step 5 did not remove them), a worktree,
    a branch, an open PR. You delete nothing.
 

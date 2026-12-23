@@ -1057,7 +1057,7 @@ def cmd_freeze_cases(a, m):
         p = stage(m, "spec", "path")
     block, cases = gates.parse_cases(gates.read_text(p) or "")[:2]
     if block is None or not cases:
-        raise Refused("no case in cases.md or in a cases block of the spec")
+        raise Refused("cases.md has no case in a cases block" if live else "the spec has no case in a cases block")
     if live:
         shutil.copyfile(p, live_file(a, live_cases.FROZEN))
     m["cases_hash"] = gates.cases_hash(block)

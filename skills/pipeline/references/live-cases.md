@@ -100,6 +100,10 @@ restart changes nothing. `live-watch` ends earlier when less than 45 of them are
 
 ## L3. Base run, beside the build
 
+The code before the change is the commit where the mission's own work starts: `{base_ref}`, so for a stacked mission the stack with the awaited missions in it. A merge of the base
+never moves it. A new commit of an awaited mission does (`stack-sync` prints `base run again: <ids>`): every case before the first live run, after it only the cases that
+"failed before". Then this step runs for them, and L4 after it.
+
 Run this step when the cases are frozen (`writer=done`), step 5 is over (the worktree has its commit with the spec) and no prover runs. So:
 at the end of L2 and at the end of step 5; the later of the two starts it. It never holds up a build task.
 
@@ -138,7 +142,7 @@ the place of step 7 here and in every line below that says step 7. `stages.build
    second word), `{changed_path}` = the printed path or empty, `{base_run_path}`=`<files>/base-run.json`, `{result_path}`=`<files>/live-part.json`,
    `{decisions}` or empty. `stages.build.live=active note="live loop"`, end the turn.
 3. On its `worker_done`, the first word:
-   - `LIVE:` → `live-verdict`. Exit 0 → `stages.build.live=done events+="live loop: <line>"`, step 7. Exit 6 → the same, and the bench card when the mission has
+   - `LIVE:` → `live-verdict`, before any `stack-sync` (it asks for results on the last commit). Exit 0 → `stages.build.live=done events+="live loop: <line>"`, step 7. Exit 6 → the same, and the bench card when the mission has
      none yet (`--detail <files>/not-checked.md`). Exit 5 → as `STOP:` with the printed line.
    - `CASE_WRONG: <id> — <why>` → L6.
    - `STOP:`, or `failed` with no such word → `stages.build.live=failed` and the stop of step 6 for a failed implementer (station `implementer_failed`, the
@@ -191,8 +195,10 @@ restore, then L4 point 2 one time; `stages.build.live` stays `active`, so the lo
 
 ## Restart
 
-At Binding, for each open mission with `flow.live_cases` whose `stages.build.live` is not `done` or `skipped`: `worker-show` on its last dispatch without `settled`.
+At Binding, for each open mission with `flow.live_cases` whose `stages.build.live` is not `done` or `skipped`, or whose `stages.preflight.status` is `active`: `worker-show` on its last dispatch without `settled`.
 Still running → arm `live-watch` for a writer or a prover, and wait. Ended with a `worker_done` → take the step of that role. Ended with none → lane end `failed`, then the first row below that fits.
+
+The same table is the way on after `stack-restart` (`stack.md`), when E5 is over.
 
 | State | Do |
 |---|---|

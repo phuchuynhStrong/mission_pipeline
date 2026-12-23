@@ -60,7 +60,7 @@ Exit 3 = refused, with the reason: nothing was written. A notice, then `wave-res
 When: `stages.build.status=done` and all tasks are done, and with `flow.live_cases` also `stages.build.live` = `done` or `skipped`. Also after
 each fix round (W7) and on `old`.
 
-1. `choices_pending` set → step 3b (Back to build, gate `early_choices`). `base-check`: exit 5 → Back to build with gate `conflict`.
+1. The mission has a `stack` → `stack-sync` first (`stack.md`, The point). `choices_pending` set → step 3b (Back to build, gate `early_choices`). `base-check`: exit 5 → Back to build with gate `conflict`.
    The early choices card is still open → close it, as in step 7.
 2. `mission_ops.py diff-check <slug> <id>`: `{diff_check_path}` for the reviewer.
 3. `mission_ops.py push <slug> <id>`.
@@ -113,7 +113,7 @@ code stay in the mission's worktree, so no check changes the files of another.
 worktree too is never copied. The list is empty by default. Set it only
 on the user's words. Never open or print these files: they can hold secrets.
 
-**Clean up** at Finish (before the mission's own worktree is removed) and at Abort (last): `precheck-worktree-remove`. Between two waves they stay, so the next
+**Clean up** at Finish (before its step 3) and at Abort (last): `precheck-worktree-remove`. Between two waves they stay, so the next
 build is faster. Exit 5 (`kept: <path>`) → a notice with the path and end the step: the user looks at it. Never `--force`, never delete it yourself.
 Exit 3 = a precheck still runs. Finish: wait for its `worker_done`. Abort: run it after `state.py abort`, which ends the lanes of the stopped workers.
 
@@ -197,18 +197,20 @@ running: a notice. Then the result line, and arm `wave-watch` again while a chec
 
 ## W8. All passed
 
+0. The mission has a `stack` → `stack-sync`. It brought something in → `wave-result` says `old` → W1.
 1. `pr-text --scope <scope>`: the title and the text of the reviewer go on the open PR. `written` and `same` (the reviewer made no new text) → go on.
    `kept: title` or `kept: body` (somebody changed that part by hand) → a notice, go on: it stays. The first body ("The checks of this change still run") is always replaced. Non-zero exit → a notice, wait for the user's word.
 2. `pr-ready`. `ready` → point 3. `greptile: ...` → Greptile was silent on the draft, and it can write now: W1 point 5. Only Greptile runs then.
    It is silent again → the wave passes, and `pr-ready` prints `ready`. (`stages.pr.greptile_draft` remembers it: the scripts write it, not you.) Tell the user one time, with a notice: `Greptile wrote nothing on a draft;
-   wave-config draft_pr=off opens a normal PR`. Exit 3 → `wave-result`. Any other exit → GitHub: a notice, wait for the user's word.
+   wave-config draft_pr=off opens a normal PR`. Exit 3 with `... is not pushed` → `push`, then `pr-ready` again. Any other exit 3 → `wave-result`. Any other exit → GitHub: a notice, wait for the user's word.
 3. `state.py set <slug> <id> stage=ready stages.pr.status=done note="ready: all checks passed" events+="wave passed"`.
 4. `base-check`, then points 2 and 3 of step 8b: owner page (with its own `gate-needed` and `gate-pass`) and risk gate. A fix that he asks for there goes
    through step 8c with gate `risk_gate`; after that build → W1.
 
 **The mission has a `stack`** (it is built on missions that are not merged): `pr-ready` refuses, so leave out point 2 and stop before the
 risk gate, as `stack.md` says. Greptile that is silent on its draft counts as passed until then, so the mission can be proved. The stack is gone →
-W1: only the checks that the merge can change run, and W8 then runs in full. Its `pr-ready` replaces the "End of the draft" of `stack.md`.
+W1: only the checks that the merge can change run, and W8 then runs in full. Its `pr-ready` ends the draft: `stack-pr --ready` refuses a mission with a wave. An owner page that
+is still valid is skipped, then the risk gate.
 
 ## While a wave runs
 
