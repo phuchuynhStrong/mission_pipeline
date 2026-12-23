@@ -208,3 +208,12 @@ test('missionDetail: surfaces multi-ticket bundle fields and per-ticket QA/prech
   assert.ok(labels.includes('QA handoff (WBS-102)'), labels.join(', '));
   assert.ok(labels.includes('Precheck comment (WBS-101)'), labels.join(', '));
 });
+
+test('missionDetail: lists the suggested fixes of each precheck worker', async () => {
+  const fdir = join(home, 'files', 'APP', 'parts-1');
+  mkdirSync(fdir, { recursive: true });
+  for (const n of ['precheck-fixes-1.diff', 'precheck-fixes-2.diff']) writeFileSync(join(fdir, n), 'diff');
+  putMission('APP', { id: 'parts-1', title: 'x', repo: '/repos/APP', repo_slug: 'APP', stage: 'pr', updated: T('14:30'), stages: {}, events: [] });
+  const d = await missionDetail('APP', 'parts-1', { home, listItems: async () => [] });
+  assert.deepEqual(d.artifacts.map((a) => a.label), ['precheck fixes 1', 'precheck fixes 2']);
+});
