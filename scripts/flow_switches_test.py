@@ -204,6 +204,11 @@ class AllOffTest(JoinedCase):
                     " (one that is older than `epic wait over <awaited>` or `started again on …` does not count)"):
             self.assertIn(new, skill)
             skill = skill.replace(new, "", 1)
+        # the choice of the launch form, and of an epic for its children: used only when the ask names a switch
+        a = skill.index("- The ask has a line `flow: <name>=on`")
+        skill = skill[:a] + skill[skill.index("- The user asks to change the default", a):]
+        self.assertEqual(skill.count(" [--flow <name>=on]"), 2)
+        skill = skill.replace(" [--flow <name>=on]", "")
         self.assertEqual(skill, was["SKILL.md"])
 
 

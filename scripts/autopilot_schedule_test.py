@@ -109,6 +109,14 @@ class WatchdogSchedulesTest(unittest.TestCase):
             }, f)
         return p
 
+    def test_live_cases_line_only_when_chosen(self):
+        sched = {"id": "s1", "ticket": "WBS-9", "repo": "/tmp/r", "autopilot": False}
+        plain = self.watchdog.schedule_body(sched)
+        self.assertNotIn("flow:", plain)
+        for value in (False, "true", None):
+            self.assertEqual(self.watchdog.schedule_body({**sched, "live_cases": value}), plain)
+        self.assertEqual(self.watchdog.schedule_body({**sched, "live_cases": True}), plain + "\nflow: live_cases=on")
+
     def test_due_future_missed_and_failed(self):
         now_dt = datetime.datetime(2026, 12, 10, 10, 0, 0, tzinfo=datetime.timezone.utc)
         now_ms = int(now_dt.timestamp() * 1000)

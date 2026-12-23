@@ -199,6 +199,7 @@ export function missionView(m) {
     waits_for: Array.isArray(m.waits_for) ? m.waits_for.filter((x) => typeof x === 'string') : [],
     merged: m.merged === true,
     autopilot: m.autopilot === true,
+    live_cases: m.flow?.live_cases === true,
   };
 }
 

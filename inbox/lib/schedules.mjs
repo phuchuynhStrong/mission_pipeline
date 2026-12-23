@@ -180,7 +180,7 @@ export async function listSchedules({ home = defaultHome(), now = Date.now } = {
 }
 
 export async function createSchedule({
-  home = defaultHome(), ticket = '', group_name = '', prompt = '', repo, base_branch = '', start_at, autopilot = false, mode = 'normal', provider = '',
+  home = defaultHome(), ticket = '', group_name = '', prompt = '', repo, base_branch = '', start_at, autopilot = false, live_cases = false, mode = 'normal', provider = '',
 }) {
   const at = isoNow();
   const id = `sched-${compactStamp()}-${crypto.randomBytes(2).toString('hex')}`;
@@ -195,6 +195,7 @@ export async function createSchedule({
     repo_slug: path.basename(String(repo || '').trim()),
     base_branch: String(base_branch || '').trim(),
     autopilot: Boolean(autopilot),
+    ...(live_cases === true ? { live_cases: true } : {}),
     mode: validMode,
     ...(cleanProvider ? { provider: cleanProvider } : {}),
     start_at: String(start_at),
@@ -327,7 +328,7 @@ export function parseTicketList(rawTicket = '', rawTickets = null) {
   return out;
 }
 
-export function launchBody({ id = '', ticket = '', tickets = null, group_name = '', prompt = '', repo = '', base_branch = '', autopilot = false, mode = 'normal', provider = '' }) {
+export function launchBody({ id = '', ticket = '', tickets = null, group_name = '', prompt = '', repo = '', base_branch = '', autopilot = false, live_cases = false, mode = 'normal', provider = '' }) {
   const lines = [id ? `Start pipeline from schedule ${id}:` : 'Start pipeline from Factory Inbox:'];
   const list = parseTicketList(ticket, tickets);
   if (list.length > 1) {
@@ -343,6 +344,7 @@ export function launchBody({ id = '', ticket = '', tickets = null, group_name = 
   else if (mode === 'brainstorm') lines.push('spec_mode: brainstorm');
   if (typeof provider === 'string' && provider.trim()) lines.push(`provider: ${provider.trim().toLowerCase()}`);
   lines.push(`autopilot: ${autopilot ? 'true' : 'false'}`);
+  if (live_cases === true) lines.push('flow: live_cases=on'); // as schedule_body in scripts/watchdog.py
   return lines.join('\n');
 }
 

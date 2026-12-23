@@ -1062,6 +1062,7 @@ export function createFleetScheduler(hubHome, relay, { now = Date.now, offlineAf
       repo,
       base_branch,
       autopilot,
+      ...(spec.live_cases === true ? { live_cases: true } : {}),
       mode,
       priority,
       status: 'queued',
@@ -1122,6 +1123,7 @@ export function createFleetScheduler(hubHome, relay, { now = Date.now, offlineAf
         base_branch: claimed.base_branch,
         start_at: null,
         autopilot: claimed.autopilot,
+        live_cases: claimed.live_cases === true,
         mode: claimed.mode,
       },
     };

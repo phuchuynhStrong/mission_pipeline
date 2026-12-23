@@ -226,6 +226,48 @@ class FlowTest(StateCase):
                 self.assertRefused(self.new("m1", "--flow", pair))
                 self.assertFalse(os.path.exists(self.mission_path("m1")))
 
+    def new_epic(self, *args):
+        return self.state("epic", "new", "repo", "e1", "--run-id", "run_a", "--children", "m1,m2", *args)
+
+    def epic_data(self):
+        return json.loads(self.read(os.path.join(self.root, "epics", "repo", "e1.json")))
+
+    def test_epic_gives_its_choice_to_each_child(self):
+        r = self.new_epic("--flow", "live_cases=on")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.epic_data()["flow"], {**self.OFF, "live_cases": True})
+        self.new("m1", "--epic", "e1")
+        self.new("m2", "--epic", "e1", "--tickets", "WBS-1,WBS-2")
+        self.new("m3")
+        self.assertEqual(self.mission_flow("m1"), {**self.OFF, "live_cases": True})
+        self.assertEqual(self.mission_flow("m2"), {**self.OFF, "live_cases": True})
+        self.assertEqual(self.mission_flow("m3"), self.OFF)
+
+    def test_child_option_wins_over_the_epic(self):
+        self.new_epic("--flow", "live_cases=on")
+        self.new("m1", "--epic", "e1", "--flow", "live_cases=off", "--flow", "wave=on")
+        self.assertEqual(self.mission_flow("m1"), {**self.OFF, "wave": True})
+
+    def test_epic_keeps_its_choice_after_flow_set(self):
+        self.state("flow", "set", "wave", "on")
+        self.new_epic("--flow", "live_cases=on")
+        self.state("flow", "set", "wave", "off")
+        self.new("m1", "--epic", "e1")
+        self.assertEqual(self.mission_flow("m1"), {**self.OFF, "live_cases": True, "wave": True})
+
+    def test_epic_without_a_choice_is_as_before(self):
+        self.assertEqual(self.new_epic().returncode, 0)
+        self.assertNotIn("flow", self.epic_data())
+        self.state("flow", "set", "wave", "on")
+        self.new("m1", "--epic", "e1")
+        self.new("m2", "--epic", "no-such-epic")
+        self.assertEqual(self.mission_flow("m1"), {**self.OFF, "wave": True})
+        self.assertEqual(self.mission_flow("m2"), {**self.OFF, "wave": True})
+
+    def test_epic_bad_flow_option_writes_no_epic(self):
+        self.assertRefused(self.new_epic("--flow", "live_cases=yes"))
+        self.assertFalse(os.path.exists(os.path.join(self.root, "epics", "repo", "e1.json")))
+
     def test_flow_on_reads_the_missions_own_copy(self):
         self.state("flow", "set", "wave", "on")
         self.assertTrue(self.flow_on({"flow": {"wave": True}}, "wave"))

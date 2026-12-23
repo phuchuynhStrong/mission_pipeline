@@ -115,6 +115,9 @@ default does not touch a running mission. A mission without `flow` has all switc
 - `flow.<name>` is true → read the reference file of that switch (listed below when it exists) and follow it where it differs
   from this skill. All switches off → this skill is the whole flow.
 - The user asks for a part on one mission → `--flow <name>=on` at `state.py new` (`=off` for without; repeat it for more names).
+- The ask has a line `flow: <name>=on` (launch form, schedule), or the user says it for a bundle → the same option. For an epic → `--flow <name>=on` at
+  `state.py epic new` only: `state.py new --epic` gives it to each child. `live_cases=on` and `mission_ops.py live-config` ends with exit 3 → tell the user in the same
+  step that the setup is missing; the work goes on without live cases.
 - The user asks to change the default for new missions → `state.py flow set <name> on|off`. Never change it on your own.
   `state.py flow list` prints the defaults. Exit 3 = a bad name or value, nothing was written: tell the user.
 - `flow.live_cases` → `references/live-cases.md`, from the spec on: test cases from the ticket before the build, a base run beside the build, and a live loop that ends the build only when they pass.
@@ -759,12 +762,12 @@ epic ticket lower-case; `<efiles>` = `state.py file dir <repo-basename> <eid>`.
 5. **Auto-chunking vs direct:**
    - If `len(kept) >= 2` and `--no-chunk` was NOT passed:
      `state.py epic new <repo-basename> <eid> --run-id <shared> --ticket <TICKET> --title '<title>'
-     --repo <repo> --base-branch <base> --kept-tickets <T1,T2,...> [--joined <id,...>] [--autopilot]`,
+     --repo <repo> --base-branch <base> --kept-tickets <T1,T2,...> [--joined <id,...>] [--autopilot] [--flow <name>=on]`,
      then go to **E1b (Chunk)**.
    - Otherwise (`len(kept) <= 1` or `--no-chunk`): a kept child whose id a closed mission already
      holds (`state.py list --all`) gets `<id>-r<n>` (first free `n` from 2). Run
      `state.py epic new <repo-basename> <eid> --run-id <shared> --ticket <TICKET> --title '<title>'
-     --repo <repo> --base-branch <base> --children <id,...> [--autopilot]`, spawn each kept child
+     --repo <repo> --base-branch <base> --children <id,...> [--autopilot] [--flow <name>=on]`, spawn each kept child
      as a normal mission with `--epic <eid>` + step 2, and record `events+="<n> missions, <k> skipped: <tickets>"`.
 
 **E1b. Chunk.** Silent and automatic (no user stop). Start `chunker` (roles.md "chunker",
