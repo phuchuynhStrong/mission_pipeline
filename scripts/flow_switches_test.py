@@ -199,6 +199,8 @@ class AllOffTest(JoinedCase):
         skill = re.sub(r" `\{base_ref\}` \(what a diff starts from\).*?\(`stack\.ref`\)\.", "", now["SKILL.md"])
         skill = re.sub(r"(?m)^   3\. `flow\..*\n      `orca", "   3. `orca", skill)
         skill = re.sub(r"(?m)^(?:- |   )`flow\.(?:live_cases|wave|stack)`.*\n", "", skill)  # each new line starts with its switch
+        # the one sentence that also a mission with all switches off gets: a PR that was closed is open again
+        skill = skill.replace(" They go on and the PR is open again → `pr_closed=null` (with `epic`), and arm the watcher again.", "", 1)
         self.assertEqual(skill, was["SKILL.md"])
 
 

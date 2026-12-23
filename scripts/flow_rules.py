@@ -236,15 +236,17 @@ def needed_gates(m):
     """The gates that every mission of this kind passes; the UI checks have a rule of their own."""
     stages = m.get("stages") or {}
     out = ["review", "greptile"] + (["precheck"] if m.get("ticket") or m.get("tickets") else [])
-    if (stages.get("handoff") or {}).get("status") != "skipped":  # the fast lane skips it, in step 8b.2 of each round
+    # only the fast lane skips the page, in step 8b.2 of each round; a mission that was moved to the full lane needs it
+    if (stages.get("handoff") or {}).get("status") != "skipped" or m.get("risk_tier") != "fast":
         out.append("owner_page")
     return out
 
 
-def missing_gates(m, head, covers=None, page_may_fail=False):
+def missing_gates(m, head, covers=None, page_may_fail=False, ui=None):
     """What is not proved on this head, as names; [] = everything. covers(gate, seen, head) says that a pass on `seen` is still valid
     on `head` (gate-needed skips that gate); without it only a pass on the same head counts. page_may_fail: an owner page that
-    failed (stages.handoff.page_failed) is not missing, because the owner then gets the card without it."""
+    failed (stages.handoff.page_failed) is not missing, because the owner then gets the card without it. ui: does the change have a
+    UI file now (ui-changed)? A stored "skipped" can be of an older round. None = nobody asked: the stored word counts."""
     m = m if isinstance(m, dict) else {}
     stages, wave, out = m.get("stages") or {}, m.get("wave") or {}, []
     of = lambda name: stages.get(name) or {}
@@ -266,26 +268,27 @@ def missing_gates(m, head, covers=None, page_may_fail=False):
         seen = build.get("live_passed_head")
         if build.get("live") not in ("done", "skipped") or (build["live"] == "done" and seen and not fits("precheck", seen)):
             out.append("the live loop")
-    frozen, passed = (m.get("cases_hash") or "") if live_on else "", {}
+    frozen, passed, needed = (m.get("cases_hash") or "") if live_on else "", {}, needed_gates(m)
+    optional = [g for g in ("owner_page",) if g not in needed] + (["ui_code", "ui_review"] if ui is False else [])  # a start of these says nothing
     for gate, (stage, prefix) in GATE_STAGES.items():
         st = of(stage)
         same_list = gate not in CASE_GATES or not frozen or st.get("cases_hash") == frozen
         passed[gate] = not st.get(prefix + "started_head") and same_list and fits(gate, st.get(prefix + "passed_head"))
         excused = gate == "owner_page" and page_may_fail and st.get("page_failed") is True
-        if not excused and not passed[gate] and (gate in needed_gates(m) or st.get(prefix + "started_head")):
+        if not excused and not passed[gate] and gate not in optional and (gate in needed or st.get(prefix + "started_head")):
             out.append(gate)
     # no UI file changed; or the pictures passed; or there was no new picture and the check from the code passed
     pictures = of("ui_review").get("status")
-    if not (pictures == "skipped" or passed["ui_review"] or (pictures == "done" and passed["ui_code"])) and "ui_review" not in out:
+    if not (ui is False or (ui is None and pictures == "skipped") or passed["ui_review"] or (pictures == "done" and passed["ui_code"])) and "ui_review" not in out:
         out.append("ui_review")
     return out
 
 
-def proved_head(m, covers=None):
-    """The head on which every gate that the mission needs has passed, else ""."""
+def proved_head(m, covers=None, ui=None):
+    """The head on which every gate that the mission needs has passed, else ""; covers and ui as in missing_gates."""
     m = m if isinstance(m, dict) else {}
     heads = []
     for gate in needed_gates(m):  # the review first: every change that counts runs it again
         stage, prefix = GATE_STAGES[gate]
         heads.append(((m.get("stages") or {}).get(stage) or {}).get(prefix + "passed_head") or "")
-    return next((h for h in dict.fromkeys(heads) if h and not missing_gates(m, h, covers)), "")
+    return next((h for h in dict.fromkeys(heads) if h and not missing_gates(m, h, covers, ui=ui)), "")

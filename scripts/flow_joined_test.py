@@ -93,7 +93,7 @@ class JoinedCase(StackCase):
 
     def precheck(self, *who, **results):
         m = self.load("c")
-        who = who or (("--head", m["wave"]["head"]) if m["flow"]["wave"] else ())
+        who = who or (("--head", m["wave"]["head"]) if (m.get("flow") or {}).get("wave") else ())
         return self.run_script("mission_ops.py", "precheck-verdict", "app", "c", *who, "--from",
                                self.result("precheck.json", **(results or dict(VC_01="pass", VC_02="pass", VC_03="pass"))))
 
@@ -601,6 +601,27 @@ class TwoMovesTest(OlderDefectTest):
         self.assertTrue(said.startswith("again: VC-01, VC-02, VC-03") and "older commit" in said, said)
         self.assertEqual(self.ops("base-needed", "c"), "run: VC-01, VC-02, VC-03")
         self.assertEqual(self.base_run(VC_01="pass", VC_02="fail", VC_03="fail"), "ok")
+
+
+class NewTextAfterAMoveTest(OlderDefectTest):
+    test_the_fix_comes_in_together_with_the_merge = test_a_dropped_loop_runs_the_precheck_and_the_page_again = None
+    test_a_stop_after_the_state_is_repaired_by_the_same_command = None
+
+    def test_a_case_with_a_new_text_ends_after_one_base_run(self):
+        self.parent_fix()
+        self.ops("stack-sync", "c")
+        self.assertEqual(self.base_run(VC_01="fail", VC_02="fail", VC_03="fail"), "ok")  # rows and "again" of commit 1
+        self.live_loop(VC_01="fail", VC_02="pass", VC_03="pass")
+        self.parent_fix(path="lib/a2.dart")
+        self.ops("stack-sync", "c")  # commit 2: VC-02 is no older defect, its row stays
+        self.stages("c", preflight={"writer": "wrong", "named": "VC-02", "status": "active"})
+        p = self.files("c", "cases.md")
+        self.write(p, self.read(p).replace("### VC-02 case 2", "### VC-02 another", 1))
+        self.ops("freeze-cases", "c")
+        self.stages("c", preflight={"writer": "done", "named": ""})
+        self.assertIn("VC-02", self.ops("base-needed", "c"))
+        self.assertEqual(self.base_run(VC_01="fail", VC_02="fail"), "ok")
+        self.assertEqual(self.code("base-needed"), 4)
 
 
 class RiskGateTest(JoinedCase):

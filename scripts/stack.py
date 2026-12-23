@@ -126,9 +126,18 @@ def covers_of(m):
     return covers
 
 
+def ui_now(m):
+    """Does the change have a UI file, on the head of now? None when git gives no answer."""
+    import mission_ops  # only here: mission_ops imports this module
+    try:
+        return bool(mission_ops.ui_files(m))
+    except (mission_ops.Refused, mission_ops.Failed):
+        return None
+
+
 def proved(slug, m):
     """The proved head of a mission, "" when there is none. A gate that gate-needed would skip counts as passed."""
-    head = flow_rules.proved_head(m, covers_of(m))
+    head = flow_rules.proved_head(m, covers_of(m), ui_now(m))
     return "" if head and built_on_closed(slug, m) else head
 
 
@@ -138,12 +147,14 @@ def risk_gate(slug, m):
     if not any((m.get("flow") or {}).values()):
         return []
     out = ["the merge of the missions that it is built on"] if m.get("stack") else []
+    if part(m, "pr", "draft") or part(m, "pr", "greptile_draft"):  # he can not merge a draft, or Greptile did not have its turn
+        out.append("the end of the draft")
     wt = worktree_of(m)
     if not wt:
         return out + ["the worktree"]
     if built_on_closed(slug, m):
         out.append("a new start without a closed mission")
-    return out + flow_rules.missing_gates(m, sha_of(wt, "HEAD"), covers_of(m), page_may_fail=True)
+    return out + flow_rules.missing_gates(m, sha_of(wt, "HEAD"), covers_of(m), page_may_fail=True, ui=ui_now(m))
 
 
 def risk_gate_line(missing):
@@ -417,11 +428,10 @@ def check_ready(slug, mid, m):
     """The owner may merge what is ready: every gate saw this commit, and GitHub has it."""
     if state.flow_on(m, "wave"):
         raise Stop(REFUSED, "a mission with a wave ends its draft with pr-ready")
-    wt, _, head = on_its_own(m)
-    seen = proved(slug, m)
-    # the review runs again after every change that counts, so when it does not, no gate does
-    if not seen or (seen != head and not covers_of(m)("review", seen, head)):
-        raise Stop(REFUSED, f"a gate did not pass {head[:10]}: gate-needed says which one must run; the PR stays a draft")
+    _, _, head = on_its_own(m)
+    missing = flow_rules.missing_gates(m, head, covers_of(m), page_may_fail=True, ui=ui_now(m))  # the same question as risk_gate
+    if missing:
+        raise Stop(REFUSED, f"a gate did not pass {head[:10]}: {', '.join(missing)}; the PR stays a draft")
     check_pushed(m)
 
 

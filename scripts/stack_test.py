@@ -617,7 +617,7 @@ class PullRequestTest(StackCase):
         m["stages"]["handoff"] = {"status": "pending"}
         self.change("c", stages=m["stages"])
         self.ops("stack-pr", "c", "--ready", code=3)
-        m["stages"]["handoff"]["status"] = "skipped"  # step 8b.2 writes this first (stack.md, End of the draft)
+        m["stages"]["handoff"]["status"], m["risk_tier"] = "skipped", "fast"  # step 8b.2 writes this first (stack.md, End of the draft)
         self.change("c", stages=m["stages"])
         self.ops("stack-pr", "c", "--ready")
 

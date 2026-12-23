@@ -419,7 +419,8 @@ UI_IMPORT = re.compile(r"""^\s*import\s+['"]package:flutter/(material|widgets|cu
 WEB_UI = (".tsx", ".jsx", ".css", ".scss")
 
 
-def cmd_ui_changed(a, m):
+def ui_files(m):
+    """The UI files in the change of the mission."""
     wt = stage(m, "worktree", "path")
     if not wt or not m.get("base_branch"):
         raise Refused("mission has no worktree path or base_branch")
@@ -432,6 +433,11 @@ def cmd_ui_changed(a, m):
             r = git(wt, "show", f"HEAD:{p}", check=False)  # a deleted file has no HEAD copy: path rule only
             if r.returncode == 0 and UI_IMPORT.search(r.stdout):
                 hits.append(p)
+    return hits
+
+
+def cmd_ui_changed(a, m):
+    hits = ui_files(m)
     print("\n".join(["yes", *hits]) if hits else "no")
 
 
@@ -1409,6 +1415,8 @@ def cmd_base_worktree(a, m):
 
     def used(stages):
         stages.setdefault("preflight", {}).update(commit=commit, worktree=path, ran_on=commit)  # ran_on = what this prover gets
+        again = stages["preflight"].get("again") or {}  # the cases that it runs wait for a result of this commit now
+        again.update({cid: commit for cid in stages["preflight"].get("asked_ids") or [] if cid in again})
         warnings.extend(check_worktree.tell_empty_list(stages))
 
     live_store(a, used)
@@ -1497,7 +1505,7 @@ def cmd_base_needed(a, m):
         return 4
     if ids:
         drop_part(a, "base-part.json")
-        live_store(a, lambda s: s.setdefault("preflight", {}).update(asked_hash=m["cases_hash"]))  # the list that the prover gets
+        live_store(a, lambda s: s.setdefault("preflight", {}).update(asked_hash=m["cases_hash"], asked_ids=ids))  # the list that the prover gets
     print(f"run: {', '.join(ids)}" if ids else "skip: every case has a base result")
     return 0 if ids else 4
 
