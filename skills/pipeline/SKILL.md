@@ -224,6 +224,12 @@ default does not touch a running mission. A mission without `flow` has all switc
      <repo-basename> <id> --station validate --question 'Ticket unclear: <one line>. Answer the
      questions on the page, or reply brainstorm to design it with the senior.' --detail
      <files>/validate.html`, then `events+="inbox item <item id>"`. End the turn.
+   - `UNCLEAR:` with `[not proven: <list>]` at the end of the body (a bug that no user, test or production
+     number shows, or a fix that helps nobody yet) → the same step, and the inbox item gets `--option 'Park the
+     mission' --option 'Build anyway'` (a bundle also keeps its `Drop unclear` option, B2) and the question starts
+     with 'Not proven that users meet this bug: <list>.' The whole mission waits. `Park the mission` → step 10
+     with the reason "parked at validate: not proven"; the tickets stay as they are. `Build anyway` → an answer
+     like any other text (below); a question that it leaves open gets the recommendation of the page.
    - The user's answer (chat, an ask, or the inbox): `brainstorm` (that word alone) → step 3
      (brainstorm). For a multi-ticket bundle, `drop <TICKET> ...` (or the `Drop unclear` option) →
      **Multi-ticket bundles**, B2. Any other text → `state.py file write <repo-basename> <id>
