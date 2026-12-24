@@ -80,6 +80,15 @@ each from the mission text or a reading (cite the file and line), never from a g
   Q5 States, modes and sibling parity: every mode, filter, group-by, toggle, empty/loading/error
      state, permission role, and sibling screen affected by this change is clear or covered by
      an existing pattern in the readings.
+A ticket that reports a bug gets a sixth question (the reproduced fault of a feature ticket does not):
+  Q6 Real today: something shows that real users meet the bug, and the fix helps them when it ships.
+     Proof is one of: a report of a user or customer, a reproduction in a running app or server (by
+     anyone, a tester too), a production number. "Found by reading the code" and "not reproduced" are not
+     proof; a note of an agent is not proof; the user's own words "build it" for this ticket are. No proof,
+     or a fix that changes nothing for users until work outside this mission ships → Missing. No default
+     fills Q6. Say which of the two it is, what the ticket says (quote it), how bad the bug is for the
+     user, and what the fix can break. The answers on the page are always `Park the mission` (stop, the
+     tickets stay as they are) and `Build anyway`, for a bundle with a clear ticket also `Drop unclear`.
 Write {validate_path}: one section per question with "Answered: <answer> (source)" or
 "Missing: <what is missing>". A question the readings answer counts as answered.
 Before you call anything Missing, look for the answer in this order, and name in the section what you
@@ -99,6 +108,7 @@ Observable acceptance, one of:
 - worker_done --outcome succeeded, body starts `CLEAR [tier: fast]` or `CLEAR [tier: full]`, --report-path {validate_path}.
 - worker_done --outcome succeeded, body starts `UNCLEAR: <n> questions — <one line>`,
   --report-path {validate_page}.
+  Q6 is Missing for a ticket → end the body with `[not proven: <T1>, <T2>]` (the ticket ids; the mission id without a ticket).
 ```
 
 ## senior (auto)
@@ -855,6 +865,7 @@ given (or direct concise answers when answering `validate` questions or `qa_conf
 When to escalate (`ESCALATE_HUMAN:`):
 - `validate` UNCLEAR has genuine product/business ambiguity that cannot be inferred from the
   codebase or epic context.
+- `validate` asks if a bug is real today (Q6, option `Park the mission`): always escalate, this choice is Phuc's.
 - `risk_gate` is High with an unmitigated regression, security, or data-loss risk.
 - Choosing an option would change product scope or drop a failed dependency (`epic_wait`) without
   clear evidence.

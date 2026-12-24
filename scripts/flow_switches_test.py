@@ -195,7 +195,14 @@ class AllOffTest(JoinedCase):
         # a mission without a stack: {base_ref} is origin/<base>; the blocks and roles of live cases are used only with their switch
         roles = now["references/roles.md"].replace("{base_ref}", "origin/{base_branch}")
         a, b = roles.index("## live cases: added blocks"), roles.index("## ticket post")
-        self.assertEqual(roles[:a] + roles[b:], was["references/roles.md"])
+        roles = roles[:a] + roles[b:]
+        # what also a mission with all switches off gets: a bug needs proof before the spec (validator Q6)
+        for start, end in (("A ticket that reports a bug gets a sixth question", "Write {validate_path}"),
+                           ("  Q6 is Missing for a ticket →", "```"), ("- `validate` asks if a bug is real today", "- `risk_gate` is High")):
+            self.assertEqual(roles.count(start), 1, start)
+            a = roles.index(start)
+            roles = roles[:a] + roles[roles.index(end, a):]
+        self.assertEqual(roles, was["references/roles.md"])
         skill = re.sub(r" `\{base_ref\}` \(what a diff starts from\).*?\(`stack\.ref`\)\.", "", now["SKILL.md"])
         skill = re.sub(r"(?m)^   3\. `flow\..*\n      `orca", "   3. `orca", skill)
         skill = re.sub(r"(?m)^(?:- |   )`flow\.(?:live_cases|wave|stack)`.*\n", "", skill)  # each new line starts with its switch
@@ -204,6 +211,11 @@ class AllOffTest(JoinedCase):
                     " (one that is older than `epic wait over <awaited>` or `started again on …` does not count)"):
             self.assertIn(new, skill)
             skill = skill.replace(new, "", 1)
+        a = skill.index("   - `UNCLEAR:` with `[not proven: <list>]`")
+        b = skill.index("   - The user's answer (chat, an ask, or the inbox)", a)
+        for words in ("--option 'Park the", "--option 'Build anyway'", "step 10"):
+            self.assertIn(words, skill[a:b])
+        skill = skill[:a] + skill[b:]
         # the choice of the launch form, and of an epic for its children: used only when the ask names a switch
         a = skill.index("- The ask has a line `flow: <name>=on`")
         b = skill.index("- The user asks to change the default", a)
