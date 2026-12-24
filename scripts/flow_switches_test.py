@@ -197,6 +197,8 @@ class AllOffTest(JoinedCase):
         a, b = roles.index("## live cases: added blocks"), roles.index("## ticket post")
         roles = roles[:a] + roles[b:]
         # what also a mission with all switches off gets: a bug needs proof before the spec (validator Q6)
+        self.assertEqual(roles.count(", and Q6 for a bug"), 1)
+        roles = roles.replace(", and Q6 for a bug", "")
         for start, end in (("A ticket that reports a bug gets a sixth question", "Write {validate_path}"),
                            ("  Q6 is Missing for a ticket →", "```"), ("- `validate` asks if a bug is real today", "- `risk_gate` is High")):
             self.assertEqual(roles.count(start), 1, start)
@@ -212,8 +214,8 @@ class AllOffTest(JoinedCase):
             self.assertIn(new, skill)
             skill = skill.replace(new, "", 1)
         a = skill.index("   - `UNCLEAR:` with `[not proven: <list>]`")
-        b = skill.index("   - The user's answer (chat, an ask, or the inbox)", a)
-        for words in ("--option 'Park the", "--option 'Build anyway'", "step 10"):
+        b = skill.index("   - `UNCLEAR:` → ", a)  # before the general case, so that it is seen first
+        for words in ("--option 'Park the mission' --option 'Build anyway'", "`Park the mission` → step 10 with the reason", "never\n     step 3"):
             self.assertIn(words, skill[a:b])
         skill = skill[:a] + skill[b:]
         # the choice of the launch form, and of an epic for its children: used only when the ask names a switch
