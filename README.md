@@ -5,7 +5,8 @@ mission state script. One mission (a Linear ticket, a feature, a bug) runs throu
 Orca workers: read > validate > spec > plan > tree > build > review. Validate checks the ticket:
 a clear ticket gets a spec written by the senior alone (its choices listed as Assumptions, which
 the reviewer checks against the ticket); an unclear one stops with one factory inbox item, and so does
-a bug that nothing shows to be real (no user report, no reproduction, no production number).
+a bug with no proof (no user report, no reproduction, no production number) or with a fix that helps
+nobody until other work ships.
 Say "brainstorm" to design the spec with the senior in its terminal instead.
 
 ## Install

@@ -217,6 +217,13 @@ default does not touch a running mission. A mission without `flow` has all switc
    `worker_done`, release it and act on the first word of its body:
    - `CLEAR` → record `risk_tier=fast` when the body contains `[tier: fast]` (else `risk_tier=full`),
      `stages.validate.status=done stages.validate.verdict=clear stages.validate.path=<files>/validate.md`, step 3 (auto).
+   - `UNCLEAR:` with `[not proven: <list>]` at the end of the body (look for it first; a bug that no user, test
+     or production number shows, or a fix that helps nobody yet) → the `UNCLEAR:` step below, with two changes:
+     the inbox item gets `--option 'Park the mission' --option 'Build anyway'` (a bundle also keeps its `Drop
+     unclear` option, B2) and the question starts with 'Not proven that users meet this bug: <list>.' The whole
+     mission waits. The answer `Park the mission` → step 10 with the reason "parked at validate: not proven", never
+     step 3; the tickets stay as they are. `Build anyway` → an answer like any other text (below); a question that
+     it leaves open gets the recommendation of the page.
    - `UNCLEAR:` → `stages.validate.status=waiting_user stages.validate.verdict=unclear
      note="validate: <n> questions" attention.reason="Ticket unclear: <one line>"` (no
      `attention.terminal`: no terminal waits), tell the user the one line and the page
@@ -224,12 +231,6 @@ default does not touch a running mission. A mission without `flow` has all switc
      <repo-basename> <id> --station validate --question 'Ticket unclear: <one line>. Answer the
      questions on the page, or reply brainstorm to design it with the senior.' --detail
      <files>/validate.html`, then `events+="inbox item <item id>"`. End the turn.
-   - `UNCLEAR:` with `[not proven: <list>]` at the end of the body (a bug that no user, test or production
-     number shows, or a fix that helps nobody yet) → the same step, and the inbox item gets `--option 'Park the
-     mission' --option 'Build anyway'` (a bundle also keeps its `Drop unclear` option, B2) and the question starts
-     with 'Not proven that users meet this bug: <list>.' The whole mission waits. `Park the mission` → step 10
-     with the reason "parked at validate: not proven"; the tickets stay as they are. `Build anyway` → an answer
-     like any other text (below); a question that it leaves open gets the recommendation of the page.
    - The user's answer (chat, an ask, or the inbox): `brainstorm` (that word alone) → step 3
      (brainstorm). For a multi-ticket bundle, `drop <TICKET> ...` (or the `Drop unclear` option) →
      **Multi-ticket bundles**, B2. Any other text → `state.py file write <repo-basename> <id>

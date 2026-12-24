@@ -56,7 +56,7 @@ Reads the ticket before any design work. Two verdicts, nothing else:
 
 | First word of the body | Meaning | Coordinator does |
 |---|---|---|
-| `CLEAR` | the ticket and the readings answer the 5 questions (optional `[tier: fast]` for small, low-risk changes; default `full`) | starts "senior (auto)" with `risk_tier=fast\|full` |
+| `CLEAR` | the ticket and the readings answer the 5 questions, and Q6 for a bug (optional `[tier: fast]` for small, low-risk changes; default `full`) | starts "senior (auto)" with `risk_tier=fast\|full` |
 | `UNCLEAR:` | at least one question has no answer in the ticket or the readings | stops; one factory inbox item with the questions page |
 
 ```
