@@ -43,7 +43,7 @@ still merge on top. The table below shows the Claude default preset as reference
 | orderer (epic) | opus | low | `path:<repo>` | epic.md + relations.json + each child's plan | `--report-path` order.json (writes order.html), body `ORDER: <n> waits` |
 | plan re-check (epic) | opus | low | mission worktree | spec + plan + the merges it waited for | body `PLAN_OK`, `PLAN_UPDATED` + `tasks:` line, `SPEC_STALE: <line>` or `FAILED: <line>` |
 | qa draft | opus | low | mission worktree | ticket, PR, diff | body `PUBLISHED: <url>` (page published, ticket comment posted) or `CONFIRM: <n>` (not published); `--report-path` the page |
-| advisor (autopilot) | claude-fable-5-2 | medium | `path:<repo>` (`--keep-open`, reused via `--terminal`) | mission/epic, spec, plan, detail page, `advisor-log.md` | body `DECISION: <option or answer>` or `ESCALATE_HUMAN: <reason>`; `--report-path` decision note |
+| advisor (autopilot) | claude-opus-5-6 | high | `path:<repo>` (`--keep-open`, reused via `--terminal`) | mission/epic, spec, plan, detail page, `advisor-log.md` | body `DECISION: <option or answer>` + `CONFIDENCE: high`, or `ESCALATE_HUMAN: <reason>`; `--report-path` decision note |
 | discuss (inbox Q&A) | opus | low | worktree or `path:<repo>` (`--keep-open`, reused via `--terminal`) | detail page, spec, diff, inbox thread | body `REPLIED: <summary>`; `--report-path` reply text |
 
 Task-spec templates: `references/roles.md`. Role agent/model/effort config: `references/providers.json` + `references/roles.json` (global provider in `~/.claude/pipeline/provider.json`, per-role overrides in `~/.claude/pipeline/roles.json`; resolve with `python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py role get <role> [--mission <slug> <id>]`). Fill every `{placeholder}`; a worker sees only its spec. `{base_ref}` (what a diff starts from) = `origin/<base_branch>`; only when the state has the field `stack`, it is `stack/<id>` (`stack.ref`). In every role `{plugin_root}` = `${CLAUDE_PLUGIN_ROOT}`, `{slug}` = `<repo-basename>`, `{id}` = the mission id.
@@ -515,7 +515,7 @@ default does not touch a running mission. A mission without `flow` has all switc
       `stages.handoff.risk=High`, no `gate-pass`, and tell the user the page failed. Score the page (a script, no model): `node
       ~/brain/evals/agent-work-handoff/grade.mjs <page> - -` prints JSON; record
       `stages.handoff.score=<its score>` (no `score` key or a failure: leave it empty).
-   3. **Risk gate.** `<k>` = the number in the first line of `<files>/not-checked.md` (0 when there is no file). Low →
+   3. **Risk gate.** (`autopilot=true` and Low or Medium: Auto-pilot (Advisor) first.) `<k>` = the number in the first line of `<files>/not-checked.md` (0 when there is no file). Low →
       `stages.handoff.status=done note="ready: risk Low; merge when you like"`; k > 0 → add `; <k> not checked` to the
       note, and a notice with the path of the list.
       Medium or High → `stages.handoff.status=waiting_user attention.reason="risk <level>: <line>"` (no
@@ -525,7 +525,7 @@ default does not touch a running mission. A mission without `flow` has all switc
       then `events+="inbox item <item id>"`. The user's word, in one step: `stages.handoff.status=done
       attention=null stages.handoff.decision=<merge|fix>` and `escalate-close --item` (skipped for an Inbox answer); then "I will merge" →
       `note="ready: risk <level> reviewed; merge when you like"`; "Fix first" or other text → **Back to build**
-      (step 8c) with gate `risk_gate`, `--report` the owner page and `--user-text` their text. You never merge.
+      (step 8c) with gate `risk_gate`, `--report` the owner page and `--user-text` their text. You never merge, except with `advisor-merge` in Auto-pilot.
 8c. **Back to build** (any gate's FIX: reviewer, Greptile, precheck, UI/UX reviewer, risk gate, a merge conflict,
    a changed early choice, or "Request fix"; Phuc, 2026-12-10). In one step:
    1. `mission_ops.py gate-block <repo-basename> <id> --gate <gate> --line '<the one line>' [--report <path>]...
@@ -867,10 +867,14 @@ per mission or epic from the Factory Inbox (`autopilot: true` in the launch or s
 Mid-flight toggle ask (`Set autopilot on|off for mission|epic <slug>/<id>`): update `autopilot`
 with `state.py set` (for an epic, also update all its open children) and reply.
 
-- **Interception (all stations):** Whenever a mission with `autopilot=true` reaches any stop that
-  would call `state.py escalate` (`validate`, `implementer_failed`, `review`, `greptile`,
-  `precheck`, `ui_review`, `risk_gate`, `recheck`, `epic_wait`, `qa_confirm`, `escalation`,
-  `question`):
+- **Who decides (Phuc, 2026-12-30, after the backtest):** the Advisor follows
+  `skills/pipeline/references/advisor-profile.md` and decides alone only at `review`, `qa_confirm` and
+  `risk_gate` (Low and Medium, base `VNEXT_DEV`), and only with high confidence. `state.py` enforces it
+  (`ADVISOR_SOLO`). Every other stop goes to Phuc with the normal `state.py escalate`, also with autopilot
+  on: do not start the Advisor for it. This includes a High `risk_gate`.
+- **Interception (`review`, `qa_confirm`, `risk_gate`):** Whenever a mission with `autopilot=true` reaches a stop
+  that would call `state.py escalate` with one of these stations. At `risk_gate` this is step 8b.3 for Medium **and**
+  Low (also the fast lane), when `base_branch` is `VNEXT_DEV`: options `I will merge` and `Fix first`.
   1. Check loop caps: `state.py count <slug> <id> advisor_station:<station>` (limit 2) and
      `state.py count <slug> <id> advisor_total` (limit 8). Either exits 5 → fall back to normal
      human `state.py escalate` + notice `"autopilot loop cap reached at <station>"`.
@@ -885,12 +889,24 @@ with `state.py set` (for an epic, also update all its open children) and reply.
      spawn a fresh one. Record `advisor.dispatches+=<dispatchId>` and a lane `advisor <station>`.
 - **Verdict (`worker_done`):** Settle `advisor.settled+=<dispatchId>`. Do **not** close the
   Advisor terminal (keep it open for reuse until Finish/Abort or Epic E6). Act on the first word:
-  - `DECISION: <text>` → append one summary line to `advisor-log.md` (`state.py file append`),
+  - `DECISION: <text>` with the line `CONFIDENCE: high` → first
     write a closed audit item (`state.py escalate <slug> <id> --station <station> --question ...
-    --detail <decision_path> --resolved-by advisor --decision '<text>'`), log
+    --detail <decision_path> --resolved-by advisor --decision '<text>' --confidence high`). Exit 3 → it is not
+    a decision: treat it as `ESCALATE_HUMAN` with the printed reason. Exit 0 →
+    append one summary line to `advisor-log.md` (`state.py file append`), log
     `events+="advisor (<station>): <text>"`, and execute the exact branch as if Phuc answered
-    `<text>`. (At `risk_gate`, `I will merge` clears the stop into Phuc's merge queue; you never merge.)
-  - `ESCALATE_HUMAN: <reason>` → fall back to normal human `state.py escalate`, prefixing the
+    `<text>`.
+    At `risk_gate` (`I will merge`): `stages.handoff.status=done stages.handoff.decision=merge stage=ready
+    attention=null`, then **Merge without Phuc**: `mission_ops.py advisor-merge <slug> <id>`. Phuc gave this
+    permission on 2026-12-30 for autopilot missions: no new yes is needed. It is the only merge you do without his word;
+    never use `gh pr merge` for it. Exit 0 → `events+="advisor merged PR #<n>"`, a notice, and the merge watcher does
+    the rest (QA draft, Finish). Exit 3 → it is not allowed or something changed: put the printed reason in a normal
+    `state.py escalate` for `risk_gate` (GitHub says `mergeable=UNKNOWN` or a check still runs → once more after 2 minutes
+    first; `CONFLICTING` → **Back to build** with gate `conflict`). Any other exit → a notice and the normal escalate.
+  - `DECISION: <text>` with another confidence, or with no `CONFIDENCE:` line → as `ESCALATE_HUMAN`, reason
+    `<level> confidence, it would answer: <text>`.
+  - `ESCALATE_HUMAN: <reason>` at a Low `risk_gate` → no card: the note of step 8b.3 ("merge when you like") and a notice with
+    the reason. At any other stop → fall back to normal human `state.py escalate`, prefixing the
     question with `[Advisor escalated: <reason>]` and noting the decision file in `events+=`.
   - `failed` or missing verdict word → mark lane failed, post a notice, fall back to human `state.py escalate`.
   - If epic and `epic.advisor.queue` is non-empty, pop and dispatch the next queued stop.
@@ -1066,7 +1082,7 @@ and do what it asks, as if the user typed it, then `orca orchestration reply --i
      --role agent --text '<summary>'` so it appears in the mission thread.
   4. **Explicit user-triggered Merge PR** (subject `Merge PR for <id>`, body starts `Merge PR for
      mission <slug>/<id>`): this is an explicit user merge command from the dashboard (you still
-     never merge autonomously). Reply immediately (`merging PR for <slug>/<id>`) and `handled answer`,
+     never merge autonomously, except with `advisor-merge` in Auto-pilot). Reply immediately (`merging PR for <slug>/<id>`) and `handled answer`,
      then merge the PR with `gh pr merge <number> --repo <owner_repo> --<method> --delete-branch`
      (default `--merge`). Method `squash` → do not merge yet: his rule is never to squash, so ask once with
      `state.py escalate <slug> <id> --station question --question 'Squash PR #<n>? Your rule is a merge commit.'

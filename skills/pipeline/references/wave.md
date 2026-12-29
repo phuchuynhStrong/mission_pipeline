@@ -184,7 +184,7 @@ running: a notice. Then the result line, and arm `wave-watch` again while a chec
      A finding of the old picture review stays open when the new precheck leaves no pictures.
    - **Abort mission** → `wave-end --reason aborted`, then step 10.
 
-**Autopilot:** the card is one stop with one station: the advisor gets the question, the options of point 2 and the page. Act on its decision as on his word.
+**Autopilot:** the station of this card decides who answers (SKILL.md, Auto-pilot). At `review` the advisor gets the question, the options of point 2 and the page. Act on its high-confidence decision as on his word. Any other station goes to Phuc.
 
 ## W7. One fix round
 

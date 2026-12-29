@@ -73,6 +73,12 @@ STAGES = ["read", "validate", "scope", "spec", "plan", "queue", "preflight", "wo
 # Mission counters and their limits (design 5.8). `gate:<stage>:<round>` uses the limit of `gate`.
 LIMITS = {"fix_review": 2, "fix_verify": 2, "spec_returns": 1, "preflight_reruns": 1, "tier_raises": 1, "gate": 1,
           "advisor_station": 2, "advisor_total": 8}
+# The advisor decides alone only here and only with high confidence (Phuc, 2026-12-30, after the backtest).
+# At risk_gate its one answer is the merge, and only inside advisor_merge_limits.
+ADVISOR_SOLO = ("review", "qa_confirm", "risk_gate")
+ADVISOR_MERGE = "I will merge"
+ADVISOR_MERGE_BASE = "VNEXT_DEV"
+ADVISOR_MERGE_RISKS = ("Low", "Medium")  # High is always the user's
 TERMINAL = ["done", "aborted"]  # stage values the board treats as closed; "ready" (PR open, waiting merge) is still open
 COORD = os.path.join(ROOT, "coordinator.json")  # the coordinator's saved Run, shared by every mission
 RAW_LISTS = ("dispatches", "settled", "advisor.dispatches", "advisor.settled")  # Orca ids: append as given, never parse_value
@@ -1126,6 +1132,31 @@ def read_choices(p):
     return out
 
 
+def advisor_merge_limits(m):
+    """Why the advisor may not merge this mission; "" = it may. mission_ops.py advisor-merge asks again before the merge."""
+    risk = ((m.get("stages") or {}).get("handoff") or {}).get("risk")
+    if m.get("autopilot") is not True:
+        return "autopilot is off"
+    if m.get("base_branch") != ADVISOR_MERGE_BASE:
+        return f"the base branch is not {ADVISOR_MERGE_BASE}"
+    if risk not in ADVISOR_MERGE_RISKS:
+        return f"risk {risk or 'unknown'}: the merge is the user's"
+    return ""
+
+
+def advisor_refusal(station, m, decision, confidence):
+    """Why this answer of the advisor is no decision; "" = it is one."""
+    if station not in ADVISOR_SOLO:
+        return f"the advisor does not decide at {station}"
+    if confidence != "high":
+        return "the advisor decides only with --confidence high"
+    if not (decision or "").strip():
+        return "--decision is empty"
+    if station == "risk_gate":
+        return advisor_merge_limits(m) if decision == ADVISOR_MERGE else f"at risk_gate the advisor answers only '{ADVISOR_MERGE}'"
+    return ""
+
+
 def cmd_escalate(a):
     choices = read_choices(a.choices) if getattr(a, "choices", None) else None
     if choices and a.station != "early_choices":
@@ -1183,6 +1214,11 @@ def cmd_escalate(a):
     else:
         route = {"kind": "outside_ask", "run_id": run_id}
     resolved_by = getattr(a, "resolved_by", None)
+    if resolved_by == "advisor":
+        why = "no mission" if is_general else advisor_refusal(station, m, a.decision, a.confidence)
+        if why:
+            print(f"refused: {why}; send the stop to the user", file=sys.stderr)
+            sys.exit(3)
     if not resolved_by:
         # One pending item per mission and station (for missionless items, dedup only identical open question).
         for p, old in read_items():
@@ -1246,6 +1282,8 @@ def cmd_escalate(a):
         item["detail_snapshot"] = detail_snapshot
     if resolved_by:
         item["resolved_by"] = resolved_by
+        if a.confidence:
+            item["confidence"] = a.confidence
     write_item(os.path.join(d, f"{iid}.json"), item)
     if not resolved_by:
         maybe_autostart_inbox()
@@ -2794,7 +2832,8 @@ def main():
     es.add_argument("--recommendation"); es.add_argument("--detail")
     es.add_argument("--msg-id"); es.add_argument("--from-handle")
     es.add_argument("--choices")  # early_choices: the file that `mission_ops.py choices` wrote
-    es.add_argument("--resolved-by"); es.add_argument("--decision"); es.set_defaults(fn=cmd_escalate)
+    es.add_argument("--resolved-by"); es.add_argument("--decision")
+    es.add_argument("--confidence", choices=["high", "medium", "low"]); es.set_defaults(fn=cmd_escalate)
     ec = sub.add_parser("escalate-close"); ec.add_argument("slug", nargs="?"); ec.add_argument("id", nargs="?")
     ec.add_argument("--general", action="store_true"); ec.add_argument("--reason")
     ec.add_argument("--item"); ec.set_defaults(fn=cmd_escalate_close)

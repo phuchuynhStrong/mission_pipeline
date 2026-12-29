@@ -843,6 +843,76 @@ expected: the note is in the list
 PLAN_OK = "<!-- case-tasks:start -->\nVC-01: T1\n<!-- case-tasks:end -->\ntier: mobile\n"
 
 
+class AdvisorMergeTest(OpsCase):
+    def ready(self, item=None, pr=None, **fields):
+        git("-C", self.repo, "push", "-q", "origin", "main:VNEXT_DEV")
+        git("-C", self.repo, "fetch", "-q", "origin")
+        self.head = git("-C", self.wt, "rev-parse", "HEAD").stdout.strip()
+        self.mission()
+        p = os.path.join(self.root, "app", "m1.json")
+        m = json.loads(self.read(p))
+        m.update(autopilot=True, base_branch="VNEXT_DEV", stage="ready", **fields)
+        for name in ("review", "pr", "precheck", "handoff"):
+            m["stages"].setdefault(name, {}).update(status="done", passed_head=self.head)
+        m["stages"]["ui_review"] = {"status": "skipped", "passed_head": self.head, "code_passed_head": self.head}
+        m["stages"]["handoff"].setdefault("risk", "Medium")
+        self.write(p, json.dumps(m))
+        self.path = p
+        it = {"id": "i1", "created": "2099-01-01T00:00:00+07:00", "station": "risk_gate", "status": "closed", "resolved_by": "advisor",
+              "mission": {"repo_slug": "app", "id": "m1"}, "answer": {"text": "I will merge"}, **(item or {})}
+        self.write(os.path.join(self.root, "escalations", "i1.json"), json.dumps(it))
+        view = {"state": "OPEN", "isDraft": False, "baseRefName": "VNEXT_DEV", "headRefOid": self.head, "mergeable": "MERGEABLE",
+                "reviewDecision": "", "statusCheckRollup": [{"name": "protected areas", "conclusion": "SUCCESS"}], **(pr or {})}
+        self.log = os.path.join(self.home, "gh.log")
+        self.fake_gh(f"echo \"$@\" >> '{self.log}'\n[ \"$2\" = view ] && cat <<'EOF'\n{json.dumps(view)}\nEOF\nexit 0\n")
+
+    def change(self, fn):
+        m = json.loads(self.read(self.path))
+        fn(m)
+        self.write(self.path, json.dumps(m))
+
+    def refused(self, words):
+        r = self.ops("advisor-merge", "app", "m1")
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn(words, r.stderr)
+        self.assertNotIn("pr merge", self.read(self.log) if os.path.exists(self.log) else "")
+
+    def test_merges_with_a_merge_commit_on_the_checked_head(self):
+        self.ready()
+        r = self.ops("advisor-merge", "app", "m1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"pr merge 7 --repo o/r --merge --match-head-commit {self.head}\n", self.read(self.log))
+
+    def test_refuses_outside_its_limits(self):
+        for words, fn in (("autopilot is off", lambda m: m.update(autopilot=False)),
+                          ("not VNEXT_DEV", lambda m: m.update(base_branch="main")),
+                          ("risk High", lambda m: m["stages"]["handoff"].update(risk="High")),
+                          ("risk unknown", lambda m: m["stages"]["handoff"].pop("risk")),
+                          ("not ready", lambda m: m.update(stage="pr")),
+                          ("precheck", lambda m: m["stages"]["precheck"].pop("passed_head"))):
+            with self.subTest(words):
+                self.ready()
+                self.change(fn)
+                self.refused(words)
+
+    def test_refuses_without_its_word_on_this_head(self):
+        for item in ({"resolved_by": None}, {"answer": {"text": "Fix first"}}, {"station": "review"},
+                     {"created": "2000-01-01T00:00:00+07:00"}, {"mission": {"repo_slug": "app", "id": "m2"}}):
+            with self.subTest(item):
+                self.ready(item=item)
+                self.refused("no merge decision of the advisor")
+
+    def test_refuses_what_github_does_not_allow(self):
+        for words, pr in (("not open", {"state": "MERGED"}), ("not open", {"isDraft": True}), ("does not go to", {"baseRefName": "main"}),
+                          ("another newest commit", {"headRefOid": "f" * 40}), ("mergeable=CONFLICTING", {"mergeable": "CONFLICTING"}),
+                          ("mergeable=UNKNOWN", {"mergeable": "UNKNOWN"}), ("asked for changes", {"reviewDecision": "CHANGES_REQUESTED"}),
+                          ("not green: ci", {"statusCheckRollup": [{"name": "ci", "conclusion": "FAILURE"}]}),
+                          ("not green: ci", {"statusCheckRollup": [{"name": "ci", "status": "IN_PROGRESS", "conclusion": ""}]})):
+            with self.subTest(words):
+                self.ready(pr=pr)
+                self.refused(words)
+
+
 class GreptileWaitTest(OpsCase):
     def gh_rows(self, login, at):
         row = json.dumps([[{"user": {"login": login}, "updated_at": at, "submitted_at": at}]])

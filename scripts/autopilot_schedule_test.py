@@ -69,7 +69,7 @@ class StateAutopilotTest(unittest.TestCase):
     def test_escalate_resolved_by_advisor_writes_closed_audit_item(self):
         run_state(self.home, "new", "app", "wbs-3", "--run-id", "run_1", "--ticket", "WBS-3")
         r = run_state(self.home, "escalate", "app", "wbs-3", "--station", "review",
-                      "--question", "Fix lint?", "--resolved-by", "advisor", "--decision", "Fix")
+                      "--question", "Fix lint?", "--resolved-by", "advisor", "--decision", "Fix", "--confidence", "high")
         self.assertEqual(r.returncode, 0, r.stderr)
         iid = r.stdout.strip()
         with open(os.path.join(self.home, "escalations", f"{iid}.json")) as f:
@@ -78,6 +78,44 @@ class StateAutopilotTest(unittest.TestCase):
         self.assertEqual(item["resolved_by"], "advisor")
         self.assertEqual(item["answer"]["text"], "Fix")
         self.assertEqual(item["closed_reason"], "resolved by advisor")
+        self.assertEqual(item["confidence"], "high")
+
+    def test_advisor_decides_alone_only_at_its_stations_with_high_confidence(self):
+        run_state(self.home, "new", "app", "wbs-4", "--run-id", "run_1", "--ticket", "WBS-4")
+
+        def ask(station, *extra):
+            return run_state(self.home, "escalate", "app", "wbs-4", "--station", station, "--question", "Q?",
+                             "--resolved-by", "advisor", *extra)
+
+        for station in ("precheck", "validate", "ui_review", "question", "early_choices"):
+            r = ask(station, "--decision", "Continue", "--confidence", "high")
+            self.assertEqual(r.returncode, 3, station)
+            self.assertIn("does not decide at", r.stderr)
+        for extra in (["--decision", "Fix"], ["--decision", "Fix", "--confidence", "medium"],
+                      ["--decision", "Fix", "--confidence", "low"], ["--confidence", "high"],
+                      ["--decision", " ", "--confidence", "high"]):
+            self.assertEqual(ask("review", *extra).returncode, 3, extra)
+        folder = os.path.join(self.home, "escalations")
+        self.assertEqual(os.listdir(folder) if os.path.isdir(folder) else [], [])  # a refusal writes nothing
+        self.assertEqual(ask("qa_confirm", "--decision", "Publish", "--confidence", "high").returncode, 0)
+
+    def test_advisor_merge_decision_needs_autopilot_base_and_risk(self):
+        run_state(self.home, "new", "app", "wbs-5", "--run-id", "run_1", "--ticket", "WBS-5")
+
+        def code(decision="I will merge", **fields):
+            state = {"autopilot": "true", "base_branch": "VNEXT_DEV", "stages.handoff.risk": "Medium", **fields}
+            r = run_state(self.home, "set", "app", "wbs-5", *(f"{k}={v}" for k, v in state.items()))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return run_state(self.home, "escalate", "app", "wbs-5", "--station", "risk_gate", "--question", "Q?", "--resolved-by",
+                             "advisor", "--decision", decision, "--confidence", "high").returncode
+
+        self.assertEqual(code(), 0)
+        self.assertEqual(code(**{"stages.handoff.risk": "Low"}), 0)
+        self.assertEqual(code(**{"stages.handoff.risk": "High"}), 3)
+        self.assertEqual(code(**{"stages.handoff.risk": "null"}), 3)
+        self.assertEqual(code(autopilot="false"), 3)
+        self.assertEqual(code(base_branch="release/x"), 3)
+        self.assertEqual(code(decision="Fix first"), 3)
 
 
 class WatchdogSchedulesTest(unittest.TestCase):
