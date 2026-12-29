@@ -192,6 +192,15 @@ class AllOffTest(JoinedCase):
     def test_the_texts_of_the_workers_and_of_the_coordinator(self):
         refs = os.path.join("skills", "pipeline")
         was, now = ({n: self.read(os.path.join(root, refs, n)) for n in ("SKILL.md", "references/roles.md")} for root in (self.old.name, REPO))
+        # the advisor works only with autopilot=true, so its role, its section and its table row may change
+        for text in (was, now):
+            for name, start, end in (("references/roles.md", "## advisor\n", "## discuss\n"), ("SKILL.md", "## Auto-pilot (Advisor)\n", "## Waiting\n")):
+                a = text[name].index(start)
+                text[name] = text[name][:a] + text[name][text[name].index(end, a):]
+            text["SKILL.md"] = re.sub(r"(?m)^\| advisor \(autopilot\).*\n", "", text["SKILL.md"])
+        for new in (" (`autopilot=true` and Low or Medium: Auto-pilot (Advisor) first.)", ", except with `advisor-merge` in Auto-pilot"):
+            self.assertIn(new, now["SKILL.md"])
+            now["SKILL.md"] = now["SKILL.md"].replace(new, "")
         # a mission without a stack: {base_ref} is origin/<base>; the blocks and roles of live cases are used only with their switch
         roles = now["references/roles.md"].replace("{base_ref}", "origin/{base_branch}")
         a, b = roles.index("## live cases: added blocks"), roles.index("## ticket post")
@@ -200,7 +209,7 @@ class AllOffTest(JoinedCase):
         self.assertEqual(roles.count(", and Q6 for a bug"), 1)
         roles = roles.replace(", and Q6 for a bug", "")
         for start, end in (("A ticket that reports a bug gets a sixth question", "Write {validate_path}"),
-                           ("  Q6 is Missing for a ticket →", "```"), ("- `validate` asks if a bug is real today", "- `risk_gate` is High")):
+                           ("  Q6 is Missing for a ticket →", "```")):
             self.assertEqual(roles.count(start), 1, start)
             a = roles.index(start)
             roles = roles[:a] + roles[roles.index(end, a):]

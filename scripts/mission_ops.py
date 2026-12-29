@@ -22,6 +22,7 @@
   mission_ops.py confirm-count <slug> <id>           # open CONFIRM boxes in <files>/qa-handoff.html
   mission_ops.py greptile-delay <slug> <id> [--seconds 300]
   mission_ops.py merge-watch <slug> <id> [--interval 300] [--deadline 21600]
+  mission_ops.py advisor-merge <slug> <id>           # autopilot: merge commit into VNEXT_DEV on the advisor's word; exit 3 = not allowed, with the reason
   mission_ops.py gate <slug> <id> <read|spec|cases|plan|verify> [--repo key=path ...]
                                                      # one line: `pass` (exit 0) or `fail <n> <path>` (exit 1)
   mission_ops.py spec-check <slug> <id>              # Intent Contract audit -> spec-check.json (exit 1 on error)
@@ -44,7 +45,7 @@ bad mission, 2 merge-watch timeout, 1 prep-status not committed, a gate that fai
 passes its exit code through with its output on stderr. A gate reads only and writes only its own error file
 `gate-<stage>.md` and the pattern log; `freeze-cases`, the live, wave and stack commands write mission state. Never --force, --no-verify or --amend.
 """
-import argparse, http.client, json, os, re, shutil, subprocess, sys, time, urllib.parse, urllib.request
+import argparse, datetime, http.client, json, os, re, shutil, subprocess, sys, time, urllib.parse, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)  # python3 -I drops the script folder
@@ -974,6 +975,57 @@ def cmd_risk_gate(a, m):
         print(stack.risk_gate_line(missing), file=sys.stderr)
         return 3
     print("ready for the risk gate")
+
+
+def advisor_word(a, m, head):
+    """Is the newest risk_gate item of the mission the advisor's merge decision, made on this head?"""
+    items = [i for _, i in state.read_items() if state.of_mission(i, a.slug, a.id) and i.get("station") == "risk_gate"]
+    last = max(items, key=lambda i: i.get("created") or "", default={})
+    if last.get("resolved_by") != "advisor" or (last.get("answer") or {}).get("text") != state.ADVISOR_MERGE:
+        return False
+    made = int(git(stage(m, "worktree", "path"), "show", "-s", "--format=%ct", head).stdout.strip())
+    return datetime.datetime.fromisoformat(last["created"]).timestamp() >= made
+
+
+def cmd_advisor_merge(a, m):
+    """The one merge without the user (Phuc, 2026-12-30). Each limit is checked here again, on the newest commit. Never squash,
+    never --admin; --match-head-commit refuses a commit that came after the checks."""
+    why = state.advisor_merge_limits(m)
+    if why:
+        raise Refused(why)
+    wt, n, repo = stage(m, "worktree", "path"), pr_number(m), m.get("owner_repo") or ""
+    if not wt or not OWNER_REPO.fullmatch(repo):
+        raise Refused("mission has no worktree path or no owner_repo")
+    if m.get("stage") != "ready" or m.get("stack"):
+        raise Refused("the mission is not ready for a merge")
+    head = git(wt, "rev-parse", "HEAD").stdout.strip()
+    missing = flow_rules.missing_gates(m, head, stack.covers_of(m), ui=stack.ui_now(m))
+    if missing:
+        raise Refused(f"not passed on the newest commit: {', '.join(missing)}")
+    if not advisor_word(a, m, head):
+        raise Refused("no merge decision of the advisor for the newest commit")
+    r = subprocess.run(["gh", "pr", "view", n, "--repo", repo, "--json",
+                        "state,isDraft,baseRefName,headRefOid,mergeable,reviewDecision,statusCheckRollup"],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        raise Failed(r.returncode, r.stderr)
+    pr = json.loads(r.stdout)
+    # a check run has status + conclusion, a commit status has only state
+    bad = [c.get("name") or c.get("context") or "?" for c in pr.get("statusCheckRollup") or []
+           if (c.get("conclusion") or c.get("state") or "") not in ("SUCCESS", "NEUTRAL", "SKIPPED")]
+    for ok, line in ((pr.get("state") == "OPEN" and not pr.get("isDraft"), "the pull request is not open"),
+                     (pr.get("baseRefName") == state.ADVISOR_MERGE_BASE, f"the pull request does not go to {state.ADVISOR_MERGE_BASE}"),
+                     (pr.get("headRefOid") == head, "the pull request has another newest commit than the worktree"),
+                     (pr.get("mergeable") == "MERGEABLE", f"GitHub says mergeable={pr.get('mergeable')}"),
+                     (pr.get("reviewDecision") != "CHANGES_REQUESTED", "a reviewer asked for changes"),
+                     (not bad, f"checks not green: {', '.join(bad)}")):
+        if not ok:
+            raise Refused(line)
+    r = subprocess.run(["gh", "pr", "merge", n, "--repo", repo, "--merge", "--match-head-commit", head],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        raise Failed(r.returncode, r.stderr or r.stdout)
+    print(f"merged PR {n} ({a.id}) into {state.ADVISOR_MERGE_BASE} at {head[:10]} on the advisor's word")
 
 
 def cmd_merge_watch(a, m):
@@ -1959,7 +2011,7 @@ def main():
                      ("greptile-delay", cmd_greptile_delay), ("greptile-wait", cmd_greptile_wait),
                      ("ticket-pack", cmd_ticket_pack), ("choices", cmd_choices), ("choices-answer", cmd_choices_answer),
                      ("base-check", cmd_base_check), ("precheck-verdict", cmd_precheck_verdict),
-                     ("gate-pass", cmd_gate_pass), ("gate-needed", cmd_gate_needed), ("risk-gate", cmd_risk_gate), ("merge-watch", cmd_merge_watch),
+                     ("gate-pass", cmd_gate_pass), ("gate-needed", cmd_gate_needed), ("risk-gate", cmd_risk_gate), ("merge-watch", cmd_merge_watch), ("advisor-merge", cmd_advisor_merge),
                      *((name, cmd_stack) for name in stack.COMMANDS)):
         s = sub.add_parser(name)
         s.add_argument("slug")

@@ -96,7 +96,9 @@ orca orchestration worker-start --spec-file <path> --task-title "advisor <id-or-
 orca orchestration worker-start --spec-file <path> --task-title "advisor <id-or-eid> #<n>" \
   --terminal <advisor_handle> --run <shared> --json                                       # reuse for subsequent keypoints
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/state.py escalate <slug> <id> --station <S> --question '<Q>' \
-  --detail <decision_path> --resolved-by advisor --decision '<text>'                       # closed audit item for Factory Inbox
+  --detail <decision_path> --resolved-by advisor --decision '<text>' --confidence high                       # closed audit item for Factory Inbox
+
+python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/mission_ops.py advisor-merge <slug> <id>                # autopilot, Low/Medium, VNEXT_DEV: merge commit; exit 3 = refused with the reason
 
 # wake (on every Orca notice and at the end of Binding; never a waiting check, see SKILL.md Waiting), answer, settle
 python3 -I ${CLAUDE_PLUGIN_ROOT}/scripts/coord.py take --run <shared> --out <scratchpad>/pipeline/inbox.json   # heartbeat, then check --run --full --json (no --wait); non-zero: nothing written

@@ -851,6 +851,8 @@ reused via `--terminal <handle>` for every keypoint of the same mission or epic.
 Target: {repo} (read-only advisor; make no code changes).
 Mission: {mission_path}. Epic: {epic_path} (empty if standalone).
 Spec: {spec_path}. Plan: {plan_path}. Prior advisor decisions: {advisor_log_path}.
+Profile: {profile_path} (`skills/pipeline/references/advisor-profile.md` of the plugin). Read it first and follow it: it
+says how Phuc decides. Start your decision file with the situation of the ticket (its step 1).
 Keypoint station: {station}.
 Question: {question}
 Allowed options: {options}
@@ -861,19 +863,22 @@ grounded decision for this keypoint. Write a concise rationale (evidence, trade-
 action) to {decision_path}.
 When to decide (`DECISION:`): the evidence in the ticket, codebase, prior decisions, and detail
 page makes one option clearly right. Use one of the exact allowed option strings when options are
-given (or direct concise answers when answering `validate` questions or `qa_confirm` boxes).
+given (or a direct concise answer when the card has none).
 When to escalate (`ESCALATE_HUMAN:`):
 - `validate` UNCLEAR has genuine product/business ambiguity that cannot be inferred from the
   codebase or epic context.
 - `validate` asks if a bug is real today (Q6, option `Park the mission`): always escalate, this choice is Phuc's.
-- `risk_gate` is High with an unmitigated regression, security, or data-loss risk.
+- `risk_gate` High: always escalate, the merge is Phuc's. Low and Medium: `DECISION: I will merge` only when each line of
+  "Risk gate" in the profile is true. The coordinator then merges the pull request with no question to Phuc.
+- `qa_confirm`: you answer only if and how to publish. You never answer a CONFIRM box; an open one stays on the page as open.
+- Your confidence is not high (the profile says what high means).
 - Choosing an option would change product scope or drop a failed dependency (`epic_wait`) without
   clear evidence.
 Never fabricate user preferences or claim Phuc approved something. Make no code changes and do not
-push or merge.
+push or merge yourself.
 Ownership: only {decision_path}.
 Observable acceptance, one of:
-- worker_done --outcome succeeded --report-path {decision_path}, body starts `DECISION: <exact option or answer text>`
+- worker_done --outcome succeeded --report-path {decision_path}, body starts `DECISION: <exact option or answer text>`, second line `CONFIDENCE: high|medium|low`
 - worker_done --outcome succeeded --report-path {decision_path}, body starts `ESCALATE_HUMAN: <one-line reason>`
 ```
 
