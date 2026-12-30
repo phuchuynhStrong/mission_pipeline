@@ -81,7 +81,7 @@ round): the same `lane ... end --dispatch <dispatchId> --outcome failed`. `lane 
 | target repo | required for every mission (path or Orca repo selector). At intake, find it in `orca repo list --json` and take its absolute path; below `<repo>` is always that path. Stored as `repo` at `state.py new`; `<repo-basename>` is its basename. Only `orca worktree create --repo <selector>` takes a selector. The coordinator's own folder is never the target |
 | owner/repo | from `mission_ops.py owner-repo <repo>` at intake, stored as `owner_repo`; every `gh` call carries `--repo <owner_repo>` so the cwd never matters |
 | mission files | `~/.claude/pipeline/files/<repo-basename>/<id>/` (`state.py file dir <repo-basename> <id>` prints it; below `<files>`). Every file you write there goes through `state.py file write <repo-basename> <id> <name>` (text on stdin), never the Write or Edit tool |
-| mission text, readings | `<files>/mission.md` (written by `mission_ops.py ticket-pack` from Linear: description, comments, links, images in `<files>/media/`, the owner's words, the product rules), `<files>/owner-text.md` (the user's own words for this mission, written by you), `<files>/readings/<angle>.md` |
+| mission text, readings | `<files>/mission.md` (written by `mission_ops.py ticket-pack` from Linear: description, comments, links, images in `<files>/media/`, what the work is built for, the owner's words, the product rules), `<files>/owner-text.md` (the user's own words for this mission, written by you), `<files>/readings/<angle>.md` |
 | validate | `<files>/validate.md` (validator), `<files>/validate.html` (its questions page, UNCLEAR only), `<files>/validate-answers.md` (the user's answers, written by you with `state.py file write`) |
 | review reports | `<files>/review.md`, `<files>/review-2.md`, ... (one per round) |
 | precheck, owner page, QA draft | the report.html path the precheck worker gives; `<files>/ticket-comment.md` (`{comment_path}`) and `<files>/ticket-post.json` (`{post_path}`) of the ticket post; `<files>/owner-page.html` (`{page_path}`); `<files>/qa-handoff.html` (`{qa_path}`) and `<files>/qa-comment.md` (`{qa_comment_path}`), with `{plugin_root}` = `${CLAUDE_PLUGIN_ROOT}`, `{slug}` = `<repo-basename>`, `{id}` = the mission id; `<files>/ui-review-<n>.md` (`{ui_review_path}`); `<files>/fix-request-<n>.md` (step 8c) |
@@ -153,6 +153,12 @@ default does not touch a running mission. A mission without `flow` has all switc
      the ticket text yourself: an answer of the product owner is often in a comment. Non-zero exit: tell
      the user the error and start no reader. The ticket changed later (or the user says "refresh"): the same
      command with `--refresh`.
+     **Before it, save what the ticket is built for** (orca has no project text). With the Linear connector, one call:
+     `RetrieveEntities` for each ticket, fields `id, identifier, project, projectMilestone`. Then one call for each project
+     (`id, name, description, content, targetDate`) and each milestone (`id, name, description, targetDate`) that it names. Write all
+     entities of these answers, unchanged, as `{"entities": [...]}` to `<files>/linear-project.json`. Never shorten or change the
+     text. No connector, or an error → go on without the file. `ticket-pack` prints `"situation": "missing"` → a notice
+     `<id>: project text not read`; the workers and the advisor then do not guess the purpose. With `--refresh`: save it again first.
    - **No ticket:** the user's text is the brief: save it as it is in `owner-text.md` with the same command (a
      heredoc with that quoted, unique delimiter, so `$`, backticks and quotes stay as they are; close it with
      an `OWNER_EOF` line), then the same `ticket-pack`: it adds his product rules.
@@ -704,7 +710,7 @@ Launch ask):
    the tickets. Branch is `feature/<id>`.
 3. `state.py new <repo-basename> <id> --tickets <T1,T2,...> --title '<title>' --repo <repo>
    --base-branch <base> --run-id <shared> [--flow <name>=on]` (plus `--autopilot` if requested).
-4. Write `mission.md` with `mission_ops.py ticket-pack <repo-basename> <id>` (step 1, With a ticket): a bundle
+4. Write `mission.md` with `mission_ops.py ticket-pack <repo-basename> <id>` (step 1, With a ticket: also its `linear-project.json`): a bundle
    header with all active tickets, then one `## <TICKET>: <title>` section per ticket with its description,
    comments, links and images. Then run step 2 (Read) once across the shared area.
 

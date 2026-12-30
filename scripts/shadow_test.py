@@ -1,5 +1,5 @@
 """Tests for shadow.py. Run from the repo root: python3 -I scripts/shadow_test.py"""
-import json, os, subprocess, sys, tempfile, unittest
+import json, os, subprocess, sys, tempfile, time, unittest
 
 SHADOW = os.path.join(os.path.dirname(os.path.abspath(__file__)), "shadow.py")
 
@@ -37,6 +37,10 @@ class ShadowTest(unittest.TestCase):
     def collect(self):
         return self.run_it("collect", "--since", "2027-01-01T00:00:00+07:00")
 
+    def run_again(self):
+        time.sleep(1.1)  # the folder name has seconds
+        return self.collect()["folder"]
+
     def answers(self, folder, fn, name="part-1.jsonl"):
         with open(os.path.join(folder, "key.json")) as f:
             key = json.load(f)
@@ -71,6 +75,11 @@ class ShadowTest(unittest.TestCase):
         self.assertNotIn("key.json", seen)
         self.assertIn("Page text", seen)
         self.assertIn("Project: Alpha", seen)
+        self.write("files/app/m1/mission.md", "Project: Alpha\n\n## Situation: x\n\nProject: Alpha\n\n> As on the web\n\n## Words of the owner\n\nHIDDEN\n")
+        with open(os.path.join(self.run_again(), "cases", "c001.md")) as f:
+            case = f.read()
+        self.assertIn("> As on the web", case)
+        self.assertNotIn("HIDDEN", case)
 
     def test_score_counts_agreement_the_simple_rule_and_own_words(self):
         for answer in ("Continue", "Continue", "Fix", "run it again"):

@@ -198,7 +198,11 @@ class AllOffTest(JoinedCase):
                 a = text[name].index(start)
                 text[name] = text[name][:a] + text[name][text[name].index(end, a):]
             text["SKILL.md"] = re.sub(r"(?m)^\| advisor \(autopilot\).*\n", "", text["SKILL.md"])
-        for new in (" (`autopilot=true` and Low or Medium: Auto-pilot (Advisor) first.)", ", except with `advisor-merge` in Auto-pilot"):
+        # what every mission gets: the text of the Linear project in mission.md
+        text = now["SKILL.md"]
+        a = text.index("     **Before it, save what the ticket is built for**")
+        now["SKILL.md"] = text[:a] + text[text.index("   - **No ticket:**", a):]
+        for new in (": also its `linear-project.json`", " what the work is built for,", " (`autopilot=true` and Low or Medium: Auto-pilot (Advisor) first.)", ", except with `advisor-merge` in Auto-pilot"):
             self.assertIn(new, now["SKILL.md"])
             now["SKILL.md"] = now["SKILL.md"].replace(new, "")
         # a mission without a stack: {base_ref} is origin/<base>; the blocks and roles of live cases are used only with their switch
