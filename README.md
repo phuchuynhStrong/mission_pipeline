@@ -108,8 +108,9 @@ New parts of the flow are off until you switch them on: `live_cases`, `wave` and
 ## What the workers know about a ticket
 
 - `mission_ops.py ticket-pack <repo-basename> <id>` writes the brief of every worker from Linear: the description, the
-  comments, the linked tickets and up to 12 images for each ticket (saved as files; it says how many files it left out). It adds your own words for the mission and your
-  product rules.
+  comments, the linked tickets and up to 12 images for each ticket (saved as files; it says how many files it left out). It adds the text of the
+  Linear project and milestone (what the work is built for), your own words for the mission and your product rules. The
+  coordinator reads that text with the Linear connector; when it can not, the brief says "NOT READ" and you get a notice.
 - `state.py rule add '<text>' [--kind product]` keeps a rule until `rule end <id>`. The rules in force lead
   `note show`, which the coordinator reads again after every `/compact`. Product rules go into every brief.
 - `mission_ops.py lessons <repo-basename> <id>` gives the planner and the builder the defects that the gates found here in

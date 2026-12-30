@@ -698,9 +698,51 @@ def ticket_section(ticket, res, media_dir, level):
     return "\n".join(lines), {"comments": len(kept), "images": len(shots), "links": len(links)}
 
 
+SITUATION = "linear-project.json"  # what the Linear connector gave: {"entities": [issues, projects, milestones]}; orca has no project text
+
+
+def situation_section(d, issues):
+    """(lines, word): what the tickets are built for, one block per project. word: none = no ticket has a project, read, or missing =
+    a project or a milestone whose text nobody read; then the section says so, because a worker must not guess the purpose."""
+    try:
+        with open(os.path.join(d, SITUATION), encoding="utf-8") as f:
+            found = json.load(f)
+        rows = {x["id"]: x for x in found["entities"] if isinstance(x, dict) and x.get("id")}
+    except (OSError, ValueError, KeyError, TypeError):
+        rows = {}
+    groups = {}
+    for t, issue in issues.items():
+        seen = rows.get(issue.get("id")) or {}
+        project, stone = issue.get("project") or {}, seen.get("projectMilestone") or {}
+        if project.get("id"):
+            groups.setdefault((project["id"], stone.get("id") or ""), (project, stone, [], []))
+            groups[(project["id"], stone.get("id") or "")][2].append(t)
+            if not seen:
+                groups[(project["id"], stone.get("id") or "")][3].append(t)
+    if not groups:
+        return [], "none"
+    lines, missing = ["## Situation: what the work is built for", ""], False
+    for project, stone, tickets, unread in groups.values():
+        full, m_full = rows.get(project["id"]) or {}, rows.get(stone.get("id")) or {}
+        lines += [f"Project: {' '.join(str(project.get('name')).split())} ({', '.join(tickets)})"
+                  + (f" · Target date: {full['targetDate']}" if full.get("targetDate") else ""), ""]
+        texts = [x for x in (full.get("description"), full.get("content")) if isinstance(x, str) and x.strip()]
+        lines += [quoted("\n\n".join(texts)) if texts else "(The project has no text in Linear.)" if full else
+                  "(NOT READ: the text of this project. Do not guess its purpose.)", ""]
+        if stone:
+            lines += [f"Milestone: {' '.join(str(stone.get('name')).split())}"
+                      + (f" · Target date: {m_full['targetDate']}" if m_full.get("targetDate") else ""), "",
+                      quoted(m_full["description"]) if m_full.get("description") else
+                      "(The milestone has no text in Linear.)" if m_full else "(NOT READ: the text of this milestone.)", ""]
+        else:
+            lines += [f"(NOT READ: the milestone of {', '.join(unread)}.)" if unread else "Milestone: none", ""]
+        missing = missing or not full or bool(unread) or bool(stone and not m_full)
+    return lines, "missing" if missing else "read"
+
+
 def cmd_ticket_pack(a, m):
     """Write mission.md: every active ticket from Linear (description, comments, links, images; quoted as data),
-    then the owner's words (owner-text.md) and his product rules. With no ticket: the last two only."""
+    what they are built for (linear-project.json), then the owner's words (owner-text.md) and his product rules. With no ticket: the last two only."""
     tickets = state.mission_tickets(m)
     bad = [t for t in tickets if not TICKET_ID.fullmatch(t)]
     if bad:
@@ -709,7 +751,7 @@ def cmd_ticket_pack(a, m):
     p = os.path.join(d, "mission.md")
     if os.path.exists(p) and not a.refresh:
         raise Refused(f"{p} exists; use --refresh to read the ticket again")
-    bundle, parts, total = len(tickets) > 1, [], {"comments": 0, "images": 0, "links": 0}
+    bundle, parts, issues, total = len(tickets) > 1, [], {}, {"comments": 0, "images": 0, "links": 0}
     for t in tickets:
         r = subprocess.run(["orca", "linear", "issue", t, "--comments", "--attachments", "--relations", "--json"],
                            capture_output=True, text=True)
@@ -724,6 +766,7 @@ def cmd_ticket_pack(a, m):
             raise Failed(1, f"{t}: Linear gave only a part of the ticket: {json.dumps(meta.get('includeErrors') or [])[:300]}")
         text, counts = ticket_section(t, j["result"], os.path.join(d, "media"), 2 if bundle else 1)
         parts.append(text)
+        issues[t] = j["result"]["issue"]
         total = {k: total[k] + counts[k] for k in total}
     head = [f"# {m.get('title') or a.id}", ""] if len(tickets) != 1 else []
     head += [f"Tickets: {', '.join(tickets)}", ""] if bundle else []
@@ -733,7 +776,7 @@ def cmd_ticket_pack(a, m):
             owner = f.read().strip()
     if not tickets and not owner:
         raise Refused("mission has no ticket and no owner-text.md")
-    tail = []
+    tail, situation = situation_section(d, issues)
     if owner:
         tail += ["## Words of the owner for this mission (they win over the ticket)", "", owner, ""]
     rules = [r for r in state.active_rules() if r.get("kind") == "product"]
@@ -742,7 +785,7 @@ def cmd_ticket_pack(a, m):
         tail += [f"- {r['id']} ({r['at'][:10]}): {r['text']}" for r in rules] + [""]
     os.makedirs(d, exist_ok=True)
     state.write_text(p, "\n".join(head + parts + tail).rstrip() + "\n")
-    print(json.dumps({"path": p, "tickets": len(tickets), **total, "owner_rules": len(rules)}))
+    print(json.dumps({"path": p, "tickets": len(tickets), **total, "situation": situation, "owner_rules": len(rules)}))
 
 
 # ---------- ask early, check early (design 2026-12-22) ----------

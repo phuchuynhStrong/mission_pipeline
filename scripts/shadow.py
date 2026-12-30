@@ -81,12 +81,17 @@ def why_not(item, since):
 
 
 def project_of(m):
+    """The project name, and the text of the mission about its purpose when it has one."""
     p = os.path.join(state.ROOT, state.FILES, m["repo_slug"], m["id"], "mission.md")
     try:
         with open(p, encoding="utf-8") as f:
-            found = re.search(r"Project: ([^·\n]+)", f.read())
+            text = f.read()
     except OSError:
-        found = None
+        return "not known"
+    found = re.search(r"(?ms)^## Situation: .*?(?=^## |\Z)", text)
+    if found:
+        return "see the situation\n\n" + found.group(0).strip()
+    found = re.search(r"Project: ([^·\n]+)", text)
     return found.group(1).strip() if found else "not known"
 
 

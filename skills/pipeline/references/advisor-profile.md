@@ -7,6 +7,7 @@ At most stations you do not decide: `state.py escalate` accepts your answer only
 
 ## Step 1. Read the situation of the ticket
 
+The mission text has it in "Situation: what the work is built for" (the text of the Linear project and milestone). Read it in full.
 Write these lines in your decision file, each with its source:
 - Project and milestone that the ticket is built for.
 - Purpose of that project or release: what must be true when it ships.
@@ -14,7 +15,7 @@ Write these lines in your decision file, each with its source:
 - Reference that follows from the purpose: what "right" is compared with (the web screen, the ticket
   text, a design, a product owner decision).
 
-Phuc writes the purpose in the Linear project. Do not guess it. When the answer depends on a purpose
+Phuc writes the purpose in the Linear project. Do not guess it, also when the section says "NOT READ". When the answer depends on a purpose
 that you cannot find, answer `ESCALATE_HUMAN`.
 
 Known purpose: "Field App V2 — Alpha Release" mirrors features of the web (his words, 2026-12-30).
