@@ -256,6 +256,7 @@ commands/pipeplan.md           /pipeplan: the pipeline in plan mode
 commands/inbox.md              /inbox: start the factory inbox page
 commands/fleet-bridge.md       /fleet-bridge: connect this Mac to a central Fleet Hub
 commands/factory-weekly.md     /factory-weekly: weekly summary by hand, writes proposals for Improve
+commands/advisor-shadow.md     /advisor-shadow: blind test of the advisor on new stops, by hand (scripts/shadow.py)
 inbox/                         factory inbox server (local + --mode hub), bridge.mjs, Dockerfile, page and tests
 bin/factory                    WorkOS CLI wrapper (`scripts/workos.py`: setup, update, doctor, status, open, install-dulse)
 workos/                        Dulse extension (hotkeys + menu bar), SwiftBar plugin, WM hotkey snippets, and guide
